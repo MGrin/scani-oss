@@ -132,7 +132,11 @@ test('gross category report and bounded drilldown work with synthetic data on de
     (violation) => ['critical', 'serious'].includes(violation.impact ?? '')
   );
   expect(violations).toEqual([]);
+  const reportLoaded = page.waitForResponse(
+    (response) => response.url().includes('transactions.spending') && response.ok()
+  );
   await page.reload();
+  await reportLoaded;
   await expect(page.getByText('Transactions 1–50 of 52 · live', { exact: true })).toBeVisible();
   await page.getByRole('link', { name: 'Back to categories', exact: true }).click();
   await expect(categoryLink).toBeFocused();

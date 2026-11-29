@@ -86,7 +86,11 @@ test('saved account rules preview, apply, reload and category-only undo', async 
     ids: [outgoing[0]?.id],
     categoryId: travel.id,
   });
+  const rulesLoaded = page.waitForResponse(
+    (response) => response.url().includes('categories.rules.list') && response.ok()
+  );
   await page.goto('/categories');
+  await rulesLoaded;
   await expect(page.getByRole('heading', { name: 'Saved rules', exact: true })).toBeVisible();
   await expect(page.getByText('cafe example', { exact: true })).toHaveCount(2);
   await page.reload();
