@@ -739,16 +739,22 @@ for (const peer of ['erase', 'save'] as const) {
         (error: unknown) => ({ error })
       );
       const end = Date.now() + 1500;
-      let waiting: { pid: number; query: string } | undefined;
+      let waiting: { pid: number } | undefined;
       while (Date.now() < end) {
         const rows = await db.execute(
-          sql`select pid,query from pg_stat_activity where datname = current_database() and ${firstPid} = any(pg_blocking_pids(pid))`
+          sql`select pid from pg_stat_activity where datname = current_database() and ${firstPid} = any(pg_blocking_pids(pid))`
         );
         waiting = rows[0] as typeof waiting;
         if (waiting) break;
         await Bun.sleep(10);
       }
-      expect(waiting?.query).toContain('pg_advisory_xact_lock');
+      expect(waiting).toBeDefined();
+      // The blocker function can advance after pg_stat_activity captured its query text.
+      const [blocked] = await db.execute(
+        sql`select query,pg_blocking_pids(pid) blockers from pg_stat_activity where pid = ${waiting!.pid}`
+      );
+      expect(blocked?.blockers).toContain(firstPid);
+      expect(blocked?.query).toContain('pg_advisory_xact_lock');
       release.resolve();
       await leader;
       expect((await contender).error).toMatchObject({
@@ -761,7 +767,7 @@ for (const peer of ['erase', 'save'] as const) {
           peer,
           firstPid,
           waitingPid: waiting?.pid,
-          waitingQuery: waiting?.query,
+          waitingQuery: blocked?.query,
           rollback: true,
         })
       );

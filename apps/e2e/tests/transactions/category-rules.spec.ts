@@ -86,10 +86,18 @@ test('saved account rules preview, apply, reload and category-only undo', async 
     ids: [outgoing[0]?.id],
     categoryId: travel.id,
   });
+  const rulesLoaded = page.waitForResponse(
+    (response) => response.url().includes('categories.rules.list') && response.ok()
+  );
   await page.goto('/categories');
+  await rulesLoaded;
   await expect(page.getByRole('heading', { name: 'Saved rules', exact: true })).toBeVisible();
   await expect(page.getByText('cafe example', { exact: true })).toHaveCount(2);
+  const reloadedRules = page.waitForResponse(
+    (response) => response.url().includes('categories.rules.list') && response.ok()
+  );
   await page.reload();
+  await reloadedRules;
   await expect(page.getByText('cafe example', { exact: true })).toHaveCount(2);
   await page.locator('#preview-account').click();
   await page.getByRole('option', { name: 'Everyday saved rules', exact: true }).click();
@@ -123,7 +131,11 @@ test('saved account rules preview, apply, reload and category-only undo', async 
   expect(changed.transactions.filter((r) => r.categorySetBy === 'custom_rule')).toHaveLength(2);
   expect(changed.transactions.find((r) => r.id === outgoing[0]?.id)?.categoryId).toBe(travel.id);
   await trpcMutate(page, 'categories.rules.remove', { id: saved.id, expectedRevision: 1 });
+  const remainingRules = page.waitForResponse(
+    (response) => response.url().includes('categories.rules.list') && response.ok()
+  );
   await page.reload();
+  await remainingRules;
   await page.getByRole('button', { name: 'Undo', exact: true }).click();
   await expect(page.getByText('Undid 2 changes', { exact: true })).toBeVisible();
   expect(
