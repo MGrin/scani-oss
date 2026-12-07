@@ -6,80 +6,12 @@ import {
 import { Button } from '@scani/ui/ui/button';
 import { Input } from '@scani/ui/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@scani/ui/ui/select';
-import { Block } from '@scani/ui/v3/components/Block';
-import { type ReactNode, useState } from 'react';
+import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Link } from 'react-router-dom';
 import { trpc } from '@/lib/trpc';
-import { V3_ROUTES } from '../../lib/routes';
 import { FiatCurrencyField } from '../form/FiatCurrencyField';
 import { FormActions, FormSheet } from '../form/FormSheet';
-
-export function CategoryBudgetRows({
-  month,
-  rows,
-  onEdit,
-  children,
-}: {
-  month: string;
-  rows: CategoryBudgetComparison[];
-  onEdit?: (row: CategoryBudgetComparison) => void;
-  children?: ReactNode;
-}) {
-  const { t } = useTranslation();
-  const groups = [...new Set(rows.map((r) => r.tokenId))];
-  return (
-    <Block className="min-w-0 space-y-3 p-4">
-      <h2 className="text-heading">
-        {t('v3.budgets.title')} · {month} · UTC
-      </h2>
-      <p className="text-caption">{t('v3.budgets.scope')}</p>
-      {groups.map((tokenId) => {
-        const entries = rows.filter((r) => r.tokenId === tokenId);
-        const token = entries[0]!;
-        return (
-          <section key={tokenId} className="min-w-0 space-y-2">
-            <h3 className="break-words text-label">
-              {token.symbol} · {token.tokenName}
-              {token.tokenActive ? '' : ` · ${t('v3.spending.inactive')}`}
-            </h3>
-            <p className="break-all text-caption">{tokenId}</p>
-            {entries.map((row) => (
-              <div key={row.categoryId} className="min-w-0 space-y-1 border-t pt-2">
-                {row.count > 0 ? (
-                  <Link
-                    className="inline-block min-h-11 content-center underline"
-                    to={`${V3_ROUTES.categorySpending}?${new URLSearchParams({ month, currency: row.tokenId, category: row.categoryId, offset: '0' })}`}
-                  >
-                    {row.categoryName}
-                  </Link>
-                ) : (
-                  <p>{row.categoryName}</p>
-                )}
-                <p className="text-caption">{t('v3.spending.includesChildren')}</p>
-                <p className="break-all">
-                  <span>{t('v3.budgets.spent')}: </span>
-                  <code dir="ltr">{row.actual}</code> / <span>{t('v3.budgets.limit')}: </span>
-                  <code dir="ltr">{row.limit}</code> {row.symbol}
-                </p>
-                <p className="break-all">
-                  {t(row.remaining.startsWith('-') ? 'v3.budgets.over' : 'v3.budgets.left')}:{' '}
-                  <code dir="ltr">{row.remaining}</code> {row.symbol}
-                </p>
-                {onEdit ? (
-                  <Button variant="outline" className="min-h-11" onClick={() => onEdit(row)}>
-                    {t('v3.budgets.edit')}
-                  </Button>
-                ) : null}
-              </div>
-            ))}
-          </section>
-        );
-      })}
-      {children}
-    </Block>
-  );
-}
+import { CategoryBudgetRows } from './CategoryBudgetRows';
 
 export function CategoryBudgets({
   month,
@@ -181,7 +113,7 @@ export function CategoryBudgets({
           if (!open && !busy) setDraft(null);
         }}
         title={t(removing ? 'v3.budgets.remove' : 'v3.budgets.edit')}
-        description={`${month} · UTC · ${t('v3.budgets.scope')}`}
+        description={t('v3.budgets.scope')}
         footer={
           <FormActions
             submitLabel={t(removing ? 'v3.budgets.confirmRemove' : 'v3.budgets.save')}
@@ -204,6 +136,7 @@ export function CategoryBudgets({
       >
         {draft ? (
           <div className="space-y-4">
+            <p className="text-caption">{month} · UTC</p>
             <label className="block text-label" htmlFor="budget-category">
               {t('ui.dataView.transactions.filter.category')}
             </label>

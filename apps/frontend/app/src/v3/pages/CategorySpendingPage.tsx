@@ -16,7 +16,8 @@ import { type ReactNode, useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, useLocation, useSearchParams } from 'react-router-dom';
 import { trpc } from '@/lib/trpc';
-import { CategoryBudgetRows, CategoryBudgets } from '../components/categories/CategoryBudgets';
+import { CategoryBudgetRows } from '../components/categories/CategoryBudgetRows';
+import { CategoryBudgets } from '../components/categories/CategoryBudgets';
 import { CategoryCell } from '../components/transactions/ledgerConfig';
 import { V3_ROUTES } from '../lib/routes';
 
