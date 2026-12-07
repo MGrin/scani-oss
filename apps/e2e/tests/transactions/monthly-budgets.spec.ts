@@ -16,6 +16,14 @@ async function owner(page: Page, info: TestInfo) {
   return { userId: fixture.userId, page, email: fixture.email };
 }
 
+async function changeMonth(page: Page, month: string) {
+  await page.getByLabel('Month', { exact: true }).fill(month);
+  await expect(page).toHaveURL(new RegExp(`[?&]month=${month}(?:&|$)`));
+  await expect(
+    page.getByRole('heading', { name: `Monthly limits · ${month} · UTC`, exact: true })
+  ).toBeVisible();
+}
+
 test('monthly limits preserve exact zero, explicit copy, month navigation and stale-safe deletion', async ({
   page,
 }, info) => {
@@ -47,16 +55,31 @@ test('monthly limits preserve exact zero, explicit copy, month navigation and st
   await expect(page.getByText('0.000000000000000001', { exact: true }).first()).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await page.screenshot({ path: info.outputPath('monthly-limit.png'), fullPage: true });
-  await page.getByLabel('Month', { exact: true }).fill('2026-02');
+  let failedReads = 0;
+  const spendingRoute = '**/trpc/*transactions.spending*';
+  await page.route(spendingRoute, (route) => {
+    failedReads += 1;
+    return route.fulfill({ status: 500, body: 'Synthetic read failure' });
+  });
+  await page.reload();
+  await expect(
+    page.getByRole('alert').filter({ hasText: 'Spending could not be loaded' })
+  ).toBeVisible({ timeout: 20_000 });
+  expect(failedReads).toBeGreaterThan(0);
+  await expect(page.getByText('0.000000000000000001', { exact: true })).toHaveCount(0);
+  await page.unroute(spendingRoute);
+  await page.getByRole('button', { name: 'Retry', exact: true }).click();
+  await expect(page.getByText('0.000000000000000001', { exact: true }).first()).toBeVisible();
+  await changeMonth(page, '2026-02');
   await page.getByRole('button', { name: 'Copy previous month', exact: true }).click();
   await page.getByRole('button', { name: 'Copy previous month', exact: true }).last().click();
   await expect(page.getByRole('status').filter({ hasText: '2026-01 → 2026-02' })).toBeVisible();
   await expect(
     page.getByRole('button', { name: 'Copy previous month', exact: true })
   ).toBeDisabled();
-  await page.getByLabel('Month', { exact: true }).fill('2026-03');
+  await changeMonth(page, '2026-03');
   await expect(page.getByRole('button', { name: 'Set monthly limit', exact: true })).toBeEnabled();
-  await page.getByLabel('Month', { exact: true }).fill('2026-02');
+  await changeMonth(page, '2026-02');
   await page.getByRole('button', { name: 'Edit monthly limit', exact: true }).click();
   await page.getByLabel('Limit', { exact: true }).fill('0');
   let release!: () => void, received!: () => void;
@@ -85,9 +108,9 @@ test('monthly limits preserve exact zero, explicit copy, month navigation and st
   });
   expect(feb.budgets).toHaveLength(1);
   expect(feb.budgets[0]!.limit).toBe('0');
-  await page.getByLabel('Month', { exact: true }).fill('2025-04');
+  await changeMonth(page, '2025-04');
   await expect(page.getByRole('button', { name: 'Set monthly limit', exact: true })).toBeEnabled();
-  await page.getByLabel('Month', { exact: true }).fill('2025-05');
+  await changeMonth(page, '2025-05');
   let releaseCopy!: () => void, copyReceived!: () => void, copyFulfilled!: () => void;
   const copyBarrier = new Promise<void>((r) => (releaseCopy = r)),
     copySubmitted = new Promise<void>((r) => (copyReceived = r)),
@@ -119,10 +142,22 @@ test('monthly limits preserve exact zero, explicit copy, month navigation and st
   await page.goto(`/transactions/spending?month=${currentMonth}`);
   await page.getByRole('button', { name: 'Edit monthly limit', exact: true }).click();
   await page.getByRole('button', { name: 'Remove monthly limit', exact: true }).click();
+  const removed = page.waitForResponse(
+    (response) =>
+      response.url().includes('categories.budgets.set') &&
+      response.request().postData()?.includes('"limit":null') === true &&
+      response.ok()
+  );
   await page.getByRole('button', { name: 'Confirm removal', exact: true }).click();
+  await removed;
+  await expect(page.getByRole('button', { name: 'Set monthly limit', exact: true })).toBeEnabled();
   await expect(page.getByRole('button', { name: 'Edit monthly limit', exact: true })).toHaveCount(
     0
   );
+  expect(
+    (await trpcGet<{ budgets: unknown[] }>(page, 'transactions.spending', { month: currentMonth }))
+      .budgets
+  ).toEqual([]);
   await trpcMutate(page, 'categories.budgets.set', {
     month: '2024-12',
     categoryId: root.id,

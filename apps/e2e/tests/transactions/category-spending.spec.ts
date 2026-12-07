@@ -161,14 +161,18 @@ test('gross category report and bounded drilldown work with synthetic data on de
     contentType: 'application/json',
   });
   await page.screenshot({ path: info.outputPath('overview-phone.png'), fullPage: true });
-  await page.route('**/trpc/transactions.spending*', (route) =>
-    route.fulfill({ status: 500, body: 'Synthetic read failure' })
-  );
+  let failedReads = 0;
+  const spendingRoute = '**/trpc/*transactions.spending*';
+  await page.route(spendingRoute, (route) => {
+    failedReads += 1;
+    return route.fulfill({ status: 500, body: 'Synthetic read failure' });
+  });
   await page.reload();
   await expect(
     page.getByRole('alert').filter({ hasText: 'Spending could not be loaded' })
   ).toBeVisible({ timeout: 20_000 });
-  await page.unroute('**/trpc/transactions.spending*');
+  expect(failedReads).toBeGreaterThan(0);
+  await page.unroute(spendingRoute);
   await page.getByRole('button', { name: 'Retry', exact: true }).click();
   await expect(categoryLink).toBeVisible();
   await page.setViewportSize({ width: 320, height: 568 });
