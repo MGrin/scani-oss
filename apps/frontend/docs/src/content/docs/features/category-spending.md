@@ -45,5 +45,30 @@ holdings retain history. Physically deleted data stays absent. Hiding data can
 change past totals; deactivation does not.
 
 The report covers your own accounts only. Household membership does not grant
-access to another owner’s spending or category names. It does not add budgets,
-rollover, forecasts, currency conversion or exports.
+access to another owner’s spending or category names. It does not add rollover, forecasts, currency conversion or exports.
+
+## Monthly limits
+
+With **All accounts** selected, set an explicit root-category limit for the selected
+UTC month and fiat currency. Limits span every eligible account you own, including
+business-entity accounts. Each currency UUID stays independent. There is no FX total.
+
+Enter a plain nonnegative decimal with up to 15 integer and 18 fractional digits.
+Zero is a saved limit; removing a limit makes it absent. Exact values and signed
+remainders remain visible. Refunds never replenish a limit. A configured category
+without spending still appears, without a misleading drilldown link.
+
+Edits affect only the selected month, including past months. Actuals remain live:
+late imports, hiding data or changing categories can change earlier comparisons.
+Account filters and drilldowns hide comparisons because their scope is narrower.
+
+**Copy previous month** explicitly copies only limits from the immediately previous
+UTC month. The entire destination must be empty, including zero limits. The result
+names both months and the copied count. After an error or lost response, refresh the
+destination before trying again. No automatic initialization or rollover occurs.
+
+Deleting a category with limits requires an unchecked cleanup option and a current
+deletion preview. The sheet lists every affected month. A changed limit refuses stale
+confirmation. Saved rules, including disabled rules, still prevent deletion.
+Replacement-category limits remain unchanged. Reparenting a root with limits refuses;
+renaming and recoloring remain available.

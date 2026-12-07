@@ -4213,6 +4213,31 @@
       "includesChildren": "Incluye subcategorías",
       "emptyDetail": "No hay transacciones en esta página. Vuelve a la primera página o elige otra categoría.",
       "loading": "Cargando gastos…"
+    },
+    "budgets": {
+      "title": "Límites mensuales",
+      "scope": "Los límites abarcan todas las cuentas propias elegibles. El gasto bruto incluye subcategorías; los reembolsos no reponen los límites.",
+      "spent": "Gastado",
+      "limit": "Límite",
+      "over": "Exceso (saldo con signo)",
+      "left": "Disponible",
+      "edit": "Editar límite mensual",
+      "remove": "Eliminar límite mensual",
+      "confirmRemove": "Confirmar eliminación",
+      "save": "Guardar",
+      "invalid": "Elige categoría raíz, moneda fiat y decimal no negativo (15 dígitos enteros, 18 decimales).",
+      "failed": "Error al guardar. Actualiza para comprobar el límite guardado.",
+      "copy": "Copiar mes anterior",
+      "copyNote": "Copia solo límites a este mes completamente vacío. Un límite cero también ocupa el destino.",
+      "copied": "{{source}} → {{destination}} · Límites copiados: {{total}}",
+      "copyFailed": "La copia falló o se perdió la respuesta. Actualiza el destino antes de reintentar.",
+      "refreshRequired": "Actualiza el destino con Reintentar.",
+      "previewRequired": "Cargando límites para eliminar.",
+      "previewFailed": "Error al revisar la eliminación.",
+      "cleanup": "Eliminar también límites mensuales ({{total}})",
+      "cleanupRequired": "Confirma la eliminación de los límites mensuales.",
+      "add": "Establecer límite mensual",
+      "copyConfirm": "¿Copiar límites de {{source}} a {{destination}}?"
     }
   }
 }

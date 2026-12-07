@@ -38,6 +38,7 @@ export {
   type AiCategoryRun,
   AiCategorySuggester,
 } from './categories/AiCategorySuggester';
+export { CategoryBudgetError, CategoryBudgetService } from './categories/CategoryBudgetService';
 export {
   CategorySpendingDataError,
   CategorySpendingNotFoundError,

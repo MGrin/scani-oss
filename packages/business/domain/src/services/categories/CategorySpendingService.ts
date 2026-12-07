@@ -92,6 +92,22 @@ export class CategorySpendingService {
             sum(amount) total, count(*)::int count,
             count(*) filter(where kind = 'withdraw' and transfer_review is null)::int unreviewed
           from eligible group by token_id, symbol, token_name, root_id, root_name, root_color
+        ), budget_limits as (
+          select b.*, c.name category_name, c.color category_color, token.symbol,
+            token.name token_name, token.is_active token_active,
+            (c.id is not null and c.parent_id is null and tt.code = 'fiat'
+              and b.limit ~ '^[0-9]{1,15}([.][0-9]{1,18})?$') valid,
+            case when b.limit ~ '^[0-9]{1,15}([.][0-9]{1,18})?$' then b.limit::numeric end limit_amount
+          from monthly_category_budgets b
+          left join transaction_categories c on c.id=b.category_id and c.user_id=b.user_id
+          left join tokens token on token.id=b.token_id
+          left join token_types tt on tt.id=token.type_id
+          where b.user_id=${userId} and b.month=${`${input.month}-01`}::date
+            and ${!input.accountId && !detail}
+        ), budget_comparisons as (
+          select l.*, coalesce(b.total,0) actual, l.limit_amount-coalesce(b.total,0) remaining,
+            coalesce(b.count,0) count
+          from budget_limits l left join buckets b on b.root_id=l.category_id and b.token_id=l.token_id
         ), currencies as (
           select token_id, symbol, token_name, sum(total) total, sum(count)::int count, sum(unreviewed)::int unreviewed,
             jsonb_agg(jsonb_build_object('categoryId',root_id,'name',root_name,'color',root_color,'total',trim_scale(total)::text,'count',count)
@@ -111,6 +127,13 @@ export class CategorySpendingService {
           (select name from transaction_categories where id = ${isRoot ? category : null}::uuid and user_id = ${userId} and parent_id is null) detail_category_name,
           exists(select 1 from amounts where candidate and signed_amount is null) invalid_amount,
           exists(select 1 from eligible where category_invalid) invalid_category,
+          exists(select 1 from budget_limits where valid is not true) invalid_budget,
+          coalesce((select jsonb_agg(jsonb_build_object(
+            'categoryId',category_id,'categoryName',category_name,'categoryColor',category_color,
+            'tokenId',token_id,'symbol',symbol,'tokenName',token_name,'tokenActive',token_active,
+            'limit',trim_scale(limit_amount)::text,'actual',trim_scale(actual)::text,
+            'remaining',trim_scale(remaining)::text,'count',count)
+            order by symbol collate "C",token_id,category_name collate "C",category_id) from budget_comparisons),'[]'::jsonb) budgets,
           coalesce((select jsonb_agg(jsonb_build_object('id',id,'name',institution_name || ' · ' || name,'isActive',is_active) order by name collate "C",id) from owned_accounts),'[]'::jsonb) accounts,
           coalesce((select jsonb_agg(jsonb_build_object('tokenId',token_id,'symbol',symbol,'name',token_name,'total',trim_scale(total)::text,'count',count,'unreviewedCount',unreviewed,'categories',categories) order by symbol collate "C",token_id) from currencies),'[]'::jsonb) currencies,
           (select count(*)::int from scoped where transfer_review = 'split' and kind in ('withdraw','transfer_out')) excluded_split_count,
@@ -131,6 +154,8 @@ export class CategorySpendingService {
         token_valid: boolean;
         invalid_amount: boolean;
         invalid_category: boolean;
+        invalid_budget: boolean;
+        budgets: NonNullable<CategorySpendingReport['budgets']>;
         accounts: CategorySpendingReport['accounts'];
         currencies: CategorySpendingReport['currencies'];
         excluded_split_count: number;
@@ -142,7 +167,8 @@ export class CategorySpendingService {
         more: boolean;
       };
       if (!row.account_valid || !row.category_valid) throw new CategorySpendingNotFoundError();
-      if (row.invalid_amount || row.invalid_category) throw new CategorySpendingDataError();
+      if (row.invalid_amount || row.invalid_category || row.invalid_budget)
+        throw new CategorySpendingDataError();
       if (!row.token_valid) throw new CategorySpendingNotFoundError();
       return {
         month: input.month,
@@ -152,6 +178,7 @@ export class CategorySpendingService {
         generatedAt: now.toISOString(),
         accounts: row.accounts,
         currencies: row.currencies,
+        budgets: !input.accountId && !detail ? row.budgets : null,
         excludedSplitCount: row.excluded_split_count,
         excludedUnclassifiedCount: row.excluded_unclassified_count,
         detail: detail

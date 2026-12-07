@@ -46,12 +46,19 @@ export function CategoriesPage() {
     },
     onError: (error) => showError(error),
   });
+  const deletionPreview = trpc.categories.deletionPreview.useQuery(
+    { id: deleting ?? '00000000-0000-4000-8000-000000000000' },
+    { enabled: deleting !== null, keepPreviousData: false }
+  );
   const remove = trpc.categories.delete.useMutation({
     onSuccess: async () => {
       await refresh();
       setDeleting(null);
     },
-    onError: (error) => showError(error),
+    onError: (error) => {
+      showError(error);
+      void deletionPreview.refetch();
+    },
   });
   const suggest = trpc.categories.suggest.useMutation({
     onSuccess: refresh,
@@ -172,13 +179,18 @@ export function CategoriesPage() {
       />
 
       <CategoryDeleteSheet
-        key={deleting ?? 'none'}
+        key={`${deleting}:${deletionPreview.data?.fingerprint ?? 'loading'}`}
+        preview={
+          deletionPreview.isFetching || deletionPreview.isError ? undefined : deletionPreview.data
+        }
+        previewError={deletionPreview.isError}
+        onRetryPreview={() => void deletionPreview.refetch()}
         nodes={nodes}
         categoryId={deleting}
         onClose={() => setDeleting(null)}
         pending={remove.isPending}
-        onConfirm={(replacementId) => {
-          if (deleting) remove.mutate({ id: deleting, replacementId });
+        onConfirm={(replacementId, cleanup) => {
+          if (deleting) remove.mutate({ id: deleting, replacementId, ...cleanup });
         }}
       />
     </PageLayout>

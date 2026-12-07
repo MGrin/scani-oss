@@ -12,10 +12,11 @@ import { Block } from '@scani/ui/v3/components/Block';
 import { DataRow, DataRowList } from '@scani/ui/v3/components/DataRow';
 import { Numeric } from '@scani/ui/v3/components/Numeric';
 import { PageHeader, PageLayout } from '@scani/ui/v3/components/PageLayout';
-import { useEffect } from 'react';
+import { type ReactNode, useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, useLocation, useSearchParams } from 'react-router-dom';
 import { trpc } from '@/lib/trpc';
+import { CategoryBudgetRows, CategoryBudgets } from '../components/categories/CategoryBudgets';
 import { CategoryCell } from '../components/transactions/ledgerConfig';
 import { V3_ROUTES } from '../lib/routes';
 
@@ -81,6 +82,21 @@ export function CategorySpendingPage() {
   return (
     <CategorySpendingView
       input={input}
+      budgetControls={
+        parsed.success && !input.accountId && !input.detail ? (
+          <CategoryBudgets
+            key={input.month}
+            month={input.month}
+            rows={query.data?.budgets ?? []}
+            ready={
+              !query.isFetching &&
+              !query.isError &&
+              query.data?.month === input.month &&
+              Array.isArray(query.data?.budgets)
+            }
+          />
+        ) : undefined
+      }
       data={query.data}
       loading={parsed.success && query.isFetching}
       error={
@@ -131,9 +147,11 @@ export function CategorySpendingView({
   error,
   onChange,
   onRetry,
+  budgetControls,
 }: {
   input: CategorySpendingInput;
   data?: CategorySpendingReport;
+  budgetControls?: ReactNode;
   loading: boolean;
   error?: string;
   onChange: (input: CategorySpendingInput) => void;
@@ -141,7 +159,9 @@ export function CategorySpendingView({
 }) {
   const { t } = useTranslation();
   const scope = { month: input.month, accountId: input.accountId };
-  const current = !loading && !error ? data : undefined;
+  const incomplete = Boolean(data) && (data?.month !== input.month || data?.budgets === undefined);
+  const readError = error || (incomplete ? t('v3.spending.error') : undefined);
+  const current = !loading && !readError ? data : undefined;
   const detail = current?.detail;
   const currency = current?.currencies.find((entry) => entry.tokenId === input.detail?.tokenId);
   const categoryName =
@@ -213,9 +233,9 @@ export function CategorySpendingView({
           aria-label={t('v3.spending.loading')}
         />
       ) : null}
-      {error ? (
+      {readError ? (
         <Block className="p-4">
-          <p role="alert">{error}</p>
+          <p role="alert">{readError}</p>
           <Button onClick={onRetry} className="mt-3 min-h-11">
             {t('v3.spending.retry')}
           </Button>
@@ -228,6 +248,15 @@ export function CategorySpendingView({
           </Button>
         </Block>
       ) : null}
+      {current && (input.accountId || input.detail) ? (
+        <p className="text-caption">{t('v3.budgets.scope')}</p>
+      ) : null}
+      {!input.accountId && !input.detail
+        ? (budgetControls ??
+          (current && Array.isArray(current.budgets) ? (
+            <CategoryBudgetRows month={input.month} rows={current.budgets} />
+          ) : null))
+        : null}
       {current && !input.detail && current.currencies.length === 0 ? (
         <Block className="p-4">
           <h2>{t('v3.spending.emptyTitle')}</h2>

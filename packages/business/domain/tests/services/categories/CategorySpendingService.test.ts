@@ -349,3 +349,115 @@ describe('CategorySpendingService', () => {
     });
   });
 });
+
+test('monthly comparisons reuse gross buckets with exact signed subtraction and no-spend rows without altering currencies', async () => {
+  await withTestDb(async (tx) => {
+    const f = await fixture(tx);
+    await f.row({ quantity: '-123456789012345678901234567890.004', categoryId: f.child.id });
+    await f.row({ quantity: '20', kind: 'deposit', ledgerKind: 'inflow', categoryId: f.food.id });
+    const before = await reader().read(f.user.id, { month }, tx);
+    const twin = await makeToken(tx, {
+      typeId: f.token.typeId,
+      symbol: f.token.symbol,
+      marketSegment: 'budget-twin',
+      isActive: false,
+    });
+    await tx.insert(schema.monthlyCategoryBudgets).values([
+      {
+        userId: f.user.id,
+        categoryId: f.food.id,
+        tokenId: f.token.id,
+        month: `${month}-01`,
+        limit: '0.000000000000000001',
+      },
+      {
+        userId: f.user.id,
+        categoryId: f.food.id,
+        tokenId: twin.id,
+        month: `${month}-01`,
+        limit: '0',
+      },
+    ]);
+    const report = await reader().read(f.user.id, { month }, tx);
+    expect(report.currencies).toEqual(before.currencies);
+    expect(report.budgets).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          tokenId: f.token.id,
+          actual: '123456789012345678901234567890.004',
+          remaining: '-123456789012345678901234567890.003999999999999999',
+          count: 1,
+        }),
+        expect.objectContaining({
+          tokenId: twin.id,
+          actual: '0',
+          limit: '0',
+          remaining: '0',
+          count: 0,
+          tokenActive: false,
+        }),
+      ])
+    );
+    expect(
+      (await reader().read(f.user.id, { month, accountId: f.account.id }, tx)).budgets
+    ).toBeNull();
+    expect(
+      (
+        await reader().read(
+          f.user.id,
+          { month, detail: { tokenId: f.token.id, category: f.food.id, offset: 0 } },
+          tx
+        )
+      ).budgets
+    ).toBeNull();
+  });
+});
+
+test('past limits remain native and independent while live attribution and base currency change', async () => {
+  await withTestDb(async (tx) => {
+    const f = await fixture(tx);
+    const transaction = await f.row({ quantity: '-3', categoryId: f.child.id });
+    await tx.insert(schema.monthlyCategoryBudgets).values({
+      userId: f.user.id,
+      categoryId: f.food.id,
+      tokenId: f.token.id,
+      month: `${month}-01`,
+      limit: '5',
+    });
+    const initial = await reader().read(f.user.id, { month }, tx);
+    expect(initial.budgets).toMatchObject([{ actual: '3', limit: '5', remaining: '2' }]);
+    const twin = await makeToken(tx, {
+      typeId: f.token.typeId,
+      symbol: f.token.symbol,
+      marketSegment: 'base-currency-twin',
+    });
+    await tx
+      .update(schema.users)
+      .set({ baseCurrencyId: twin.id })
+      .where(eq(schema.users.id, f.user.id));
+    expect((await reader().read(f.user.id, { month }, tx)).budgets).toEqual(initial.budgets);
+    const [other] = await tx
+      .insert(schema.transactionCategories)
+      .values({ userId: f.user.id, name: 'Other root' })
+      .returning();
+    await tx
+      .update(schema.transactionCategories)
+      .set({ parentId: other!.id })
+      .where(eq(schema.transactionCategories.id, f.child.id));
+    const moved = await reader().read(f.user.id, { month }, tx);
+    expect(moved.budgets).toMatchObject([{ actual: '0', limit: '5', remaining: '5' }]);
+    expect(moved.currencies[0]!.total).toBe('3');
+    await tx
+      .update(schema.holdingTransactions)
+      .set({ categoryId: f.food.id })
+      .where(eq(schema.holdingTransactions.id, transaction.id));
+    await tx
+      .update(schema.monthlyCategoryBudgets)
+      .set({ limit: '2' })
+      .where(eq(schema.monthlyCategoryBudgets.userId, f.user.id));
+    expect((await reader().read(f.user.id, { month }, tx)).budgets).toMatchObject([
+      { actual: '3', limit: '2', remaining: '-1' },
+    ]);
+    expect((await reader().read(f.user.id, { month: '2026-02' }, tx)).budgets).toEqual([]);
+  });
+});

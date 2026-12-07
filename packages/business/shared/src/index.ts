@@ -9,6 +9,15 @@
 export * from './brand/scani-mark';
 export * from './decimal';
 export * from './dtos';
+export {
+  budgetLimitSchema,
+  budgetMonthSchema,
+  type CategoryBudgetComparison,
+  type CategoryBudgetPreview,
+  type CategoryBudgetSet,
+  categoryBudgetCopySchema,
+  categoryBudgetSetSchema,
+} from './dtos/category-budgets';
 export type {
   CategoryRuleDraft,
   CategoryRuleSave,

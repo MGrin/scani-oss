@@ -3755,6 +3755,31 @@
       "includesChildren": "Termasuk subkategori",
       "emptyDetail": "Tidak ada transaksi di halaman ini. Kembali ke halaman pertama atau pilih kategori lain.",
       "loading": "Memuat pengeluaran…"
+    },
+    "budgets": {
+      "title": "Batas bulanan",
+      "scope": "Batas mencakup semua rekening milik Anda yang memenuhi syarat. Pengeluaran bruto mencakup subkategori; pengembalian dana tidak menambah batas.",
+      "spent": "Terpakai",
+      "limit": "Batas",
+      "over": "Melebihi (sisa bertanda)",
+      "left": "Sisa",
+      "edit": "Ubah batas bulanan",
+      "remove": "Hapus batas bulanan",
+      "confirmRemove": "Konfirmasi penghapusan",
+      "save": "Simpan",
+      "invalid": "Pilih kategori utama, mata uang fiat, dan desimal nonnegatif (15 digit bilangan bulat, 18 digit pecahan).",
+      "failed": "Gagal menyimpan. Muat ulang untuk memeriksa batas tersimpan.",
+      "copy": "Salin bulan sebelumnya",
+      "copyNote": "Salin hanya batas ke bulan yang sepenuhnya kosong. Batas nol juga membuat tujuan tidak kosong.",
+      "copied": "{{source}} → {{destination}} · Batas disalin: {{total}}",
+      "copyFailed": "Penyalinan gagal atau respons hilang. Muat ulang tujuan sebelum mencoba lagi.",
+      "refreshRequired": "Muat ulang tujuan dengan Coba lagi.",
+      "previewRequired": "Memuat batas untuk penghapusan.",
+      "previewFailed": "Pratinjau penghapusan gagal.",
+      "cleanup": "Hapus juga batas bulanan ({{total}})",
+      "cleanupRequired": "Konfirmasi penghapusan batas bulanan.",
+      "add": "Tetapkan batas bulanan",
+      "copyConfirm": "Salin batas dari {{source}} ke {{destination}}?"
     }
   }
 }

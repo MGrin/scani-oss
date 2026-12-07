@@ -2,8 +2,8 @@ import { createHash, randomUUID } from 'node:crypto';
 import { type DatabaseTransaction, getDb } from '@scani/db';
 import * as schema from '@scani/db/schema';
 import { createComponentLogger } from '@scani/logging';
-import { Decimal } from '@scani/shared';
-import { and, eq, getTableColumns, isNull, type SQL, sql } from 'drizzle-orm';
+import { categoryBudgetSetSchema, Decimal } from '@scani/shared';
+import { and, eq, getTableColumns, isNull, or, type SQL, sql } from 'drizzle-orm';
 import { type AnyPgColumn, getTableConfig, type PgTable } from 'drizzle-orm/pg-core';
 import { Container, Service } from 'typedi';
 import { lockCategoryRuleOwner } from '../../lib/category-rule-owner-lock';
@@ -32,7 +32,8 @@ export type RestoreRefusal =
   | 'no-such-user'
   | 'not-empty'
   | 'unknown-catalog'
-  | 'budgets-not-supported';
+  | 'budgets-not-supported'
+  | 'invalid-budget';
 
 /** A file this restore will not load, or an account it will not load into. Nothing was written. */
 export class RestoreRefused extends Error {
@@ -173,6 +174,17 @@ export class BackupRestorer {
             )
           );
       }
+      const dbError = error as { code?: string; cause?: { code?: string } };
+      if (
+        scan.budgets &&
+        ['23503', '23505', '23514', '23502', '22P02'].includes(
+          dbError.cause?.code ?? dbError.code ?? ''
+        )
+      )
+        throw new RestoreRefused(
+          'invalid-budget',
+          'Monthly limits could not be restored atomically. Check category, currency and duplicate tuples.'
+        );
       throw error;
     }
   }
@@ -186,6 +198,9 @@ export class BackupRestorer {
     const counts: Record<string, number> = {};
     const documents = new Set<string>();
     let records = 0;
+    let version = 0;
+    const budgets: Row[] = [];
+    const categories = new Map<string, Row>();
     let end: Extract<BackupRecord, { type: 'end' }> | undefined;
 
     for await (const record of open()) {
@@ -203,6 +218,7 @@ export class BackupRestorer {
           );
         }
       }
+      if (record.type === 'header') version = record.version;
       records++;
       if (record.type === 'catalog') {
         const rows = catalog.get(record.table) ?? [];
@@ -210,11 +226,34 @@ export class BackupRestorer {
         catalog.set(record.table, rows);
         counts[`catalog:${record.table}`] = (counts[`catalog:${record.table}`] ?? 0) + 1;
       } else if (record.type === 'row') {
+        if (record.table === 'transaction_categories' && typeof record.row.id === 'string')
+          categories.set(record.row.id.toLowerCase(), record.row);
         if (record.table === 'monthly_category_budgets') {
-          throw new RestoreRefused(
-            'budgets-not-supported',
-            'This compatibility build exports and erases monthly budgets, but cannot import them yet. Keep the backup for a later compatible build.'
-          );
+          if (version !== 4)
+            throw new RestoreRefused(
+              'budgets-not-supported',
+              'Monthly limits require backup format4.'
+            );
+          const month = String(record.row.month).slice(0, 7);
+          const shape = categoryBudgetSetSchema.safeParse({
+            month,
+            categoryId: record.row.categoryId,
+            tokenId: record.row.tokenId,
+            limit: record.row.limit,
+          });
+          if (
+            !shape.success ||
+            record.row.limit === null ||
+            record.row.requiresRoot !== true ||
+            record.row.month !== `${month}-01` ||
+            !categoryBudgetSetSchema.shape.categoryId.safeParse(record.row.id).success ||
+            !categoryBudgetSetSchema.shape.categoryId.safeParse(record.row.userId).success
+          )
+            throw new RestoreRefused(
+              'invalid-budget',
+              'A monthly limit has invalid scope or amount.'
+            );
+          budgets.push(record.row);
         }
         const links = LINKS.get(record.table);
         if (!links) {
@@ -263,8 +302,20 @@ export class BackupRestorer {
         'The backup is incomplete: its records do not match the counts it ends with.'
       );
     }
+    for (const budget of budgets) {
+      const category = categories.get(String(budget.categoryId).toLowerCase());
+      if (
+        !category ||
+        category.parentId != null ||
+        String(category.userId).toLowerCase() !== String(budget.userId).toLowerCase()
+      )
+        throw new RestoreRefused(
+          'invalid-budget',
+          'A monthly limit must reference its owned root category.'
+        );
+    }
     for (const group of groups) if (!ids.has(group)) ids.set(group, randomUUID());
-    return { ids, users, catalog, files: counts.files ?? 0 };
+    return { ids, users, catalog, files: counts.files ?? 0, budgets: budgets.length };
   }
 
   /**
@@ -339,7 +390,10 @@ export class BackupRestorer {
     const tokens: Row[] = [];
     for (const row of catalog.get('tokens') ?? []) {
       const typeId = ids.get(String(row.typeId)) ?? String(row.typeId);
-      const shared = isNull(schema.tokens.createdByUserId);
+      const shared = or(
+        isNull(schema.tokens.createdByUserId),
+        sql`exists(select 1 from token_types where id=${schema.tokens.typeId} and code='fiat')`
+      );
       const segment = row.marketSegment == null ? '' : String(row.marketSegment);
       const match =
         (await this.first(
@@ -504,12 +558,6 @@ export class BackupRestorer {
         continue;
       }
       if (record.type !== 'row') continue;
-      if (record.table === 'monthly_category_budgets') {
-        throw new RestoreRefused(
-          'budgets-not-supported',
-          'This compatibility build cannot import monthly budgets.'
-        );
-      }
       if (record.table !== table) {
         await finish();
         table = record.table;
