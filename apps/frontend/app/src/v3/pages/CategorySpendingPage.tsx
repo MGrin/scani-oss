@@ -15,10 +15,11 @@ import { PageHeader, PageLayout } from '@scani/ui/v3/components/PageLayout';
 import { type ReactNode, useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, useLocation, useSearchParams } from 'react-router-dom';
-import { trpc } from '@/lib/trpc';
 import { CategoryBudgetRows } from '../components/categories/CategoryBudgetRows';
 import { CategoryBudgets } from '../components/categories/CategoryBudgets';
+import { CategorySpendingExport } from '../components/categories/CategorySpendingExport';
 import { CategoryCell } from '../components/transactions/ledgerConfig';
+import { useCategorySpendingReport } from '../hooks/useCategorySpendingReport';
 import { V3_ROUTES } from '../lib/routes';
 
 function SpendingAmount({ value, currency }: { value: string; currency: string }) {
@@ -68,10 +69,7 @@ export function CategorySpendingPage() {
       : undefined,
   });
   const input = parsed.success ? parsed.data : { month: new Date().toISOString().slice(0, 7) };
-  const query = trpc.transactions.spending.useQuery(input, {
-    enabled: parsed.success,
-    keepPreviousData: false,
-  });
+  const query = useCategorySpendingReport(input, parsed.success);
   useEffect(() => {
     const href = (location.state as { focusHref?: string } | null)?.focusHref;
     if (query.data && href) {
@@ -83,11 +81,20 @@ export function CategorySpendingPage() {
   return (
     <CategorySpendingView
       input={input}
+      exportControl={
+        <CategorySpendingExport
+          input={input}
+          envelope={query.envelope}
+          ready={parsed.success && !query.isFetching && !query.isError}
+          routeScope={`${location.pathname}:${JSON.stringify(input)}`}
+        />
+      }
       budgetControls={
         parsed.success && !input.accountId && !input.detail ? (
           <CategoryBudgets
-            key={input.month}
+            key={`${query.envelope?.ownerId}:${query.envelope?.authRevision}:${input.month}`}
             month={input.month}
+            onRefresh={query.refresh}
             rows={query.data?.budgets ?? []}
             ready={
               !query.isFetching &&
@@ -149,10 +156,12 @@ export function CategorySpendingView({
   onChange,
   onRetry,
   budgetControls,
+  exportControl,
 }: {
   input: CategorySpendingInput;
   data?: CategorySpendingReport;
   budgetControls?: ReactNode;
+  exportControl?: ReactNode;
   loading: boolean;
   error?: string;
   onChange: (input: CategorySpendingInput) => void;
@@ -176,9 +185,12 @@ export function CategorySpendingView({
       <PageHeader
         title={t('v3.spending.title')}
         action={
-          <Button asChild variant="outline">
-            <Link to={V3_ROUTES.transactions}>{t('v3.transactions.title')}</Link>
-          </Button>
+          <div className="flex shrink-0 items-center gap-2">
+            {exportControl}
+            <Button asChild variant="outline">
+              <Link to={V3_ROUTES.transactions}>{t('v3.transactions.title')}</Link>
+            </Button>
+          </div>
         }
       />
       <div className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2">

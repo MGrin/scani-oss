@@ -167,3 +167,30 @@ describe('describeDownload', () => {
     expect(said.title).not.toContain('Exported');
   });
 });
+
+describe('optional export cancellation', () => {
+  it('stops before the first handoff', async () => {
+    const calls = install(async () => {});
+    const abort = new AbortController();
+    abort.abort();
+    expect((await downloadFile(blob(), 'cancelled.csv', abort.signal)).completed).toBe(false);
+    expect(calls.share).toHaveLength(0);
+    expect(calls.anchorClicks).toBe(0);
+  });
+  it('never falls back after a delayed rejected share has been cancelled', async () => {
+    let reject!: (reason: unknown) => void;
+    const calls = install(
+      () =>
+        new Promise((_resolve, no) => {
+          reject = no;
+        })
+    );
+    const abort = new AbortController();
+    const pending = downloadFile(blob(), 'cancelled.csv', abort.signal);
+    abort.abort();
+    reject(new DOMException('synthetic activation lost', 'NotAllowedError'));
+    expect((await pending).completed).toBe(false);
+    expect(calls.share).toHaveLength(1);
+    expect(calls.anchorClicks).toBe(0);
+  });
+});

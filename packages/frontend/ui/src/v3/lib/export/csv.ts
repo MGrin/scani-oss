@@ -79,11 +79,10 @@ export function defaultCsvSeparator(locale?: string): CsvSeparator {
  *
  * A leading apostrophe is the standard neutraliser — Excel strips it on
  * display, and it is visible enough in a plain-text read that nobody mistakes
- * the value for corrupted. `-` is *not* in the set: a lone dash and a negative
- * figure are both ordinary content, and prefixing them would damage far more
- * cells than it protected.
+ * the value for corrupted. Signed text can also form an expression. Numeric
+ * cells bypass this neutraliser and retain their negative sign.
  */
-const FORMULA_LEAD = /^[=+@\t\r]/;
+const FORMULA_LEAD = /^[=+@\t\r-]/;
 
 function escapeField(raw: string, separator: CsvSeparator): string {
   const needsQuotes =

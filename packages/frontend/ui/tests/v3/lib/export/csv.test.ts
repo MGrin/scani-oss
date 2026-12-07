@@ -61,8 +61,17 @@ describe('toCsv', () => {
     const lines = toCsv(row).split('\r\n');
     expect(lines[1]).toBe("'=1+1");
     expect(lines[2]).toBe("'@SUM(A1)");
-    // A leading minus is ordinary content and is left alone.
-    expect(lines[3]).toBe('-4 Rent');
+    expect(lines[3]).toBe("'-4 Rent");
+  });
+
+  it('neutralises signed text without changing signed numeric values', () => {
+    for (const value of ['=1+1', '+1+1', '-1+1', '@SUM(A1)', '\t=1+1', '\r=1+1']) {
+      expect(toCsv(sheet(['Label'], [[{ kind: 'text', value }]]))).toContain(`'${value}`);
+    }
+    expect(
+      toCsv(sheet(['Remaining'], [[{ kind: 'number', value: '-23.000000000000000001' }]]))
+    ).toBe('Remaining\r\n-23.000000000000000001\r\n');
+    expect(toCsv(sheet(['Label'], [[{ kind: 'text', value: 'Rent' }]]))).toBe('Label\r\nRent\r\n');
   });
 
   it('writes a blank cell as an empty field rather than as a zero', () => {

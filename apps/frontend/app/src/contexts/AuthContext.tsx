@@ -5,7 +5,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import type React from 'react';
 import { useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { AuthContext } from '@/contexts/auth-context';
+import { AuthContext, type AuthIdentity } from '@/contexts/auth-context';
 import { authClient } from '@/lib/auth-client';
 import {
   AUTH_CALL_TIMEOUT_MS,
@@ -89,6 +89,9 @@ export interface AuthContextType {
   /** Who this device last saw signed in. A hint for wording only — never a
    *  credential, and never a substitute for `user`. */
   lastKnownUser: CachedAuthUser | null;
+  identityRevision: number;
+  logoutPending: boolean;
+  getIdentity: () => AuthIdentity;
   /** Re-ask the server. Used by the offline screen's Retry, and automatically
    *  when connectivity returns. */
   retrySession: () => Promise<void>;
@@ -147,6 +150,30 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [lastKnownUser, setLastKnownUser] = useState<CachedAuthUser | null>(() => readCachedUser());
   const queryClient = useQueryClient();
   const mounted = useRef(true);
+  const identity = useRef<AuthIdentity>({
+    ownerId: null,
+    revision: 0,
+    eligible: false,
+    logoutPending: false,
+  });
+  const identityToken = useRef<string | null>(null);
+  const probeEpoch = useRef(0);
+  const [identityState, setIdentityState] = useState(identity.current);
+  const publishIdentity = useCallback(
+    (ownerId: string | null, token: string | null, eligible: boolean, logoutPending = false) => {
+      const old = identity.current;
+      const changed =
+        old.ownerId !== ownerId ||
+        identityToken.current !== token ||
+        old.eligible !== eligible ||
+        old.logoutPending !== logoutPending;
+      if (!changed) return;
+      identityToken.current = token;
+      identity.current = { ownerId, eligible, logoutPending, revision: old.revision + 1 };
+      setIdentityState(identity.current);
+    },
+    []
+  );
 
   const demoEnabled = demo.data?.enabled === true;
   const demoRef = useRef(false);
@@ -155,15 +182,18 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const resolveSession = useCallback(async () => {
     // The demo has no session to resolve and `/api/auth/*` refuses outright on
     // that deployment, so asking would spend a deadline to learn nothing.
-    if (demoRef.current) return;
+    if (demoRef.current || identity.current.logoutPending) return;
+    const epoch = ++probeEpoch.current;
     try {
       const res = await withDeadline(authClient.getSession(), AUTH_CALL_TIMEOUT_MS);
-      if (!mounted.current) return;
+      if (!mounted.current || epoch !== probeEpoch.current || identity.current.logoutPending)
+        return;
       const s = res?.data;
       if (s?.user) {
         const u = toAuthUser(s.user);
         setUser(u);
         setSession({ user: u, token: s.session.token });
+        publishIdentity(u.id, s.session.token, true);
         setStatus('authenticated');
         writeCachedUser(u);
         setLastKnownUser(u);
@@ -171,19 +201,30 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       }
       // A real "no session" — the only place the hint is allowed to be cleared
       // by a probe, because it is the only probe outcome that contradicts it.
+      publishIdentity(null, null, false);
       setUser(null);
       setSession(null);
       setStatus('anonymous');
       clearCachedUser();
       setLastKnownUser(null);
     } catch (error) {
-      if (!mounted.current) return;
+      if (!mounted.current || epoch !== probeEpoch.current || identity.current.logoutPending)
+        return;
       console.error('[Auth] getSession failed:', error);
       // Deliberately leaves `user` alone. Signing someone out because their
       // train went into a tunnel is the defect this branch exists to stop.
+      publishIdentity(identity.current.ownerId, identityToken.current, false);
       setStatus('unreachable');
     }
-  }, []);
+  }, [publishIdentity]);
+
+  const getIdentity = useCallback(
+    (): AuthIdentity =>
+      demoRef.current || !mounted.current
+        ? { ...identity.current, eligible: false }
+        : identity.current,
+    []
+  );
 
   useEffect(() => {
     mounted.current = true;
@@ -200,6 +241,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     window.addEventListener('online', recheck);
     return () => {
       mounted.current = false;
+      probeEpoch.current += 1;
       window.removeEventListener('focus', recheck);
       window.removeEventListener('online', recheck);
     };
@@ -377,6 +419,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       if (target) window.location.assign(target);
       return;
     }
+    probeEpoch.current += 1;
+    publishIdentity(identity.current.ownerId, identityToken.current, false, true);
     try {
       await withDeadline(authClient.signOut(), AUTH_CALL_TIMEOUT_MS);
     } catch (error) {
@@ -384,6 +428,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       // Leaving the user staring at a spinner would be the §1 wedge again.
       console.error('[Auth] signOut failed:', error);
     }
+    publishIdentity(null, null, false);
     setUser(null);
     setSession(null);
     setStatus('anonymous');
@@ -433,6 +478,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     loading: effectiveStatus === 'loading',
     status: effectiveStatus,
     lastKnownUser,
+    identityRevision: identityState.revision,
+    logoutPending: identityState.logoutPending,
+    getIdentity,
     retrySession: resolveSession,
     authenticate,
     verifyCode,

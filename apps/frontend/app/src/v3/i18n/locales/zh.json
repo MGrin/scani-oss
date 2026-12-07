@@ -3754,7 +3754,40 @@
       "inactiveAccount": "未启用的账户",
       "includesChildren": "包含子类别",
       "emptyDetail": "此页没有交易。请返回第一页或选择其他类别。",
-      "loading": "正在加载支出…"
+      "loading": "正在加载支出…",
+      "export": {
+        "subject": "月度类别概览",
+        "scope": "{{month}} · 所有账户",
+        "column": {
+          "month": "月份",
+          "kind": "类别类型",
+          "category": "类别",
+          "categoryId": "类别ID",
+          "currency": "货币",
+          "currencyName": "货币名称",
+          "currencyId": "货币ID",
+          "actual": "已记录支出",
+          "limit": "月度限额",
+          "remaining": "剩余金额",
+          "count": "交易笔数"
+        },
+        "from": "UTC开始时间",
+        "to": "UTC结束时间（不含）",
+        "effectiveTo": "UTC实际截止时间",
+        "splitExcluded": "排除的拆分交易",
+        "unclassifiedExcluded": "排除的未分类交易",
+        "scopeLabel": "范围",
+        "caveat": "仅限您拥有的符合条件的账户；使用原始货币；按已记录总支出计算，包含子类别。退款不补充限额。支出可能包含未匹配的转账。",
+        "liveLabel": "数据快照",
+        "live": "实际金额使用当前类别和符合条件的账户。历史月份可能发生变化。",
+        "precisionLabel": "Excel精度",
+        "precisionNote": "十进制文本单元格保留所有数字。SUM可能忽略文本单元格。",
+        "trigger": "导出概览",
+        "action": "导出{{count}}行",
+        "empty": "本月没有可导出的支出或月度限额。",
+        "precisionError": "Excel无法保留这么多小数位。请选择CSV以保存所有数字。",
+        "failed": "无法导出概览。请重试。"
+      }
     },
     "budgets": {
       "title": "月度限额",

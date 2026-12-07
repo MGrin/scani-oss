@@ -4215,7 +4215,40 @@
       "inactiveAccount": "Compte inactif",
       "includesChildren": "Sous-catégories incluses",
       "emptyDetail": "Aucune transaction sur cette page. Revenez à la première page ou choisissez une autre catégorie.",
-      "loading": "Chargement des dépenses…"
+      "loading": "Chargement des dépenses…",
+      "export": {
+        "subject": "Synthèse mensuelle par catégorie",
+        "scope": "{{month}} · Tous les comptes",
+        "column": {
+          "month": "Mois",
+          "kind": "Type de catégorie",
+          "category": "Catégorie",
+          "categoryId": "ID de catégorie",
+          "currency": "Devise",
+          "currencyName": "Nom de devise",
+          "currencyId": "ID de devise",
+          "actual": "Dépenses enregistrées",
+          "limit": "Limite mensuelle",
+          "remaining": "Restant",
+          "count": "Nombre de transactions"
+        },
+        "from": "Début UTC",
+        "to": "Fin UTC (exclue)",
+        "effectiveTo": "Fin effective UTC",
+        "splitExcluded": "Transactions fractionnées exclues",
+        "unclassifiedExcluded": "Transactions non classées exclues",
+        "scopeLabel": "Périmètre",
+        "caveat": "Comptes admissibles dont vous êtes propriétaire ; devises d’origine ; dépenses brutes enregistrées, sous-catégories incluses. Les remboursements ne reconstituent pas les limites. Les dépenses peuvent inclure des virements non rapprochés.",
+        "liveLabel": "Instantané",
+        "live": "Les montants utilisent les catégories actuelles et les comptes admissibles. Les mois passés peuvent changer.",
+        "precisionLabel": "Précision Excel",
+        "precisionNote": "Les cellules de texte décimal conservent tous les chiffres. SUM peut ignorer les cellules de texte.",
+        "trigger": "Exporter la synthèse",
+        "action": "Exporter {{count}} lignes",
+        "empty": "Aucune dépense ni limite mensuelle à exporter pour ce mois.",
+        "precisionError": "Excel ne peut pas conserver autant de décimales. Choisissez CSV pour conserver chaque chiffre.",
+        "failed": "Impossible d’exporter la synthèse. Réessayez."
+      }
     },
     "budgets": {
       "title": "Plafonds mensuels",

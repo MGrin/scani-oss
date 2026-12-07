@@ -4212,7 +4212,40 @@
       "inactiveAccount": "Cuenta inactiva",
       "includesChildren": "Incluye subcategorías",
       "emptyDetail": "No hay transacciones en esta página. Vuelve a la primera página o elige otra categoría.",
-      "loading": "Cargando gastos…"
+      "loading": "Cargando gastos…",
+      "export": {
+        "subject": "Resumen mensual por categoría",
+        "scope": "{{month}} · Todas las cuentas",
+        "column": {
+          "month": "Mes",
+          "kind": "Tipo de categoría",
+          "category": "Categoría",
+          "categoryId": "ID de categoría",
+          "currency": "Moneda",
+          "currencyName": "Nombre de moneda",
+          "currencyId": "ID de moneda",
+          "actual": "Gasto registrado",
+          "limit": "Límite mensual",
+          "remaining": "Restante",
+          "count": "Número de transacciones"
+        },
+        "from": "Inicio UTC",
+        "to": "Fin UTC (excluido)",
+        "effectiveTo": "Fin efectivo UTC",
+        "splitExcluded": "Transacciones divididas excluidas",
+        "unclassifiedExcluded": "Transacciones sin clasificar excluidas",
+        "scopeLabel": "Alcance",
+        "caveat": "Cuentas elegibles de tu propiedad; monedas originales; gasto bruto registrado, incluidas las subcategorías. Los reembolsos no reponen límites. El gasto puede incluir transferencias sin emparejar.",
+        "liveLabel": "Instantánea",
+        "live": "Los importes usan categorías actuales y cuentas elegibles. Los meses anteriores pueden cambiar.",
+        "precisionLabel": "Precisión de Excel",
+        "precisionNote": "Las celdas de texto decimal conservan todos los dígitos. SUM puede ignorar las celdas de texto.",
+        "trigger": "Exportar resumen",
+        "action": "Exportar {{count}} filas",
+        "empty": "No hay gastos ni límites mensuales que exportar este mes.",
+        "precisionError": "Excel no admite tantas posiciones decimales. Elige CSV para conservar todos los dígitos.",
+        "failed": "No se pudo exportar el resumen. Inténtalo de nuevo."
+      }
     },
     "budgets": {
       "title": "Límites mensuales",

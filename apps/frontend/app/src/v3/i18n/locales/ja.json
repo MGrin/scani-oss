@@ -3754,7 +3754,40 @@
       "inactiveAccount": "非アクティブな口座",
       "includesChildren": "サブカテゴリーを含む",
       "emptyDetail": "このページに取引はありません。最初のページに戻るか、別のカテゴリーを選択してください。",
-      "loading": "支出を読み込み中…"
+      "loading": "支出を読み込み中…",
+      "export": {
+        "subject": "カテゴリ別月次概要",
+        "scope": "{{month}} · すべての口座",
+        "column": {
+          "month": "月",
+          "kind": "カテゴリ種別",
+          "category": "カテゴリ",
+          "categoryId": "カテゴリID",
+          "currency": "通貨",
+          "currencyName": "通貨名",
+          "currencyId": "通貨ID",
+          "actual": "記録済み支出",
+          "limit": "月次上限",
+          "remaining": "残額",
+          "count": "取引件数"
+        },
+        "from": "開始日時（UTC）",
+        "to": "終了日時（UTC・含まない）",
+        "effectiveTo": "実効終了日時（UTC）",
+        "splitExcluded": "除外された分割取引",
+        "unclassifiedExcluded": "除外された未分類取引",
+        "scopeLabel": "対象範囲",
+        "caveat": "所有する対象口座のみ。元の通貨での総支出で、子カテゴリを含みます。返金による上限の補充はありません。支出には未照合の振替が含まれる場合があります。",
+        "liveLabel": "スナップショット",
+        "live": "実績は現在のカテゴリと対象口座を使用します。過去の月も変わる場合があります。",
+        "precisionLabel": "Excelの精度",
+        "precisionNote": "小数のテキストセルは全桁を保持します。SUMではテキストセルが無視される場合があります。",
+        "trigger": "概要をエクスポート",
+        "action": "{{count}}行をエクスポート",
+        "empty": "この月にエクスポートできる支出や月次上限はありません。",
+        "precisionError": "Excelではこの小数桁数を保持できません。全桁を保存するにはCSVを選択してください。",
+        "failed": "概要をエクスポートできませんでした。再試行してください。"
+      }
     },
     "budgets": {
       "title": "月間上限",

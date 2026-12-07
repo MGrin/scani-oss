@@ -3754,7 +3754,40 @@
       "inactiveAccount": "Rekening tidak aktif",
       "includesChildren": "Termasuk subkategori",
       "emptyDetail": "Tidak ada transaksi di halaman ini. Kembali ke halaman pertama atau pilih kategori lain.",
-      "loading": "Memuat pengeluaran…"
+      "loading": "Memuat pengeluaran…",
+      "export": {
+        "subject": "Ringkasan kategori bulanan",
+        "scope": "{{month}} · Semua akun",
+        "column": {
+          "month": "Bulan",
+          "kind": "Jenis kategori",
+          "category": "Kategori",
+          "categoryId": "ID kategori",
+          "currency": "Mata uang",
+          "currencyName": "Nama mata uang",
+          "currencyId": "ID mata uang",
+          "actual": "Pengeluaran tercatat",
+          "limit": "Batas bulanan",
+          "remaining": "Sisa",
+          "count": "Jumlah transaksi"
+        },
+        "from": "Awal UTC",
+        "to": "Akhir UTC (tidak termasuk)",
+        "effectiveTo": "Akhir efektif UTC",
+        "splitExcluded": "Transaksi terbagi yang dikecualikan",
+        "unclassifiedExcluded": "Transaksi belum diklasifikasikan yang dikecualikan",
+        "scopeLabel": "Cakupan",
+        "caveat": "Akun yang memenuhi syarat dan Anda miliki; mata uang asli; pengeluaran kotor tercatat, termasuk subkategori. Pengembalian dana tidak mengisi ulang batas. Pengeluaran dapat mencakup transfer yang belum dipasangkan.",
+        "liveLabel": "Cuplikan",
+        "live": "Nilai aktual menggunakan kategori saat ini dan akun yang memenuhi syarat. Bulan sebelumnya dapat berubah.",
+        "precisionLabel": "Presisi Excel",
+        "precisionNote": "Sel teks desimal mempertahankan semua digit. SUM dapat mengabaikan sel teks.",
+        "trigger": "Ekspor ringkasan",
+        "action": "Ekspor {{count}} baris",
+        "empty": "Tidak ada pengeluaran atau batas bulanan untuk diekspor pada bulan ini.",
+        "precisionError": "Excel tidak dapat mempertahankan jumlah tempat desimal ini. Pilih CSV untuk menyimpan setiap digit.",
+        "failed": "Ringkasan tidak dapat diekspor. Coba lagi."
+      }
     },
     "budgets": {
       "title": "Batas bulanan",
