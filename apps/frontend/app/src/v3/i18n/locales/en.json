@@ -3986,6 +3986,31 @@
       "includesChildren": "Includes subcategories",
       "emptyDetail": "No transactions on this page. Return to the first page or choose another category.",
       "loading": "Loading spending…"
+    },
+    "budgets": {
+      "title": "Monthly limits",
+      "scope": "Limits span all eligible owned accounts. Recorded gross spending includes child categories; refunds do not replenish limits.",
+      "spent": "Spent",
+      "limit": "Limit",
+      "over": "Over (signed remainder)",
+      "left": "Left",
+      "edit": "Edit monthly limit",
+      "remove": "Remove monthly limit",
+      "confirmRemove": "Confirm removal",
+      "save": "Save",
+      "invalid": "Choose a root category, fiat currency and a nonnegative plain decimal (15 integer, 18 fractional digits).",
+      "failed": "Save failed. Refresh before checking the saved limit.",
+      "copy": "Copy previous month",
+      "copyNote": "Copy only saved limits into this entirely empty month. An explicit zero makes the destination nonempty.",
+      "copied": "{{source}} → {{destination}} · Copied limits: {{total}}",
+      "copyFailed": "Copy failed or its response was lost. Refresh the destination before trying again.",
+      "refreshRequired": "A fresh destination read is required. Use Retry.",
+      "previewRequired": "Loading monthly limits for deletion.",
+      "previewFailed": "Deletion preview failed.",
+      "cleanup": "Also remove monthly limits ({{total}})",
+      "cleanupRequired": "Confirm monthly-limit removal before deleting.",
+      "add": "Set monthly limit",
+      "copyConfirm": "Copy limits from {{source}} to {{destination}}?"
     }
   }
 }

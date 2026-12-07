@@ -43,7 +43,7 @@ test('root eligibility is a non-null native composite foreign key', () => {
 });
 
 for (const version of [1, 2, 3, 4]) {
-  test(`A refuses a budget-bearing format${version} before any database access`, async () => {
+  test(`B refuses a malformed budget-bearing format${version} before any database access`, async () => {
     const records: BackupRecord[] = [
       {
         type: 'header',
@@ -59,7 +59,7 @@ for (const version of [1, 2, 3, 4]) {
       new BackupRestorer().restore('no-database-user', async function* () {
         yield* records;
       })
-    ).rejects.toMatchObject({ reason: 'budgets-not-supported' });
+    ).rejects.toMatchObject({ reason: version < 4 ? 'budgets-not-supported' : 'invalid-budget' });
   });
 }
 
@@ -79,27 +79,3 @@ for (const version of [0, -1, 1.5, Number.NaN]) {
     ).rejects.toMatchObject({ reason: 'not-a-backup' });
   });
 }
-
-test('compatibility A has no API, worker, domain or UI budget producer references', async () => {
-  const repo = new URL('../../../../../../', import.meta.url).pathname;
-  const references: string[] = [];
-  let inspected = 0;
-  for (const pattern of [
-    'packages/business/domain/src/**/*.ts',
-    'apps/**/src/**/*.ts',
-    'apps/**/src/**/*.tsx',
-  ]) {
-    for await (const path of new Bun.Glob(pattern).scan(repo)) {
-      inspected++;
-      const source = await Bun.file(`${repo}${path}`).text();
-      if (/monthlyCategoryBudgets|monthly_category_budgets|categories\.budgets/.test(source))
-        references.push(path);
-    }
-  }
-  expect(inspected).toBeGreaterThan(3);
-  expect(references.sort()).toEqual([
-    'packages/business/domain/src/services/backup/BackupRestorer.ts',
-    'packages/business/domain/src/services/backup/backup-plan.ts',
-    'packages/business/domain/src/use-cases/user-data-deletion-manifest.ts',
-  ]);
-});

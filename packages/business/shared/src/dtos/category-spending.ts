@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import type { CategoryBudgetComparison } from './category-budgets';
 
 const selectorId = z.string().uuid().toLowerCase();
 
@@ -61,6 +62,7 @@ export interface CategorySpendingReport {
       count: number;
     }[];
   }[];
+  budgets: CategoryBudgetComparison[] | null;
   excludedSplitCount: number;
   excludedUnclassifiedCount: number;
   detail: {

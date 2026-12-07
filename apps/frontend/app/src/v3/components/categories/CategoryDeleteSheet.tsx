@@ -1,6 +1,9 @@
+import type { CategoryBudgetPreview } from '@scani/shared';
 import { ChoiceRow } from '@scani/ui/v3/components/ChoiceRow';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { Link } from 'react-router-dom';
+import { V3_ROUTES } from '../../lib/routes';
 import { FormActions, FormSheet } from '../form/FormSheet';
 import type { CategoryNodeView } from './CategoryPicker';
 
@@ -112,16 +115,26 @@ export function CategoryDeleteSheet({
   onClose,
   onConfirm,
   pending,
+  preview,
+  previewError,
+  onRetryPreview,
 }: {
   nodes: readonly CountedCategory[];
   categoryId: string | null;
   onClose: () => void;
-  onConfirm: (replacementId: string | undefined) => void;
+  onConfirm: (
+    replacementId: string | undefined,
+    cleanup?: { removeBudgets: true; budgetFingerprint: string }
+  ) => void;
+  preview?: CategoryBudgetPreview;
+  previewError?: boolean;
+  onRetryPreview?: () => void;
   pending: boolean;
 }) {
   const { t } = useTranslation();
   const [replacementId, setReplacementId] = useState<string | null>(null);
   const category = categoryId ? find(nodes, categoryId) : null;
+  const [cleanup, setCleanup] = useState(false);
   return (
     <FormSheet
       open={category !== null}
@@ -134,24 +147,71 @@ export function CategoryDeleteSheet({
         <FormActions
           submitLabel={t('v3.categories.delete.submit')}
           pendingLabel={t('v3.categories.delete.pending')}
-          onSubmit={() => onConfirm(replacementId ?? undefined)}
+          onSubmit={() =>
+            onConfirm(
+              replacementId ?? undefined,
+              cleanup && preview
+                ? { removeBudgets: true, budgetFingerprint: preview.fingerprint }
+                : undefined
+            )
+          }
           onCancel={onClose}
           blockers={
             category?.savedRuleCount
               ? [t('v3.categories.rules.inUse', { count: category.savedRuleCount })]
-              : []
+              : !preview
+                ? [t('v3.budgets.previewRequired')]
+                : preview.count && !cleanup
+                  ? [t('v3.budgets.cleanupRequired')]
+                  : []
           }
           pending={pending}
           error={null}
         />
       }
     >
+      {!preview ? (
+        <p role="status">
+          {t(previewError ? 'v3.budgets.previewFailed' : 'v3.budgets.previewRequired')}
+          {previewError ? (
+            <button type="button" className="min-h-11 underline" onClick={onRetryPreview}>
+              {t('v3.spending.retry')}
+            </button>
+          ) : null}
+        </p>
+      ) : preview.count > 0 ? (
+        <div className="space-y-2">
+          <label className="flex min-h-11 items-center gap-2">
+            <input
+              type="checkbox"
+              checked={cleanup}
+              disabled={pending}
+              onChange={(event) => setCleanup(event.target.checked)}
+            />
+            {t('v3.budgets.cleanup', { total: preview.count })}
+          </label>
+          <div className="flex flex-wrap gap-2">
+            {preview.months.map((month) => (
+              <Link
+                key={month}
+                className="min-h-11 content-center underline"
+                to={`${V3_ROUTES.categorySpending}?month=${month}`}
+              >
+                {month}
+              </Link>
+            ))}
+          </div>
+        </div>
+      ) : null}
       {categoryId ? (
         <CategoryDeleteBody
           nodes={nodes}
           categoryId={categoryId}
           replacementId={replacementId}
-          onReplacement={setReplacementId}
+          onReplacement={(id) => {
+            setReplacementId(id);
+            setCleanup(false);
+          }}
           onRules={onClose}
         />
       ) : null}

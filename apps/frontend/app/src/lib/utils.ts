@@ -82,10 +82,11 @@ export function tokenDisplayName(
   t: TFunction,
   token: { symbol: string; name: string; typeCode: string | null | undefined }
 ): string {
-  return token.typeCode === 'fiat' ? currencyDisplayName(t, token.symbol) : token.name;
+  return token.typeCode === 'fiat' ? currencyDisplayName(t, token.symbol, token.name) : token.name;
 }
 
-function currencyDisplayName(t: TFunction, code: string): string {
+function currencyDisplayName(t: TFunction, code: string, fallback?: string): string {
+  if (!/^[a-z]{3}$/i.test(code)) return fallback ?? t('currency.unknownName', { symbol: code });
   const named = new Intl.DisplayNames([getFormatLocale().language], { type: 'currency' }).of(code);
   return named === undefined || named === code
     ? t('currency.unknownName', { symbol: code })

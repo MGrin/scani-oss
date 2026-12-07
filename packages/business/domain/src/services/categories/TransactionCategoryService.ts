@@ -4,7 +4,9 @@ import { SUGGESTED_CATEGORIES } from '@scani/shared';
 import { sql } from 'drizzle-orm';
 import { Container, Service } from 'typedi';
 import { lockCategoryRuleOwner } from '../../lib/category-rule-owner-lock';
+import { CategoryBudgetRepository } from '../../repositories/CategoryBudgetRepository';
 import { TransactionCategoryRepository } from '../../repositories/TransactionCategoryRepository';
+import { CategoryBudgetError } from './CategoryBudgetService';
 import { normalizeCategoryName } from './category-names';
 import { CategoryRuleInUseError } from './category-rule-errors';
 
@@ -43,6 +45,7 @@ export type CategoryNode = {
 @Service()
 export class TransactionCategoryService {
   private readonly repo = Container.get(TransactionCategoryRepository);
+  private readonly budgets = Container.get(CategoryBudgetRepository);
 
   async list(userId: string, tx?: DatabaseTransaction): Promise<CategoryNode[]> {
     const rows = await this.repo.listWithCounts(userId, tx);
@@ -107,6 +110,16 @@ export class TransactionCategoryService {
         if (!current) throw new CategoryNotFoundError();
         const parentId = patch.parentId === undefined ? current.parentId : patch.parentId;
         const name = patch.name === undefined ? current.name : normalizeCategoryName(patch.name);
+        if (parentId && parentId !== current.parentId) {
+          const preview = this.budgets.preview(
+            await this.budgets.rows(userId, db, { categoryId: id })
+          );
+          if (preview.count)
+            throw new CategoryBudgetError(
+              'CONFLICT',
+              `Remove monthly limits before reparenting: ${preview.months.join(', ')}.`
+            );
+        }
         if (parentId) {
           if (parentId === id) throw new CategoryDepthError();
           await this.assertCanParent(userId, parentId, db);
@@ -134,7 +147,8 @@ export class TransactionCategoryService {
     userId: string,
     id: string,
     replacementId?: string,
-    tx?: DatabaseTransaction
+    tx?: DatabaseTransaction,
+    cleanup?: { removeBudgets: boolean; budgetFingerprint?: string }
   ): Promise<{ moved: number }> {
     return await this.run(
       tx,
@@ -154,9 +168,35 @@ export class TransactionCategoryService {
         }
         const ruleCount = await this.repo.savedRuleCount(userId, id, db);
         if (ruleCount) throw new CategoryRuleInUseError(ruleCount);
+        const preview = this.budgets.preview(
+          await this.budgets.rows(userId, db, { categoryId: id })
+        );
+        if (cleanup?.removeBudgets && cleanup.budgetFingerprint !== preview.fingerprint)
+          throw new CategoryBudgetError(
+            'CONFLICT',
+            'Monthly limits changed. Review deletion again.'
+          );
+        if (preview.count && !cleanup?.removeBudgets)
+          throw new CategoryBudgetError(
+            'CONFLICT',
+            `This category has ${preview.count} monthly limits: ${preview.months.join(', ')}.`
+          );
+        if (preview.count) await this.budgets.removeCategory(userId, id, db);
         const moved = await this.repo.moveTransactions(userId, id, replacementId ?? null, db);
         await this.repo.deleteOwned(userId, id, db);
         return { moved };
+      },
+      userId
+    );
+  }
+
+  async deletionPreview(userId: string, id: string, tx?: DatabaseTransaction) {
+    return this.run(
+      tx,
+      async (db) => {
+        await this.repo.lockOwned(userId, id, db);
+        if (!(await this.repo.findOwned(userId, id, db))) throw new CategoryNotFoundError();
+        return this.budgets.preview(await this.budgets.rows(userId, db, { categoryId: id }));
       },
       userId
     );

@@ -23,6 +23,7 @@ const empty: CategorySpendingReport = {
   generatedAt: '2026-11-25T00:00:00.000Z',
   accounts: [],
   currencies: [],
+  budgets: [],
   excludedSplitCount: 0,
   excludedUnclassifiedCount: 0,
   detail: null,

@@ -3755,6 +3755,31 @@
       "includesChildren": "包含子类别",
       "emptyDetail": "此页没有交易。请返回第一页或选择其他类别。",
       "loading": "正在加载支出…"
+    },
+    "budgets": {
+      "title": "月度限额",
+      "scope": "限额涵盖所有符合条件的自有账户。总支出包含子类别；退款不会补充限额。",
+      "spent": "已花费",
+      "limit": "限额",
+      "over": "超出（带符号余额）",
+      "left": "剩余",
+      "edit": "编辑月度限额",
+      "remove": "删除月度限额",
+      "confirmRemove": "确认删除",
+      "save": "保存",
+      "invalid": "请选择根类别、法定货币及非负小数（最多15位整数、18位小数）。",
+      "failed": "保存失败。请刷新以检查已保存的限额。",
+      "copy": "复制上个月",
+      "copyNote": "仅将限额复制到完全为空的月份。零限额也表示目标非空。",
+      "copied": "{{source}} → {{destination}} · 已复制限额：{{total}}",
+      "copyFailed": "复制失败或响应丢失。重试前请刷新目标月份。",
+      "refreshRequired": "请使用重试刷新目标月份。",
+      "previewRequired": "正在加载待删除限额。",
+      "previewFailed": "删除预览失败。",
+      "cleanup": "同时删除月度限额（{{total}}）",
+      "cleanupRequired": "请确认删除月度限额。",
+      "add": "设置月度限额",
+      "copyConfirm": "将限额从{{source}}复制到{{destination}}？"
     }
   }
 }

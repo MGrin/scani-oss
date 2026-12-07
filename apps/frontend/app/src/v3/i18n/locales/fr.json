@@ -4216,6 +4216,31 @@
       "includesChildren": "Sous-catégories incluses",
       "emptyDetail": "Aucune transaction sur cette page. Revenez à la première page ou choisissez une autre catégorie.",
       "loading": "Chargement des dépenses…"
+    },
+    "budgets": {
+      "title": "Plafonds mensuels",
+      "scope": "Les plafonds couvrent tous vos comptes admissibles. Les dépenses brutes incluent les sous-catégories ; les remboursements ne reconstituent pas les plafonds.",
+      "spent": "Dépensé",
+      "limit": "Plafond",
+      "over": "Dépassement (solde signé)",
+      "left": "Restant",
+      "edit": "Modifier le plafond mensuel",
+      "remove": "Supprimer le plafond mensuel",
+      "confirmRemove": "Confirmer la suppression",
+      "save": "Enregistrer",
+      "invalid": "Choisissez une catégorie racine, une devise fiat et un décimal positif ou nul (15 chiffres entiers, 18 décimales).",
+      "failed": "Échec de l’enregistrement. Actualisez pour vérifier le plafond.",
+      "copy": "Copier le mois précédent",
+      "copyNote": "Copiez uniquement les plafonds vers ce mois entièrement vide. Un plafond nul occupe aussi la destination.",
+      "copied": "{{source}} → {{destination}} · Plafonds copiés : {{total}}",
+      "copyFailed": "Échec de copie ou réponse perdue. Actualisez la destination avant de réessayer.",
+      "refreshRequired": "Actualisez la destination avec Réessayer.",
+      "previewRequired": "Chargement des plafonds à supprimer.",
+      "previewFailed": "Échec de l’aperçu de suppression.",
+      "cleanup": "Supprimer aussi les plafonds mensuels ({{total}})",
+      "cleanupRequired": "Confirmez la suppression des plafonds mensuels.",
+      "add": "Définir un plafond mensuel",
+      "copyConfirm": "Copier les plafonds de {{source}} vers {{destination}} ?"
     }
   }
 }

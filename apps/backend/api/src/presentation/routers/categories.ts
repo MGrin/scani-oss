@@ -7,6 +7,7 @@
  */
 
 import {
+  CategoryBudgetError,
   CategoryConflictError,
   CategoryDepthError,
   CategoryNameError,
@@ -21,6 +22,7 @@ import { z } from 'zod';
 import { strictInput } from '../lib/strict-input';
 import { requireAuth } from '../middleware/auth';
 import { protectedProcedure, router } from '../trpc';
+import { categoryBudgetsRouter } from './category-budgets';
 import { categoryRulesRouter } from './category-rules';
 
 const Color = z
@@ -37,6 +39,8 @@ async function refusalsAsTrpc<T>(work: () => Promise<T>): Promise<T> {
   try {
     return await work();
   } catch (error) {
+    if (error instanceof CategoryBudgetError)
+      throw new TRPCError({ code: error.code, message: error.message });
     if (error instanceof CategoryConflictError || error instanceof CategoryRuleInUseError) {
       throw new TRPCError({ code: 'CONFLICT', message: error.message });
     }
@@ -54,6 +58,7 @@ const service = () => Container.get(TransactionCategoryService);
 
 export const categoriesRouter = router({
   rules: categoryRulesRouter,
+  budgets: categoryBudgetsRouter,
   list: protectedProcedure.query(async ({ ctx }) => {
     const { dbUser } = await requireAuth(ctx);
     return await service().list(dbUser.id);
@@ -92,13 +97,39 @@ export const categoriesRouter = router({
       return { ok: true as const };
     }),
 
+  deletionPreview: protectedProcedure
+    .input(strictInput(z.object({ id: z.string().uuid() })))
+    .query(async ({ ctx, input }) => {
+      const { dbUser } = await requireAuth(ctx);
+      return refusalsAsTrpc(() => service().deletionPreview(dbUser.id, input.id));
+    }),
   delete: protectedProcedure
     .input(
-      strictInput(z.object({ id: z.string().uuid(), replacementId: z.string().uuid().optional() }))
+      strictInput(
+        z.object({
+          id: z.string().uuid(),
+          replacementId: z.string().uuid().optional(),
+          removeBudgets: z.boolean().optional(),
+          budgetFingerprint: z
+            .string()
+            .regex(/^[a-f0-9]{64}$/)
+            .optional(),
+        })
+      )
     )
     .mutation(async ({ ctx, input }) => {
       const { dbUser } = await requireAuth(ctx);
-      return await refusalsAsTrpc(() => service().remove(dbUser.id, input.id, input.replacementId));
+      return await refusalsAsTrpc(() =>
+        service().remove(
+          dbUser.id,
+          input.id,
+          input.replacementId,
+          undefined,
+          input.removeBudgets
+            ? { removeBudgets: true, budgetFingerprint: input.budgetFingerprint }
+            : undefined
+        )
+      );
     }),
 
   suggest: protectedProcedure

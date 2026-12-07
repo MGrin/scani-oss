@@ -209,13 +209,13 @@ Then run the check again and continue from step 3.
 
 The additive migration `20261126010000_monthly_category_budgets_compatibility`
 introduces budget storage and protects root categories with a native foreign key.
-The compatibility build exports and erases budgets, but provides no budget setter,
+Compatibility build A exports and erases budgets, but provides no budget setter,
 copy action or UI. It explicitly refuses every portable import containing budget
 rows before catalog resolution or target writes. Keep those files for a later
 build that supports budget imports; never discard their budget rows.
 
-Portable exports now use format 4, including exports with zero budgets. This build
-still reads formats 1, 2 and 3 without fabricating budgets. Older readers refuse
+Portable exports use format 4, including exports with zero budgets. Compatibility
+build A reads formats 1, 2 and 3 without fabricating budgets. Older readers refuse
 format 4. An export reads its catalog and account rows in one read-only,
 repeatable-read snapshot; metadata publication follows the snapshot's release.
 Full Postgres backups continue to include the budget table.
@@ -229,7 +229,7 @@ Queued jobs keep their original IDs. Verify old worker processes and active
 backup, restore and erasure executions have ended; a handed-back job message does
 not prove process exit.
 
-Budget-producing functionality belongs to a separate subsequent build. Enable it
+Feature build B below supplies budget-producing functionality. Enable it
 only after every serving API, consuming worker and approved direct runner meets
 this compatibility floor. Users skipping the bridge can upgrade under the same
 full maintenance procedure with every old writer stopped.
@@ -239,3 +239,17 @@ rollback targets. Retain a compatible build or use a forward fix. This bridge ca
 export and erase populated budgets, but still refuses their portable import.
 Never delete budget rows to permit a downgrade. A database/image rollback needs
 a matching, verified full backup and must account for changes since that backup.
+
+### Feature build B
+
+This build adds explicit monthly setters, copy-previous, comparison UI and opt-in
+category cleanup. It restores validated format4 budget records atomically. Formats
+1–3 remain supported without fabricated budgets; they cannot carry budget rows.
+
+Complete the compatible worker upgrade before exposing budget restore. A bridge
+worker can export and erase budgets safely, but truthfully refuses a budget-bearing
+restore until replaced. Preserve queued job IDs during supported process replacement.
+
+Use the maintenance procedure above when skipping the bridge. Restart every writer
+and direct runner from the matching verified artifact. Once limits exist, retain the
+budget-aware export/erasure floor. Never remove limits to permit a downgrade.

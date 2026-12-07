@@ -33,6 +33,7 @@ const data: CategorySpendingReport = {
       ],
     },
   ],
+  budgets: [],
   excludedSplitCount: 1,
   excludedUnclassifiedCount: 2,
   detail: null,
@@ -118,4 +119,37 @@ describe('category spending view', () => {
     expect(html).toContain('No transactions on this page');
     expect(html).toContain('First page');
   });
+});
+
+test('monthly comparisons show exact signed remainder and scope; zero-spend rows have no detail link', () => {
+  const budgets = [
+    {
+      categoryId: 'food',
+      categoryName: 'Food',
+      categoryColor: null,
+      tokenId,
+      symbol: 'EUR',
+      tokenName: 'Euro',
+      tokenActive: false,
+      limit: '0',
+      actual: '0',
+      remaining: '0',
+      count: 0,
+    },
+  ];
+  const html = render({ data: { ...data, budgets } });
+  expect(html).toContain('Monthly limits');
+  expect(html).toContain('Food');
+  expect(html).toContain('Euro');
+  expect(html).not.toContain('category=food');
+  expect(render({ loading: true, data: { ...data, budgets } })).not.toContain('Monthly limits');
+  expect(
+    render({ input: { month: '2026-01', accountId: 'account' }, data: { ...data, budgets: null } })
+  ).toContain('all eligible owned accounts');
+});
+
+test('incomplete and wrong-month reports suppress all financial amounts', () => {
+  const incomplete = { ...data, budgets: undefined } as unknown as CategorySpendingReport;
+  expect(render({ data: incomplete })).not.toContain(data.currencies[0]!.total);
+  expect(render({ data: { ...data, month: '2025-12' } })).not.toContain(data.currencies[0]!.total);
 });

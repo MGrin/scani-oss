@@ -10,6 +10,7 @@ import { TokenRepository } from '../../../src/repositories/TokenRepository';
 import { BackupRestorer, backupRecords } from '../../../src/services/backup/BackupRestorer';
 import { type BackupRecord, BackupWriter } from '../../../src/services/backup/BackupWriter';
 import { UserBackupService } from '../../../src/services/backup/UserBackupService';
+import { CategoryBudgetService } from '../../../src/services/categories/CategoryBudgetService';
 import { TransactionCategoryService } from '../../../src/services/categories/TransactionCategoryService';
 import { DeleteAllUserDataUseCase } from '../../../src/use-cases/DeleteAllUserDataUseCase';
 import { restoreContainerAfterAll } from '../../../test/helpers/container';
@@ -106,21 +107,12 @@ const open = (rows: BackupRecord[]) =>
     yield* rows;
   };
 
-// A synthetic SQL equivalent only: compatibility A must have no application budget producer.
 async function save(tx: DatabaseTransaction, f: Fixture) {
-  await lockCategoryRuleOwner(tx, f.userId);
-  const [root] = await tx
-    .select()
-    .from(schema.transactionCategories)
-    .where(
-      and(
-        eq(schema.transactionCategories.id, f.categoryId),
-        eq(schema.transactionCategories.userId, f.userId)
-      )
-    )
-    .for('update');
-  if (!root || root.parentId !== null) throw new Error('root eligibility changed');
-  await tx.insert(t).values(budget(f));
+  await new CategoryBudgetService().set(
+    f.userId,
+    { month: '2026-01', categoryId: f.categoryId, tokenId: f.tokenId, limit: exact },
+    tx
+  );
 }
 
 test('populated budget export keeps exact text, owner/category/token IDs and budget-only currency catalog references; erasure keeps the other owner', async () => {
@@ -611,7 +603,7 @@ for (const bad of [
         },
       ];
       await expect(new BackupRestorer().restore(target.userId, open(data))).rejects.toMatchObject({
-        reason: 'budgets-not-supported',
+        reason: 'invalid-budget',
       });
       expect(
         await db
@@ -802,7 +794,7 @@ test('every budget update revalidates current fiat eligibility, including amount
   }
 });
 
-test('A refuses a portable token-remap collision atomically before resolving the catalog', async () => {
+test('B refuses a portable token-remap collision atomically', async () => {
   const f = await fixture();
   const target = await fixture();
   try {
@@ -829,7 +821,7 @@ test('A refuses a portable token-remap collision atomically before resolving the
     end.counts['catalog:tokens']!++;
     end.counts.monthly_category_budgets!++;
     await expect(new BackupRestorer().restore(target.userId, open(out))).rejects.toMatchObject({
-      reason: 'budgets-not-supported',
+      reason: 'invalid-budget',
     });
     expect(await new BackupRestorer().hasData(target.userId)).toBe(false);
     expect(await count(f)).toHaveLength(1);
@@ -992,3 +984,384 @@ test('another creator does not make fiat private: second owner can insert/update
     await drop(creator);
   }
 });
+
+test('B restores format4 budgets with remapped IDs, exact limits and generated roots', async () => {
+  const source = await fixture();
+  const target = await fixture();
+  try {
+    await db.insert(t).values(budget(source));
+    await db
+      .delete(schema.transactionCategories)
+      .where(eq(schema.transactionCategories.userId, target.userId));
+    const out = await records(source.userId);
+    const report = await new BackupRestorer().restore(target.userId, open(out));
+    const saved = await count(target);
+    expect(saved).toHaveLength(1);
+    expect(saved[0]).toMatchObject({
+      userId: target.userId,
+      categoryId: report.ids.get(source.categoryId),
+      tokenId: report.ids.get(source.tokenId),
+      limit: exact,
+      requiresRoot: true,
+    });
+    expect(saved[0]!.id).not.toBe(
+      (
+        out.find((r) => r.type === 'row' && r.table === 'monthly_category_budgets') as Extract<
+          BackupRecord,
+          { type: 'row' }
+        >
+      ).row.id
+    );
+    const [root] = await db
+      .select()
+      .from(schema.transactionCategories)
+      .where(eq(schema.transactionCategories.id, saved[0]!.categoryId));
+    expect(root?.budgetRoot).toBe(true);
+  } finally {
+    await drop(target);
+    await drop(source);
+  }
+});
+
+for (const mutation of ['reparent', 'delete'] as const)
+  for (const first of ['setter', 'legacy'] as const)
+    for (const isolation of ['read committed', 'repeatable read'] as const) {
+      test(`real B setter versus legacy ${mutation}, ${first} first, ${isolation}`, async () => {
+        const f = await fixture();
+        const ready = deferred(),
+          release = deferred(),
+          contenderReady = deferred();
+        let pid = 0;
+        const legacy = async (tx: DatabaseTransaction) => {
+          if (mutation === 'reparent')
+            await tx
+              .update(schema.transactionCategories)
+              .set({ parentId: f.parentId })
+              .where(eq(schema.transactionCategories.id, f.categoryId));
+          else
+            await tx
+              .delete(schema.transactionCategories)
+              .where(eq(schema.transactionCategories.id, f.categoryId));
+        };
+        let leader: Promise<unknown> | undefined,
+          contender: Promise<{ error?: unknown }> | undefined;
+        try {
+          leader = db.transaction(
+            async (tx) => {
+              await limits(tx);
+              await (first === 'setter' ? save(tx, f) : legacy(tx));
+              ready.resolve();
+              await bounded(release.promise);
+            },
+            { isolationLevel: first === 'legacy' ? isolation : 'read committed' }
+          );
+          await bounded(ready.promise);
+          contender = db
+            .transaction(
+              async (tx) => {
+                await limits(tx);
+                const [backend] = await tx.execute(sql`select pg_backend_pid() pid`);
+                pid = backend!.pid as number;
+                contenderReady.resolve();
+                await (first === 'setter' ? legacy(tx) : save(tx, f));
+              },
+              { isolationLevel: first === 'setter' ? isolation : 'read committed' }
+            )
+            .then(
+              () => ({}),
+              (error: unknown) => ({ error })
+            );
+          await bounded(contenderReady.promise);
+          await blocked(pid);
+          release.resolve();
+          await leader;
+          const error = (await contender).error as { code?: string; cause?: { code?: string } };
+          expect(error).toBeDefined();
+          if (first === 'legacy')
+            expect(error.code).toBe(mutation === 'delete' ? 'NOT_FOUND' : 'BAD_REQUEST');
+          else expect(['23503', '40001']).toContain(error.cause?.code ?? error.code ?? '');
+          expect(await count(f)).toHaveLength(first === 'setter' ? 1 : 0);
+          console.info(
+            JSON.stringify({
+              control: 'real-setter-legacy',
+              mutation,
+              first,
+              isolation,
+              pid,
+              atomic: true,
+            })
+          );
+        } finally {
+          release.resolve();
+          await Promise.allSettled([leader, contender]);
+          await drop(f);
+        }
+      }, 15000);
+    }
+
+for (const first of ['copy', 'setter', 'second-copy'] as const) {
+  test(`copy serializes destination emptiness, ${first} first including zero`, async () => {
+    const f = await fixture();
+    const ready = deferred(),
+      release = deferred(),
+      contenderReady = deferred();
+    let pid = 0;
+    const service = new CategoryBudgetService();
+    const copy = (tx: DatabaseTransaction) =>
+      service.copyPrevious(f.userId, { month: '2026-02' }, tx);
+    const setter = (tx: DatabaseTransaction) =>
+      service.set(
+        f.userId,
+        { month: '2026-02', categoryId: f.categoryId, tokenId: f.tokenId, limit: '0' },
+        tx
+      );
+    let leader: Promise<unknown> | undefined, contender: Promise<{ error?: unknown }> | undefined;
+    try {
+      await service.set(f.userId, {
+        month: '2026-01',
+        categoryId: f.categoryId,
+        tokenId: f.tokenId,
+        limit: exact,
+      });
+      leader = db.transaction(async (tx) => {
+        await limits(tx);
+        await (first === 'setter' ? setter(tx) : copy(tx));
+        ready.resolve();
+        await bounded(release.promise);
+      });
+      await bounded(ready.promise);
+      contender = db
+        .transaction(async (tx) => {
+          await limits(tx);
+          const [backend] = await tx.execute(sql`select pg_backend_pid() pid`);
+          pid = backend!.pid as number;
+          contenderReady.resolve();
+          await (first === 'copy' ? setter(tx) : copy(tx));
+        })
+        .then(
+          () => ({}),
+          (error: unknown) => ({ error })
+        );
+      await bounded(contenderReady.promise);
+      await blocked(pid);
+      release.resolve();
+      await leader;
+      const result = await contender;
+      if (first === 'copy') expect(result.error).toBeUndefined();
+      else expect(result.error).toMatchObject({ code: 'CONFLICT' });
+      const rows = (await count(f)).filter((r) => r.month === '2026-02-01');
+      expect(rows).toHaveLength(1);
+      expect(rows[0]!.limit).toBe(first === 'second-copy' ? exact : '0');
+    } finally {
+      release.resolve();
+      await Promise.allSettled([leader, contender]);
+      await drop(f);
+    }
+  }, 15000);
+}
+
+for (const first of ['setter', 'erase'] as const) {
+  test(`actual setter versus full account erasure, ${first} first cannot resurrect budgets`, async () => {
+    const f = await fixture();
+    const ready = deferred(),
+      release = deferred(),
+      contenderReady = deferred();
+    let pid = 0;
+    const erase = async (tx: DatabaseTransaction) => {
+      await new DeleteAllUserDataUseCase().deleteRows(tx, f.userId);
+      await tx.delete(schema.users).where(eq(schema.users.id, f.userId));
+    };
+    let leader: Promise<unknown> | undefined, contender: Promise<{ error?: unknown }> | undefined;
+    try {
+      leader = db.transaction(async (tx) => {
+        await limits(tx);
+        await (first === 'setter' ? save(tx, f) : erase(tx));
+        ready.resolve();
+        await bounded(release.promise);
+      });
+      await bounded(ready.promise);
+      contender = db
+        .transaction(async (tx) => {
+          await limits(tx);
+          const [backend] = await tx.execute(sql`select pg_backend_pid() pid`);
+          pid = backend!.pid as number;
+          contenderReady.resolve();
+          await (first === 'setter' ? erase(tx) : save(tx, f));
+        })
+        .then(
+          () => ({}),
+          (error: unknown) => ({ error })
+        );
+      await bounded(contenderReady.promise);
+      await blocked(pid);
+      const [activity] = await db.execute(sql`select query from pg_stat_activity where pid=${pid}`);
+      expect(activity?.query).toContain('pg_advisory_xact_lock');
+      release.resolve();
+      await leader;
+      if (first === 'erase') expect((await contender).error).toMatchObject({ code: 'NOT_FOUND' });
+      else expect((await contender).error).toBeUndefined();
+      expect(await count(f)).toHaveLength(0);
+      expect(
+        await db.select().from(schema.users).where(eq(schema.users.id, f.userId))
+      ).toHaveLength(0);
+    } finally {
+      release.resolve();
+      await Promise.allSettled([leader, contender]);
+      await drop(f);
+    }
+  }, 15000);
+}
+
+test('cleanup waits for concurrent budget edit and refuses the stale fingerprint atomically', async () => {
+  const f = await fixture();
+  const categories = new TransactionCategoryService();
+  await new CategoryBudgetService().set(f.userId, {
+    month: '2026-01',
+    categoryId: f.categoryId,
+    tokenId: f.tokenId,
+    limit: '1',
+  });
+  const preview = await categories.deletionPreview(f.userId, f.categoryId);
+  const ready = deferred(),
+    release = deferred();
+  let leaderPid = 0;
+  let leader: Promise<unknown> | undefined, contender: Promise<{ error?: unknown }> | undefined;
+  try {
+    leader = db.transaction(async (tx) => {
+      await limits(tx);
+      const [backend] = await tx.execute(sql`select pg_backend_pid() pid`);
+      leaderPid = backend!.pid as number;
+      await save(tx, f);
+      ready.resolve();
+      await bounded(release.promise);
+    });
+    await bounded(ready.promise);
+    contender = categories
+      .remove(f.userId, f.categoryId, undefined, undefined, {
+        removeBudgets: true,
+        budgetFingerprint: preview.fingerprint,
+      })
+      .then(
+        () => ({}),
+        (error: unknown) => ({ error })
+      );
+    const end = Date.now() + 1500;
+    let waiting = false;
+    while (Date.now() < end) {
+      const rows = await db.execute(
+        sql`select query from pg_stat_activity where datname=current_database() and ${leaderPid}=any(pg_blocking_pids(pid))`
+      );
+      if (rows.length) {
+        waiting = true;
+        break;
+      }
+      await Bun.sleep(10);
+    }
+    expect(waiting).toBe(true);
+    release.resolve();
+    await leader;
+    expect((await contender).error).toMatchObject({ code: 'CONFLICT' });
+    expect(await count(f)).toMatchObject([{ limit: exact }]);
+    expect(
+      await db
+        .select()
+        .from(schema.transactionCategories)
+        .where(eq(schema.transactionCategories.id, f.categoryId))
+    ).toHaveLength(1);
+  } finally {
+    release.resolve();
+    await Promise.allSettled([leader, contender]);
+    await drop(f);
+  }
+}, 15000);
+
+test('B restores inactive globally visible fiat budgets without inventing creator ownership', async () => {
+  const source = await fixture(),
+    creator = await fixture(),
+    target = await fixture();
+  try {
+    await db
+      .update(schema.tokens)
+      .set({ createdByUserId: creator.userId, isActive: false })
+      .where(eq(schema.tokens.id, source.tokenId));
+    await db.insert(t).values(budget(source));
+    await db
+      .delete(schema.transactionCategories)
+      .where(eq(schema.transactionCategories.userId, target.userId));
+    const out = await records(source.userId);
+    const result = await new BackupRestorer().restore(target.userId, open(out));
+    expect(result.ids.get(source.tokenId)).toBe(source.tokenId);
+    expect(await count(target)).toMatchObject([{ tokenId: source.tokenId, limit: exact }]);
+  } finally {
+    await drop(target);
+    await drop(source);
+    await drop(creator);
+  }
+});
+
+for (const first of ['restore', 'copy'] as const) {
+  test(`copy versus budget-bearing restore, ${first} first preserves atomic month records`, async () => {
+    const source = await fixture(),
+      target = await fixture();
+    await new CategoryBudgetService().set(source.userId, {
+      month: '2026-01',
+      categoryId: source.categoryId,
+      tokenId: source.tokenId,
+      limit: exact,
+    });
+    await db
+      .delete(schema.transactionCategories)
+      .where(eq(schema.transactionCategories.userId, target.userId));
+    const out = await records(source.userId),
+      ready = deferred(),
+      release = deferred(),
+      contenderReady = deferred();
+    let pid = 0;
+    const restore = (tx: DatabaseTransaction) =>
+      new BackupRestorer().restore(target.userId, open(out), tx);
+    const copy = (tx: DatabaseTransaction) =>
+      new CategoryBudgetService().copyPrevious(target.userId, { month: '2026-02' }, tx);
+    let leader: Promise<unknown> | undefined, contender: Promise<{ error?: unknown }> | undefined;
+    try {
+      leader = db.transaction(async (tx) => {
+        await limits(tx);
+        await lockCategoryRuleOwner(tx, target.userId);
+        await (first === 'restore' ? restore(tx) : copy(tx));
+        ready.resolve();
+        await bounded(release.promise);
+      });
+      await bounded(ready.promise);
+      contender = db
+        .transaction(async (tx) => {
+          await limits(tx);
+          const [backend] = await tx.execute(sql`select pg_backend_pid() pid`);
+          pid = backend!.pid as number;
+          contenderReady.resolve();
+          await lockCategoryRuleOwner(tx, target.userId);
+          await (first === 'restore' ? copy(tx) : restore(tx));
+        })
+        .then(
+          () => ({}),
+          (error: unknown) => ({ error })
+        );
+      await bounded(contenderReady.promise);
+      await blocked(pid);
+      const [activity] = await db.execute(sql`select query from pg_stat_activity where pid=${pid}`);
+      expect(activity?.query).toContain('pg_advisory_xact_lock');
+      release.resolve();
+      await leader;
+      expect((await contender).error).toBeUndefined();
+      const saved = await count(target);
+      expect(saved).toHaveLength(first === 'restore' ? 2 : 1);
+      expect(saved.every((r) => r.limit === exact)).toBe(true);
+      expect(saved.map((r) => r.month).sort()).toEqual(
+        first === 'restore' ? ['2026-01-01', '2026-02-01'] : ['2026-01-01']
+      );
+    } finally {
+      release.resolve();
+      await Promise.allSettled([leader, contender]);
+      await drop(target);
+      await drop(source);
+    }
+  }, 15000);
+}
