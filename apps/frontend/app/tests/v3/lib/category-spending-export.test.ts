@@ -1,3 +1,5 @@
+import '../../i18n-preload';
+
 import { describe, expect, test } from 'bun:test';
 import type { CategorySpendingReport } from '@scani/shared';
 import { addUiLocale, setUiLanguage, uiI18n } from '@scani/ui/i18n';

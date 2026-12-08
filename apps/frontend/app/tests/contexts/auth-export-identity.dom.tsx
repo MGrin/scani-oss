@@ -101,3 +101,49 @@ test('live owner epoch survives same-session probes, blocks delayed pre-logout a
     host.remove();
   }
 });
+
+test('unmount revokes a captured live identity getter and rejects a late session replacement', async () => {
+  probe = async () => result('A');
+  logout = async () => {};
+  let auth!: ReturnType<typeof useAuth>;
+  function Probe() {
+    auth = useAuth();
+    return null;
+  }
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  const cache = new QueryClient();
+  let unmounted = false;
+  await act(async () =>
+    root.render(
+      <QueryClientProvider client={cache}>
+        <AuthProvider>
+          <Probe />
+        </AuthProvider>
+      </QueryClientProvider>
+    )
+  );
+  try {
+    const live = auth.getIdentity;
+    expect(live()).toMatchObject({ ownerId: 'A', eligible: true });
+    const late = deferred<ReturnType<typeof result>>();
+    probe = () => late.promise;
+    let pending!: Promise<void>;
+    act(() => {
+      pending = auth.retrySession();
+    });
+    await act(async () => root.unmount());
+    unmounted = true;
+    expect(live().eligible).toBe(false);
+    await act(async () => {
+      late.resolve(result('B'));
+      await pending;
+    });
+    expect(live()).toMatchObject({ ownerId: 'A', eligible: false });
+  } finally {
+    if (!unmounted) await act(async () => root.unmount());
+    cache.clear();
+    host.remove();
+  }
+});

@@ -75,12 +75,15 @@ test('gross category report and bounded drilldown work with synthetic data on de
   });
   const input = { month: '2026-01', accountId: account.id };
   const report = await trpcGet<{
+    accounts: { id: string; name: string }[];
     currencies: {
       total: string;
       count: number;
       categories: { categoryId: string | null; total: string }[];
     }[];
   }>(page, 'transactions.spending', input);
+  const accountOption = report.accounts.find((entry) => entry.id === account.id);
+  expect(accountOption).toBeDefined();
   expect(report.currencies[0]?.total).toBe('55');
   expect(report.currencies[0]?.count).toBe(55);
   expect(
@@ -215,7 +218,7 @@ test('gross category report and bounded drilldown work with synthetic data on de
   ).toBeVisible();
 
   await page.getByRole('combobox', { name: 'Account', exact: true }).click();
-  await page.getByRole('option', { name: 'Report everyday', exact: true }).click();
+  await page.getByRole('option', { name: accountOption!.name, exact: true }).click();
   await expect(page.getByRole('button', { name: 'Export overview', exact: true })).toBeDisabled();
   await expect(
     page.getByText('Export is available for All accounts in the monthly overview.', { exact: true })
