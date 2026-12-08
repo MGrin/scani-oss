@@ -1,3 +1,4 @@
+import { readFile } from 'node:fs/promises';
 import AxeBuilder from '@axe-core/playwright';
 import type { Page } from '@playwright/test';
 import { signIn } from '../../fixtures/auth';
@@ -74,12 +75,15 @@ test('gross category report and bounded drilldown work with synthetic data on de
   });
   const input = { month: '2026-01', accountId: account.id };
   const report = await trpcGet<{
+    accounts: { id: string; name: string }[];
     currencies: {
       total: string;
       count: number;
       categories: { categoryId: string | null; total: string }[];
     }[];
   }>(page, 'transactions.spending', input);
+  const accountOption = report.accounts.find((entry) => entry.id === account.id);
+  expect(accountOption).toBeDefined();
   expect(report.currencies[0]?.total).toBe('55');
   expect(report.currencies[0]?.count).toBe(55);
   expect(
@@ -107,8 +111,27 @@ test('gross category report and bounded drilldown work with synthetic data on de
   const desktopThird = await uncategorizedLink.boundingBox();
   expect((desktopThird?.y ?? 9999) + (desktopThird?.height ?? 0)).toBeLessThan(900);
   await page.screenshot({ path: info.outputPath('overview-desktop.png'), fullPage: true });
+  await page.getByRole('button', { name: 'Export overview', exact: true }).click();
+  const desktopFile = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Export 3 rows', exact: true }).click();
+  const csv = await desktopFile;
+  expect(csv.suggestedFilename()).toMatch(
+    /^scani-spending-2026-01-all-accounts-\d{4}-\d{2}-\d{2}\.csv$/
+  );
+  const csvPath = await csv.path();
+  expect(csvPath).not.toBeNull();
+  const csvText = await readFile(csvPath!, 'utf8');
+  expect(csvText).toContain('Recorded spending');
+  expect(csvText).toContain(food.id);
+  expect(csvText).toContain('Uncategorized');
+  expect(csvText).not.toContain('Report everyday');
+
   await categoryLink.click();
   await expect(page.getByText('Transactions 1–50 of 52 · live', { exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Export overview', exact: true })).toBeDisabled();
+  await expect(
+    page.getByText('Export is available for All accounts in the monthly overview.', { exact: true })
+  ).toBeVisible();
   await page.getByRole('link', { name: 'Next', exact: true }).click();
   await expect(page.getByText('Transactions 51–52 of 52 · live', { exact: true })).toBeVisible();
   await page.getByRole('link', { name: 'Previous', exact: true }).click();
@@ -161,6 +184,13 @@ test('gross category report and bounded drilldown work with synthetic data on de
     contentType: 'application/json',
   });
   await page.screenshot({ path: info.outputPath('overview-phone.png'), fullPage: true });
+  await page.getByRole('button', { name: 'Export overview', exact: true }).click();
+  await page.getByRole('button', { name: 'Excel (.xlsx)', exact: false }).click();
+  await page.getByRole('switch').click();
+  const phoneFile = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Export 3 rows', exact: true }).click();
+  expect((await phoneFile).suggestedFilename()).toMatch(/\.xlsx$/);
+
   let failedReads = 0;
   const spendingRoute = '**/trpc/*transactions.spending*';
   await page.route(spendingRoute, (route) => {
@@ -180,6 +210,18 @@ test('gross category report and bounded drilldown work with synthetic data on de
   await page.getByLabel('Month', { exact: true }).fill('2025-12');
   await expect(
     page.getByText('No recorded spending for this month.', { exact: true })
+  ).toBeVisible();
+
+  await expect(page.getByRole('button', { name: 'Export overview', exact: true })).toBeDisabled();
+  await expect(
+    page.getByText('No spending or monthly limits to export for this month.', { exact: true })
+  ).toBeVisible();
+
+  await page.getByRole('combobox', { name: 'Account', exact: true }).click();
+  await page.getByRole('option', { name: accountOption!.name, exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Export overview', exact: true })).toBeDisabled();
+  await expect(
+    page.getByText('Export is available for All accounts in the monthly overview.', { exact: true })
   ).toBeVisible();
 
   const otherContext = await browser.newContext(isolatedContextOptions(info, 'spending-other'));

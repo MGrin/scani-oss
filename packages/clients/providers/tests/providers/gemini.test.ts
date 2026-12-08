@@ -595,10 +595,13 @@ describe('GeminiProvider.fetchTransactions — completeness', () => {
         retractHistoryClaim: (r: unknown) => retractions.push(r),
       } as never);
       expect(retractions).toEqual([]);
-      // Reaches back to Gemini's launch, which no account predates.
+      // The horizon is fixed at module load, so its clock can precede this test by the process age.
+      const sinceLaunchMs = Date.now() - Date.UTC(2015, 9, 25);
+      const processAgeMs = Math.ceil(Bun.nanoseconds() / 1_000_000);
       expect(provider.transactionHistoryHorizonMs).toBeGreaterThanOrEqual(
-        Date.now() - Date.UTC(2015, 9, 25) - 60_000
+        sinceLaunchMs - processAgeMs
       );
+      expect(provider.transactionHistoryHorizonMs).toBeLessThanOrEqual(sinceLaunchMs);
       const claimsComplete =
         provider.transactionHistoryHorizonMs === undefined && retractions.length === 0;
       expect(claimsComplete).toBe(false);

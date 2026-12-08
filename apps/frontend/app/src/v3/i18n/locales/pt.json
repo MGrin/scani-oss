@@ -4212,7 +4212,41 @@
       "inactiveAccount": "Conta inativa",
       "includesChildren": "Inclui subcategorias",
       "emptyDetail": "Não há transações nesta página. Volte à primeira página ou escolha outra categoria.",
-      "loading": "Carregando despesas…"
+      "loading": "Carregando despesas…",
+      "export": {
+        "subject": "Resumo mensal por categoria",
+        "scope": "{{month}} · Todas as contas",
+        "column": {
+          "month": "Mês",
+          "kind": "Tipo de categoria",
+          "category": "Categoria",
+          "categoryId": "ID da categoria",
+          "currency": "Moeda",
+          "currencyName": "Nome da moeda",
+          "currencyId": "ID da moeda",
+          "actual": "Despesas registradas",
+          "limit": "Limite mensal",
+          "remaining": "Restante",
+          "count": "Número de transações"
+        },
+        "from": "Início UTC",
+        "to": "Fim UTC (exclusivo)",
+        "effectiveTo": "Fim efetivo UTC",
+        "splitExcluded": "Transações divididas excluídas",
+        "unclassifiedExcluded": "Transações não classificadas excluídas",
+        "scopeLabel": "Escopo",
+        "caveat": "Contas elegíveis de sua propriedade; moedas originais; despesas brutas registradas, incluindo subcategorias. Reembolsos não repõem limites. As despesas podem incluir transferências não pareadas.",
+        "liveLabel": "Retrato dos dados",
+        "live": "Os valores usam categorias atuais e contas elegíveis. Meses anteriores podem mudar.",
+        "precisionLabel": "Precisão do Excel",
+        "precisionNote": "Células de texto decimal preservam todos os dígitos. SUM pode ignorar células de texto.",
+        "trigger": "Exportar resumo",
+        "action": "Exportar {{count}} linhas",
+        "empty": "Não há despesas nem limites mensais para exportar neste mês.",
+        "precisionError": "O Excel não preserva tantas casas decimais. Escolha CSV para manter todos os dígitos.",
+        "failed": "Não foi possível exportar o resumo. Tente novamente.",
+        "overviewOnly": "A exportação está disponível para Todas as contas no resumo mensal."
+      }
     },
     "budgets": {
       "title": "Limites mensais",

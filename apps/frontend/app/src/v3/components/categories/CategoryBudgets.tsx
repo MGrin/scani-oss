@@ -17,13 +17,14 @@ export function CategoryBudgets({
   month,
   rows,
   ready,
+  onRefresh,
 }: {
   month: string;
   rows: CategoryBudgetComparison[];
   ready: boolean;
+  onRefresh: (month: string) => Promise<void>;
 }) {
   const { t } = useTranslation();
-  const utils = trpc.useUtils();
   const categories = trpc.categories.list.useQuery();
   const [draft, setDraft] = useState<CategoryBudgetSet | null>(null);
   const [existing, setExisting] = useState(false);
@@ -36,7 +37,7 @@ export function CategoryBudgets({
     setRefreshing(true);
     setRefreshNeeded(true);
     try {
-      await utils.transactions.spending.fetch({ month: destination }, { staleTime: 0 });
+      await onRefresh(destination);
       setRefreshNeeded(false);
     } catch {
       setMessage(t('v3.budgets.refreshRequired'));

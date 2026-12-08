@@ -1,5 +1,5 @@
 import { Check, Loader2 } from 'lucide-react';
-import { type ReactNode, useEffect, useState } from 'react';
+import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { useUiTranslation } from '../../../i18n';
 import { cn } from '../../../lib/cn';
 import {
@@ -73,15 +73,18 @@ function OptionRow({
   detail,
   active,
   onSelect,
+  disabled,
 }: {
   label: string;
   detail?: string;
   active: boolean;
   onSelect: () => void;
+  disabled?: boolean;
 }) {
   return (
     <button
       type="button"
+      disabled={disabled}
       onClick={onSelect}
       aria-pressed={active}
       className={cn(
@@ -132,12 +135,14 @@ function ToggleRow({
   detail,
   checked,
   onChange,
+  disabled,
 }: {
   id: string;
   label: string;
   detail: string;
   checked: boolean;
   onChange: (next: boolean) => void;
+  disabled?: boolean;
 }) {
   return (
     <div className="flex w-full items-center gap-3 rounded-md px-3 py-2 text-start">
@@ -150,6 +155,7 @@ function ToggleRow({
         </span>
       </span>
       <Switch
+        disabled={disabled}
         checked={checked}
         onCheckedChange={onChange}
         aria-labelledby={`${id}-label`}
@@ -215,6 +221,8 @@ export interface ExportSheetProps {
    * would ask the same question twice and get two answers.
    */
   formats?: readonly ExportFormat[];
+  /** Opt in to cancellable preparation and frozen settings. */
+  onCancelExport?: () => void;
   onExport: (request: ExportRequest) => Promise<void>;
 }
 
@@ -243,6 +251,7 @@ export function ExportSections({
   onSeparatorChange,
   hideAmounts,
   onHideAmountsChange,
+  frozen = false,
 }: {
   scopes: readonly ExportScopeOption[];
   scope: string;
@@ -254,6 +263,7 @@ export function ExportSections({
   onSeparatorChange: (separator: CsvSeparator) => void;
   hideAmounts: boolean;
   onHideAmountsChange: (hide: boolean) => void;
+  frozen?: boolean;
 }) {
   const { t } = useUiTranslation();
   const only = scopes.length === 1 ? scopes[0] : null;
@@ -272,7 +282,10 @@ export function ExportSections({
               label={option.label}
               detail={option.detail}
               active={scope === option.key}
-              onSelect={() => onScopeChange(option.key)}
+              disabled={frozen}
+              onSelect={() => {
+                if (!frozen) onScopeChange(option.key);
+              }}
             />
           ))
         )}
@@ -286,7 +299,10 @@ export function ExportSections({
               label={exportFormatLabel(option)}
               detail={exportFormatDetail(option)}
               active={format === option}
-              onSelect={() => onFormatChange(option)}
+              disabled={frozen}
+              onSelect={() => {
+                if (!frozen) onFormatChange(option);
+              }}
             />
           ))}
         </Group>
@@ -305,7 +321,10 @@ export function ExportSections({
               label={t(option.labelKey)}
               detail={t(option.detailKey)}
               active={separator === option.value}
-              onSelect={() => onSeparatorChange(option.value)}
+              disabled={frozen}
+              onSelect={() => {
+                if (!frozen) onSeparatorChange(option.value);
+              }}
             />
           ))}
         </Group>
@@ -322,7 +341,10 @@ export function ExportSections({
           label={t('ui.dataView.export.hideAmounts')}
           detail={t('ui.dataView.export.hideAmountsDetail')}
           checked={hideAmounts}
-          onChange={onHideAmountsChange}
+          disabled={frozen}
+          onChange={(next) => {
+            if (!frozen) onHideAmountsChange(next);
+          }}
         />
       </Group>
     </>
@@ -352,6 +374,7 @@ export function ExportSheet({
   defaultScope,
   formats = availableExportFormats(),
   onExport,
+  onCancelExport,
 }: ExportSheetProps) {
   const { t } = useUiTranslation();
   const isDesktop = useIsDesktop();
@@ -376,6 +399,36 @@ export function ExportSheet({
   const [separator, setSeparator] = useState<CsvSeparator>(readCsvSeparator);
   const [hideAmounts, setHideAmounts] = useState<boolean>(readHideAmounts);
   const [running, setRunning] = useState(false);
+  const epoch = useRef(0);
+  const inFlight = useRef<number | null>(null);
+  const wasOpen = useRef(open);
+  if (wasOpen.current !== open) {
+    wasOpen.current = open;
+    epoch.current += 1;
+    if (onCancelExport) inFlight.current = null;
+  }
+  const cancelLatest = useRef(onCancelExport);
+  cancelLatest.current = onCancelExport;
+  useEffect(
+    () => () => {
+      epoch.current += 1;
+      inFlight.current = null;
+      cancelLatest.current?.();
+    },
+    []
+  );
+  const frozen = Boolean(onCancelExport) && running;
+  const changeOpen = (next: boolean) => {
+    if (!next) {
+      epoch.current += 1;
+      if (onCancelExport) {
+        inFlight.current = null;
+        onCancelExport();
+        setRunning(false);
+      }
+    }
+    onOpenChange(next);
+  };
 
   // A scope that no longer exists — the reader cleared the filter while the
   // sheet was open — falls back to the first rather than exporting nothing.
@@ -385,29 +438,44 @@ export function ExportSheet({
   // again. A remembered `all` would quietly outlive the filter it was chosen
   // against.
   useEffect(() => {
-    if (!open) setChosen(null);
-  }, [open]);
+    if (!open) {
+      setChosen(null);
+      if (onCancelExport) {
+        setRunning(false);
+        onCancelExport();
+      }
+    }
+  }, [open, onCancelExport]);
 
   const chooseFormat = (next: ExportFormat) => {
+    if (onCancelExport && inFlight.current !== null) return;
     setFormat(next);
     writeExportFormat(next);
   };
   const chooseSeparator = (next: CsvSeparator) => {
+    if (onCancelExport && inFlight.current !== null) return;
     setSeparator(next);
     writeCsvSeparator(next);
   };
   const chooseHideAmounts = (next: boolean) => {
+    if (onCancelExport && inFlight.current !== null) return;
     setHideAmounts(next);
     writeHideAmounts(next);
   };
 
   const run = async () => {
+    if (!open || inFlight.current !== null || disabled?.(scope)) return;
+    const runEpoch = epoch.current;
+    inFlight.current = runEpoch;
     setRunning(true);
     try {
       await onExport({ scope, format, separator, hideAmounts });
-      onOpenChange(false);
+      if (epoch.current === runEpoch) changeOpen(false);
     } finally {
-      setRunning(false);
+      if (inFlight.current === runEpoch) {
+        inFlight.current = null;
+        setRunning(false);
+      }
     }
   };
 
@@ -416,7 +484,10 @@ export function ExportSheet({
     <ExportSections
       scopes={scopes}
       scope={scope}
-      onScopeChange={setChosen}
+      onScopeChange={(next) => {
+        if (!onCancelExport || inFlight.current === null) setChosen(next);
+      }}
+      frozen={frozen}
       formats={formats}
       format={format}
       onFormatChange={chooseFormat}
@@ -431,7 +502,11 @@ export function ExportSheet({
       className="flex shrink-0 gap-2 border-t border-border px-4 py-3"
       style={{ paddingBottom: `calc(0.75rem + ${DRAWER_SAFE_BOTTOM})` }}
     >
-      <Button variant="ghost" onClick={() => onOpenChange(false)} disabled={running}>
+      <Button
+        variant="ghost"
+        onClick={() => changeOpen(false)}
+        disabled={running && !onCancelExport}
+      >
         {t('ui.dataView.export.cancel')}
       </Button>
       <Button className="flex-1" onClick={run} disabled={running || disabled?.(scope) === true}>
@@ -449,7 +524,7 @@ export function ExportSheet({
 
   if (isDesktop) {
     return (
-      <Sheet open={open} onOpenChange={onOpenChange}>
+      <Sheet open={open} onOpenChange={changeOpen}>
         <SheetContent
           side="end"
           className="w-full gap-0 p-0 sm:max-w-md"
@@ -464,7 +539,7 @@ export function ExportSheet({
   }
 
   return (
-    <BottomDrawer open={open} onOpenChange={onOpenChange}>
+    <BottomDrawer open={open} onOpenChange={changeOpen}>
       <BottomDrawerContent
         snapPoints={EXPORT_SNAP_POINTS}
         expandLabel={t('ui.dataView.export.expand')}

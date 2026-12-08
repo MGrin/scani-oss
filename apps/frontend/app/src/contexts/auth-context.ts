@@ -39,3 +39,14 @@ export function useIsDemo(): boolean {
 export function useSignedInUser(): AuthContextType['user'] | null {
   return useContext(AuthContext)?.user ?? null;
 }
+
+export interface AuthIdentity {
+  ownerId: string | null;
+  revision: number;
+  eligible: boolean;
+  logoutPending: boolean;
+}
+
+export function useAuthIdentity() {
+  return useContext(AuthContext);
+}

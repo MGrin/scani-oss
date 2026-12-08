@@ -3985,7 +3985,41 @@
       "inactiveAccount": "Inactive account",
       "includesChildren": "Includes subcategories",
       "emptyDetail": "No transactions on this page. Return to the first page or choose another category.",
-      "loading": "Loading spending…"
+      "loading": "Loading spending…",
+      "export": {
+        "subject": "Monthly category overview",
+        "scope": "{{month}} · All accounts",
+        "column": {
+          "month": "Month",
+          "kind": "Category kind",
+          "category": "Category",
+          "categoryId": "Category ID",
+          "currency": "Currency",
+          "currencyName": "Currency name",
+          "currencyId": "Currency ID",
+          "actual": "Recorded spending",
+          "limit": "Monthly limit",
+          "remaining": "Remaining",
+          "count": "Transaction count"
+        },
+        "from": "UTC start",
+        "to": "UTC end (exclusive)",
+        "effectiveTo": "Effective UTC end",
+        "splitExcluded": "Excluded split transactions",
+        "unclassifiedExcluded": "Excluded unclassified transactions",
+        "scopeLabel": "Scope",
+        "caveat": "Eligible accounts owned by you; native currencies; gross recorded spending, including child categories. Refunds do not replenish limits. Recorded spending may include unmatched transfers.",
+        "liveLabel": "Snapshot",
+        "live": "Actuals use current categories and eligible accounts. Historical months can change.",
+        "precisionLabel": "Excel precision",
+        "precisionNote": "Exact decimal text cells preserve digits. SUM may ignore text cells.",
+        "trigger": "Export overview",
+        "action": "Export {{count}} rows",
+        "empty": "No spending or monthly limits to export for this month.",
+        "precisionError": "Excel cannot preserve this fractional scale. Choose CSV to keep every digit.",
+        "failed": "Could not export this overview. Try again.",
+        "overviewOnly": "Export is available for All accounts in the monthly overview."
+      }
     },
     "budgets": {
       "title": "Monthly limits",

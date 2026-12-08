@@ -121,7 +121,12 @@ export function isShareDismissal(error: unknown): boolean {
   return error instanceof DOMException && error.name === 'AbortError';
 }
 
-export async function downloadFile(blob: Blob, fileName: string): Promise<DownloadResult> {
+export async function downloadFile(
+  blob: Blob,
+  fileName: string,
+  signal?: AbortSignal
+): Promise<DownloadResult> {
+  if (signal?.aborted) return { strategy: 'anchor', completed: false };
   const file = new File([blob], fileName, { type: blob.type });
   const strategy = resolveDownloadStrategy(readEnvironment(file));
 
@@ -134,9 +139,9 @@ export async function downloadFile(blob: Blob, fileName: string): Promise<Downlo
       // both redundant and a way to turn one export into two. Enforced by a
       // test rather than by this comment.
       await navigator.share({ files: [file] });
-      return { strategy, completed: true };
+      return { strategy, completed: !signal?.aborted };
     } catch (error) {
-      if (isShareDismissal(error)) return { strategy, completed: false };
+      if (signal?.aborted || isShareDismissal(error)) return { strategy, completed: false };
       // The share may already hold the payload — writing a second copy through
       // the anchor is never the right answer to an ambiguous failure. Hand the
       // error to the caller, which already reports it, and write nothing.
@@ -145,6 +150,7 @@ export async function downloadFile(blob: Blob, fileName: string): Promise<Downlo
     }
   }
 
+  if (signal?.aborted) return { strategy: 'anchor', completed: false };
   const url = URL.createObjectURL(blob);
   const anchor = document.createElement('a');
   anchor.href = url;

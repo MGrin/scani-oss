@@ -45,7 +45,7 @@ holdings retain history. Physically deleted data stays absent. Hiding data can
 change past totals; deactivation does not.
 
 The report covers your own accounts only. Household membership does not grant
-access to another owner’s spending or category names. It does not add rollover, forecasts, currency conversion or exports.
+access to another owner’s spending or category names. It does not add rollover, forecasts or currency conversion.
 
 ## Monthly limits
 
@@ -72,3 +72,27 @@ deletion preview. The sheet lists every affected month. A changed limit refuses 
 confirmation. Saved rules, including disabled rules, still prevent deletion.
 Replacement-category limits remain unchanged. Reparenting a root with limits refuses;
 renaming and recoloring remain available.
+
+
+## Export the monthly overview
+
+Select **All accounts**, then **Export overview**. CSV and Excel contain one selected
+UTC month. Account-filtered views and transaction drilldowns do not offer this export.
+An empty month disables export; configured limits without spending still produce rows.
+
+The file identifies each root category and currency by UUID. Uncategorized spending
+has its own row. Duplicate names or currency symbols remain separate. Recorded gross
+spending, limits and signed remaining amounts come from the same server snapshot.
+Zero limits remain zero; unset limits remain blank. There are no currency totals or
+client-side calculations. The filename uses the snapshot generation date.
+
+Choose comma or semicolon for CSV. Exact decimals use a full stop in either format.
+Excel stores amounts as decimal text when a numeric cell would lose digits. **SUM**
+may ignore those text cells. More than 30 fractional digits requires CSV. **Hide
+amounts** removes every financial column, including zero and negative values, while
+retaining category and currency identities and transaction counts.
+
+The file includes UTC bounds, generation time and exclusion counts. It uses current
+categories and eligible accounts; historical actuals can change. Changing owner,
+route or language, or closing the sheet, cancels pending preparation. Cancel cannot
+retract a file already handed to the browser or a native share target.

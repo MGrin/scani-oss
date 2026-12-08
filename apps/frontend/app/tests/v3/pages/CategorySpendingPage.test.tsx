@@ -153,3 +153,21 @@ test('incomplete and wrong-month reports suppress all financial amounts', () => 
   expect(render({ data: incomplete })).not.toContain(data.currencies[0]!.total);
   expect(render({ data: { ...data, month: '2025-12' } })).not.toContain(data.currencies[0]!.total);
 });
+
+test('filtered and detail scopes explain the overview-only export without widening input', () => {
+  for (const input of [
+    { month: '2026-01', accountId: 'account' },
+    { month: '2026-01', detail: { tokenId, category: 'uncategorized', offset: 0 } },
+  ]) {
+    const html = render({
+      input,
+      exportControl: (
+        <button type="button" disabled>
+          Export overview
+        </button>
+      ),
+    });
+    expect(html).toContain('Export is available for All accounts in the monthly overview.');
+    expect(html).toContain('disabled');
+  }
+});

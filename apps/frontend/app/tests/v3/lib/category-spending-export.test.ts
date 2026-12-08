@@ -1,0 +1,369 @@
+import '../../i18n-preload';
+
+import { describe, expect, test } from 'bun:test';
+import type { CategorySpendingReport } from '@scani/shared';
+import { addUiLocale, setUiLanguage, uiI18n } from '@scani/ui/i18n';
+import { toExportBlob } from '@scani/ui/v3/lib/export/format';
+import i18n, { createInstance } from 'i18next';
+import shellar from '../../../src/i18n/locales/ar.json';
+import shellen from '../../../src/i18n/locales/en.json';
+import shelles from '../../../src/i18n/locales/es.json';
+import shellfr from '../../../src/i18n/locales/fr.json';
+import shellid from '../../../src/i18n/locales/id.json';
+import shellja from '../../../src/i18n/locales/ja.json';
+import shellpt from '../../../src/i18n/locales/pt.json';
+import shellru from '../../../src/i18n/locales/ru.json';
+import shellzh from '../../../src/i18n/locales/zh.json';
+import v3ar from '../../../src/v3/i18n/locales/ar.json';
+import v3en from '../../../src/v3/i18n/locales/en.json';
+import v3es from '../../../src/v3/i18n/locales/es.json';
+import v3fr from '../../../src/v3/i18n/locales/fr.json';
+import v3id from '../../../src/v3/i18n/locales/id.json';
+import v3ja from '../../../src/v3/i18n/locales/ja.json';
+import v3pt from '../../../src/v3/i18n/locales/pt.json';
+import v3ru from '../../../src/v3/i18n/locales/ru.json';
+import v3zh from '../../../src/v3/i18n/locales/zh.json';
+import {
+  categorySpendingExportRows,
+  categorySpendingExportWorkbook,
+} from '../../../src/v3/lib/category-spending-export';
+
+const TOKEN = '10000000-0000-4000-8000-000000000001';
+const OTHER = '10000000-0000-4000-8000-000000000002';
+const ROOT = '20000000-0000-4000-8000-000000000001';
+const SECOND = '20000000-0000-4000-8000-000000000002';
+const input = { month: '2026-01' };
+const t = i18n.getFixedT('en');
+const actual = '123.000000000000000001';
+const remaining = '-23.000000000000000001';
+
+function report(): CategorySpendingReport {
+  return {
+    month: input.month,
+    from: '2026-01-01T00:00:00.000Z',
+    to: '2026-02-01T00:00:00.000Z',
+    effectiveTo: '2026-02-01T00:00:00.000Z',
+    generatedAt: '2026-12-07T00:00:00.000Z',
+    accounts: [{ id: ROOT, name: 'PRIVATE ACCOUNT MUST NOT EXPORT', isActive: true }],
+    currencies: [
+      {
+        tokenId: TOKEN,
+        symbol: 'USD',
+        name: 'Dollar',
+        total: actual,
+        count: 2,
+        unreviewedCount: 0,
+        categories: [{ categoryId: ROOT, name: '-1+1', color: null, total: actual, count: 2 }],
+      },
+    ],
+    budgets: [
+      {
+        categoryId: ROOT,
+        categoryName: '-1+1',
+        categoryColor: null,
+        tokenId: TOKEN,
+        symbol: 'USD',
+        tokenName: 'Dollar',
+        tokenActive: false,
+        limit: '100',
+        actual,
+        remaining,
+        count: 2,
+      },
+    ],
+    excludedSplitCount: 3,
+    excludedUnclassifiedCount: 4,
+    detail: null,
+  };
+}
+const workbook = (data = report(), format: 'csv' | 'xlsx' = 'csv', hideAmounts = false) =>
+  categorySpendingExportWorkbook(input, data, t, { format, hideAmounts });
+
+async function xmlEntries(blob: Blob): Promise<Map<string, string>> {
+  const bytes = new Uint8Array(await blob.arrayBuffer());
+  const view = new DataView(bytes.buffer);
+  let end = bytes.length - 22;
+  while (end >= 0 && view.getUint32(end, true) !== 0x06054b50) end -= 1;
+  expect(end).toBeGreaterThanOrEqual(0);
+  let offset = view.getUint32(end + 16, true);
+  const entries = new Map<string, string>();
+  for (let i = 0; i < view.getUint16(end + 10, true); i += 1) {
+    expect(view.getUint32(offset, true)).toBe(0x02014b50);
+    const method = view.getUint16(offset + 10, true);
+    const size = view.getUint32(offset + 20, true);
+    const nameLength = view.getUint16(offset + 28, true);
+    const name = new TextDecoder().decode(bytes.slice(offset + 46, offset + 46 + nameLength));
+    const local = view.getUint32(offset + 42, true);
+    const start = local + 30 + view.getUint16(local + 26, true) + view.getUint16(local + 28, true);
+    const payload = new Blob([bytes.slice(start, start + size)]);
+    expect([0, 8]).toContain(method);
+    const text =
+      method === 0
+        ? await payload.text()
+        : await new Response(
+            payload.stream().pipeThrough(new DecompressionStream('deflate-raw'))
+          ).text();
+    entries.set(name, text);
+    offset +=
+      46 + nameLength + view.getUint16(offset + 30, true) + view.getUint16(offset + 32, true);
+  }
+  return entries;
+}
+
+describe('monthly overview workbook', () => {
+  test('exports exact server figures and all eleven columns in the accepted order', () => {
+    const book = workbook();
+    expect(book.sheets).toHaveLength(1);
+    expect(book.sheets[0]!.headers).toEqual([
+      'Month',
+      'Category kind',
+      'Category',
+      'Category ID',
+      'Currency',
+      'Currency name',
+      'Currency ID',
+      'Recorded spending',
+      'Monthly limit',
+      'Remaining',
+      'Transaction count',
+    ]);
+    expect(book.sheets[0]!.rows[0]).toMatchObject([
+      { kind: 'text', value: '2026-01' },
+      { kind: 'text', value: 'root' },
+      { kind: 'text', value: '-1+1' },
+      { kind: 'text', value: ROOT },
+      { kind: 'text', value: 'USD' },
+      { kind: 'text', value: 'Dollar' },
+      { kind: 'text', value: TOKEN },
+      { kind: 'number', value: actual },
+      { kind: 'number', value: '100' },
+      { kind: 'number', value: remaining },
+      { kind: 'number', value: '2' },
+    ]);
+    expect(book.sheets[0]!.totalColumns?.some(Boolean)).toBe(false);
+    expect(JSON.stringify(book.provenance)).not.toContain('PRIVATE ACCOUNT');
+    expect(book.provenance.generatedAt.toISOString()).toBe('2026-12-07T00:00:00.000Z');
+  });
+
+  test('unions UUIDs rather than labels, retaining uncategorized and budget-only inactive identities', () => {
+    const data = report();
+    data.currencies[0]!.categories.push({
+      categoryId: null,
+      name: null,
+      color: null,
+      total: '1',
+      count: 1,
+    });
+    data.budgets!.push({
+      ...data.budgets![0]!,
+      categoryId: SECOND,
+      tokenId: OTHER,
+      actual: '0',
+      limit: '0',
+      remaining: '0',
+      count: 0,
+    });
+    const sheet = workbook(data).sheets[0]!;
+    expect(sheet.rows).toHaveLength(3);
+    expect(sheet.rows.map((row) => [row[1], row[3], row[6]])).toMatchObject([
+      [{ value: 'root' }, { value: ROOT }, { value: TOKEN }],
+      [{ value: 'uncategorized' }, { kind: 'blank' }, { value: TOKEN }],
+      [{ value: 'root' }, { value: SECOND }, { value: OTHER }],
+    ]);
+    expect(sheet.rows[1]![8]).toEqual({ kind: 'blank' });
+    expect(sheet.rows[1]![9]).toEqual({ kind: 'blank' });
+    expect(sheet.rows[2]![8]).toMatchObject({ kind: 'number', value: '0' });
+  });
+
+  test('empty differs from budget-only, and unconfigured zero-spend roots add no rows', () => {
+    const data = report();
+    data.currencies = [];
+    expect(categorySpendingExportRows(input, data)).toHaveLength(1);
+    data.budgets = [];
+    expect(categorySpendingExportRows(input, data)).toEqual([]);
+    expect(() => workbook(data)).toThrow();
+    data.currencies = [
+      {
+        ...report().currencies[0]!,
+        categories: [{ categoryId: ROOT, name: 'Empty', color: null, total: '0', count: 7 }],
+      },
+    ];
+    expect(categorySpendingExportRows(input, data)).toEqual([]);
+  });
+
+  test('refuses a wider scope, wrong month, absent budget envelope or financial mismatch', () => {
+    for (const forged of [
+      { ...input, accountId: ROOT },
+      { ...input, detail: { tokenId: TOKEN, category: ROOT, offset: 0 } },
+      { ...input, unexpected: true },
+    ]) {
+      expect(() => categorySpendingExportRows(forged, report())).toThrow();
+    }
+    for (const change of [
+      (data: CategorySpendingReport) => {
+        data.month = '2026-02';
+      },
+      (data: CategorySpendingReport) => {
+        data.budgets = null;
+      },
+      (data: CategorySpendingReport) => {
+        data.budgets![0]!.actual = '124';
+      },
+      (data: CategorySpendingReport) => {
+        data.budgets![0]!.count = 3;
+      },
+      (data: CategorySpendingReport) => {
+        data.budgets![0]!.remaining = 'NaN';
+      },
+      (data: CategorySpendingReport) => {
+        data.budgets!.push(data.budgets![0]!);
+      },
+    ]) {
+      const data = report();
+      change(data);
+      expect(() => workbook(data)).toThrow();
+    }
+  });
+
+  test('actual CSV bytes retain precision, signed numbers, quoting and safe text', async () => {
+    for (const separator of [',', ';'] as const) {
+      const book = workbook();
+      const blob = await toExportBlob(book, 'csv', separator);
+      const bytes = new Uint8Array(await blob.arrayBuffer());
+      expect([...bytes.slice(0, 3)]).toEqual([239, 187, 191]);
+      const text = await blob.text();
+      expect(text).toContain(actual);
+      expect(text).toContain(remaining);
+      expect(text).toContain("'-1+1");
+      expect(text).not.toContain('PRIVATE ACCOUNT');
+      expect(text).toContain(`# Rows: 1`);
+      expect(text).toContain(['Month', 'Category kind', 'Category'].join(separator));
+    }
+  });
+
+  test('normalizes user labels as text and quotes Unicode/multiline fields for either separator', async () => {
+    const data = report();
+    const name = '  =SUM("Гроші";1)\nمرحبا  ';
+    data.currencies[0]!.categories[0]!.name = name;
+    data.budgets![0]!.categoryName = name;
+    for (const separator of [',', ';'] as const) {
+      const text = await (await toExportBlob(workbook(data), 'csv', separator)).text();
+      expect(text).toContain('"\'=SUM(""Гроші"";1)\nمرحبا"');
+    }
+  });
+
+  test('sorts identities deterministically by code point without looking at amounts', () => {
+    const data = report();
+    data.budgets = [];
+    data.currencies[0]!.categories = [
+      { categoryId: ROOT, name: '\u{10000}', color: null, total: '1', count: 1 },
+      { categoryId: SECOND, name: '\ue000', color: null, total: '900', count: 1 },
+    ];
+    expect(categorySpendingExportRows(input, data).map((row) => row.categoryId)).toEqual([
+      SECOND,
+      ROOT,
+    ]);
+  });
+
+  test('XLSX XML retains exact fallback text, numeric nine-place scale and no formulas', async () => {
+    const data = report();
+    data.budgets![0]!.limit = '0.000000001';
+    const entries = await xmlEntries(await toExportBlob(workbook(data, 'xlsx'), 'xlsx', ','));
+    const xml = [...entries.values()].join('\n');
+    expect(xml).toContain(actual);
+    expect(xml).toContain(remaining);
+    expect(xml).toContain('0.000000000');
+    expect(xml).not.toMatch(/<f(?:[ >])/);
+    expect(entries.has('xl/worksheets/sheet2.xml')).toBe(true);
+  });
+
+  test('CSV preserves above30-decimal values; unhidden XLSX refuses and masked XLSX omits them', async () => {
+    const data = report();
+    const precise = '0.1234567890123456789012345678901';
+    data.currencies[0]!.categories[0]!.total = precise;
+    data.budgets![0]!.actual = precise;
+    data.budgets![0]!.limit = '97.654321';
+    expect(await (await toExportBlob(workbook(data), 'csv', ',')).text()).toContain(precise);
+    expect(() => workbook(data, 'xlsx')).toThrow();
+    const hidden = workbook(data, 'xlsx', true);
+    const xml = [...(await xmlEntries(await toExportBlob(hidden, 'xlsx', ','))).values()].join(
+      '\n'
+    );
+    expect(xml).not.toContain(precise);
+    expect(xml).not.toContain(remaining);
+    expect(xml).not.toContain('97.654321');
+    expect(hidden.sheets[0]!.rows[0]!.filter((cell) => cell.kind === 'number')).toMatchObject([
+      { value: '2' },
+    ]);
+    expect(hidden.sheets[0]!.headers).not.toContain('Monthly limit');
+    expect(hidden.provenance.amountsWithheld).toBe(true);
+  });
+});
+
+test('all nine locales produce actual CSV bytes and XLSX XML from own resources without fallback', async () => {
+  const bundles = {
+    ar: { ...shellar, ...v3ar },
+    en: { ...shellen, ...v3en },
+    es: { ...shelles, ...v3es },
+    fr: { ...shellfr, ...v3fr },
+    id: { ...shellid, ...v3id },
+    ja: { ...shellja, ...v3ja },
+    pt: { ...shellpt, ...v3pt },
+    ru: { ...shellru, ...v3ru },
+    zh: { ...shellzh, ...v3zh },
+  };
+  const previous = uiI18n.language;
+  const fallback = uiI18n.options.fallbackLng;
+  uiI18n.options.fallbackLng = false;
+  try {
+    for (const [language, bundle] of Object.entries(bundles)) {
+      const app = createInstance();
+      await app.init({
+        lng: language,
+        fallbackLng: false,
+        resources: { [language]: { translation: bundle } },
+        interpolation: { escapeValue: false },
+      });
+      addUiLocale(language, { ui: bundle.ui });
+      await setUiLanguage(language);
+      const fixed = app.getFixedT(language);
+      const data = report();
+      data.currencies[0]!.categories.push({
+        categoryId: null,
+        name: null,
+        color: null,
+        total: '1',
+        count: 1,
+      });
+      const labels = bundle.v3.spending.export;
+      expect(
+        app.exists('v3.spending.export.overviewOnly', { lng: language, fallbackLng: false })
+      ).toBe(true);
+      expect(fixed('v3.spending.export.overviewOnly')).toBe(labels.overviewOnly);
+      for (const key of Object.keys(labels.column))
+        expect(
+          app.exists(`v3.spending.export.column.${key}`, { lng: language, fallbackLng: false })
+        ).toBe(true);
+      for (const format of ['csv', 'xlsx'] as const) {
+        const book = categorySpendingExportWorkbook(input, data, fixed, {
+          format,
+          hideAmounts: false,
+        });
+        const blob = await toExportBlob(book, format, ';');
+        const artifact =
+          format === 'csv' ? await blob.text() : [...(await xmlEntries(blob)).values()].join('');
+        expect(artifact).toContain(labels.column.actual);
+        expect(artifact).toContain(fixed('v3.categories.uncategorized'));
+        expect(artifact).toContain(actual);
+        expect(artifact).toContain(remaining);
+        expect(artifact).not.toMatch(/(?:v3\.spending\.|ui\.export\.|\{\{)/);
+        expect(artifact).not.toContain('PRIVATE ACCOUNT');
+        expect(book.provenance.scope).toContain(input.month);
+        if (format === 'xlsx') expect(artifact).toContain(labels.precisionNote);
+      }
+    }
+  } finally {
+    uiI18n.options.fallbackLng = fallback;
+    await setUiLanguage(previous);
+  }
+});
