@@ -100,21 +100,31 @@ describe('@scani/ui owns an initialised i18next instance', () => {
 
 describe('the host app can move the package', () => {
   test('a language added and selected wins, and switching back restores English', async () => {
-    addUiLocale('fr', { ui: { toast: { errorTitle: 'Ça a raté' } } });
-    await setUiLanguage('fr');
-    // Reads through `uiT`, which is the module-level export every call site in
-    // the package uses. i18next REPLACES `instance.t` on `changeLanguage`, so a
-    // reference bound at import time would still say "Something went wrong"
-    // here — English correct forever, every translation stale.
-    expect(uiT('ui.toast.errorTitle')).toBe('Ça a raté');
+    const previousLanguage = uiI18n.language;
+    const probeLanguage = 'qaa';
+    try {
+      addUiLocale(probeLanguage, { ui: { toast: { errorTitle: 'Ça a raté' } } });
+      await setUiLanguage(probeLanguage);
+      // Reads through `uiT`, which is the module-level export every call site in
+      // the package uses. i18next REPLACES `instance.t` on `changeLanguage`, so a
+      // reference bound at import time would still say "Something went wrong"
+      // here — English correct forever, every translation stale.
+      expect(uiT('ui.toast.errorTitle')).toBe('Ça a raté');
 
-    // A key the injected locale does not carry falls back to the package's own
-    // English rather than rendering the key — the same partial-translation
-    // fallback the app relies on.
-    expect(uiT('ui.toast.viewDetails')).toBe('View Details');
+      // A key the injected locale does not carry falls back to the package's own
+      // English rather than rendering the key — the same partial-translation
+      // fallback the app relies on.
+      expect(uiT('ui.toast.viewDetails')).toBe('View Details');
 
-    await setUiLanguage('en');
-    expect(uiT('ui.toast.errorTitle')).toBe('Something went wrong');
+      await setUiLanguage('en');
+      expect(uiT('ui.toast.errorTitle')).toBe('Something went wrong');
+    } finally {
+      try {
+        await setUiLanguage(previousLanguage);
+      } finally {
+        uiI18n.removeResourceBundle(probeLanguage, 'translation');
+      }
+    }
   });
 });
 
