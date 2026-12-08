@@ -15,6 +15,7 @@ import { PageHeader, PageLayout } from '@scani/ui/v3/components/PageLayout';
 import { type ReactNode, useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, useLocation, useSearchParams } from 'react-router-dom';
+import { useIsDemo } from '@/contexts/auth-context';
 import { CategoryBudgetRows } from '../components/categories/CategoryBudgetRows';
 import { CategoryBudgets } from '../components/categories/CategoryBudgets';
 import { CategorySpendingExport } from '../components/categories/CategorySpendingExport';
@@ -51,6 +52,7 @@ function reportPath(input: CategorySpendingInput) {
 export function CategorySpendingPage() {
   const { t } = useTranslation();
   useDocumentTitle(t('v3.spending.title'));
+  const isDemo = useIsDemo();
   const [params, setParams] = useSearchParams();
   const location = useLocation();
   const month = params.get('month') ?? new Date().toISOString().slice(0, 7);
@@ -82,12 +84,18 @@ export function CategorySpendingPage() {
     <CategorySpendingView
       input={input}
       exportControl={
-        <CategorySpendingExport
-          input={input}
-          envelope={query.envelope}
-          ready={parsed.success && !query.isFetching && !query.isError}
-          routeScope={`${location.pathname}:${JSON.stringify(input)}`}
-        />
+        !isDemo ? (
+          <CategorySpendingExport
+            input={input}
+            envelope={query.envelope}
+            ready={parsed.success && !query.isFetching && !query.isError}
+            routeScope={`${location.pathname}:${parsed.success}:${JSON.stringify(
+              ['month', 'account', 'currency', 'category', 'offset'].map((key) =>
+                params.getAll(key)
+              )
+            )}`}
+          />
+        ) : undefined
       }
       budgetControls={
         parsed.success && !input.accountId && !input.detail ? (
@@ -193,6 +201,11 @@ export function CategorySpendingView({
           </div>
         }
       />
+      {exportControl && (input.accountId || input.detail) ? (
+        <p id="spending-export-overview-only" className="text-caption text-muted-foreground">
+          {t('v3.spending.export.overviewOnly')}
+        </p>
+      ) : null}
       <div className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2">
         <label className="flex min-w-0 flex-col gap-1 text-label">
           {t('v3.spending.month')}

@@ -4244,7 +4244,8 @@
         "action": "Exportar {{count}} linhas",
         "empty": "Não há despesas nem limites mensais para exportar neste mês.",
         "precisionError": "O Excel não preserva tantas casas decimais. Escolha CSV para manter todos os dígitos.",
-        "failed": "Não foi possível exportar o resumo. Tente novamente."
+        "failed": "Não foi possível exportar o resumo. Tente novamente.",
+        "overviewOnly": "A exportação está disponível para Todas as contas no resumo mensal."
       }
     },
     "budgets": {

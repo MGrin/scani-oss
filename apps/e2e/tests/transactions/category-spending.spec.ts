@@ -125,7 +125,10 @@ test('gross category report and bounded drilldown work with synthetic data on de
 
   await categoryLink.click();
   await expect(page.getByText('Transactions 1–50 of 52 · live', { exact: true })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Export overview', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Export overview', exact: true })).toBeDisabled();
+  await expect(
+    page.getByText('Export is available for All accounts in the monthly overview.', { exact: true })
+  ).toBeVisible();
   await page.getByRole('link', { name: 'Next', exact: true }).click();
   await expect(page.getByText('Transactions 51–52 of 52 · live', { exact: true })).toBeVisible();
   await page.getByRole('link', { name: 'Previous', exact: true }).click();
@@ -213,7 +216,10 @@ test('gross category report and bounded drilldown work with synthetic data on de
 
   await page.getByRole('combobox', { name: 'Account', exact: true }).click();
   await page.getByRole('option', { name: 'Report everyday', exact: true }).click();
-  await expect(page.getByRole('button', { name: 'Export overview', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Export overview', exact: true })).toBeDisabled();
+  await expect(
+    page.getByText('Export is available for All accounts in the monthly overview.', { exact: true })
+  ).toBeVisible();
 
   const otherContext = await browser.newContext(isolatedContextOptions(info, 'spending-other'));
   try {

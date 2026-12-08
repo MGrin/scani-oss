@@ -4247,7 +4247,8 @@
         "action": "Exporter {{count}} lignes",
         "empty": "Aucune dépense ni limite mensuelle à exporter pour ce mois.",
         "precisionError": "Excel ne peut pas conserver autant de décimales. Choisissez CSV pour conserver chaque chiffre.",
-        "failed": "Impossible d’exporter la synthèse. Réessayez."
+        "failed": "Impossible d’exporter la synthèse. Réessayez.",
+        "overviewOnly": "L’export est disponible pour Tous les comptes dans la synthèse mensuelle."
       }
     },
     "budgets": {

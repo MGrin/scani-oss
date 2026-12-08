@@ -3,12 +3,15 @@ import type { CategorySpendingReport } from '@scani/shared';
 import { setUiLanguage } from '@scani/ui/i18n';
 import * as toastModule from '@scani/ui/ui/use-toast';
 import * as formatModule from '@scani/ui/v3/lib/export/format';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { httpBatchLink } from '@trpc/client';
 import i18n from 'i18next';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { MemoryRouter, useNavigate } from 'react-router-dom';
 import type { AuthContextType } from '@/contexts/AuthContext';
 import { AuthContext, type AuthIdentity } from '@/contexts/auth-context';
+import { trpc } from '@/lib/trpc';
 import type { OwnedSpendingReport } from '@/v3/hooks/useCategorySpendingReport';
 
 const originalFormat = { ...formatModule };
@@ -24,6 +27,7 @@ mock.module('@scani/ui/ui/use-toast', () => ({
   showSuccess: (...args: unknown[]) => messages.push(args),
   showError: (...args: unknown[]) => messages.push(args),
 }));
+const { CategorySpendingPage } = await import('@/v3/pages/CategorySpendingPage');
 const { CategorySpendingExport } = await import(
   '@/v3/components/categories/CategorySpendingExport'
 );
@@ -383,3 +387,131 @@ test('precision refusal and writer failures use localized copy without financial
     expect(JSON.stringify(messages)).not.toContain('PRIVATE');
   });
 });
+
+for (const invalid of [
+  'account=invalid',
+  'currency=invalid&category=invalid',
+  'month=invalid',
+] as const) {
+  for (const roundTrip of [false, true]) {
+    test(`real page cancels delayed current-month export across ${invalid}${roundTrip ? ' and back' : ''}`, async () => {
+      await i18n.changeLanguage('en');
+      await setUiLanguage('en');
+      localStorage.clear();
+      messages.length = 0;
+      const month = new Date().toISOString().slice(0, 7);
+      const pending = deferred<Blob>();
+      let writes = 0;
+      let handoffs = 0;
+      write = () => {
+        writes++;
+        return pending.promise;
+      };
+      const oldFetch = globalThis.fetch;
+      const oldClick = HTMLAnchorElement.prototype.click;
+      HTMLAnchorElement.prototype.click = () => {
+        handoffs++;
+      };
+      const data = { ...report(), month };
+      globalThis.fetch = (async (input: string | URL | Request) => {
+        const url = new URL(String(input));
+        const paths = decodeURIComponent(url.pathname.slice(6)).split(',');
+        return new Response(
+          JSON.stringify(
+            paths.map((path) => ({
+              result: { data: path === 'transactions.spending' ? data : [] },
+            }))
+          ),
+          { headers: { 'Content-Type': 'application/json' } }
+        );
+      }) as unknown as typeof fetch;
+      const identity: AuthIdentity = {
+        ownerId: 'A',
+        revision: 1,
+        eligible: true,
+        logoutPending: false,
+      };
+      const auth: AuthContextType = {
+        user: { id: 'A', email: 'synthetic@test.invalid' },
+        session: { user: { id: 'A', email: 'synthetic@test.invalid' }, token: 'private-session' },
+        identityRevision: 1,
+        logoutPending: false,
+        getIdentity: () => identity,
+        status: 'authenticated',
+        isDemo: false,
+        loading: false,
+        signupUrl: null,
+        lastKnownUser: null,
+        retrySession: async () => {},
+        authenticate: async () => ({}),
+        verifyCode: async () => ({}),
+        sendCode: async () => ({}),
+        verifyTwoFactor: async () => ({}),
+        signInWithPasskey: async () => ({}),
+        signOut: async () => {},
+        resetPassword: async () => ({}),
+      };
+      const cache = new QueryClient({
+        defaultOptions: { queries: { retry: false, staleTime: 30_000 } },
+      });
+      const client = trpc.createClient({
+        links: [httpBatchLink({ url: 'http://synthetic.test/trpc' })],
+      });
+      let navigate!: ReturnType<typeof useNavigate>;
+      function RouteProbe() {
+        navigate = useNavigate();
+        return null;
+      }
+      const host = document.createElement('div');
+      document.body.append(host);
+      const root = createRoot(host);
+      const settle = async () => {
+        await act(async () => {
+          for (let i = 0; i < 8; i++) await new Promise((yes) => setTimeout(yes, 0));
+        });
+      };
+      try {
+        await act(async () =>
+          root.render(
+            <trpc.Provider client={client} queryClient={cache}>
+              <QueryClientProvider client={cache}>
+                <AuthContext.Provider value={auth}>
+                  <MemoryRouter initialEntries={[`/transactions/spending?month=${month}`]}>
+                    <RouteProbe />
+                    <CategorySpendingPage />
+                  </MemoryRouter>
+                </AuthContext.Provider>
+              </QueryClientProvider>
+            </trpc.Provider>
+          )
+        );
+        await settle();
+        await act(async () => button('Export overview').click());
+        await act(async () => button('Export 1 rows').click());
+        expect(writes).toBe(1);
+        const params = new URLSearchParams({ month, sheet: 'export:category-spending' });
+        for (const [key, value] of new URLSearchParams(invalid)) params.set(key, value);
+        await act(async () => navigate(`/transactions/spending?${params}`));
+        await settle();
+        if (roundTrip) {
+          await act(async () =>
+            navigate(`/transactions/spending?month=${month}&sheet=export%3Acategory-spending`)
+          );
+          await settle();
+        }
+        await act(async () => pending.resolve(new Blob(['old source snapshot'])));
+        await settle();
+        expect(handoffs).toBe(0);
+        expect(messages).toHaveLength(0);
+        expect(writes).toBe(1);
+      } finally {
+        await act(async () => root.unmount());
+        cache.clear();
+        host.remove();
+        document.body.innerHTML = '';
+        globalThis.fetch = oldFetch;
+        HTMLAnchorElement.prototype.click = oldClick;
+      }
+    });
+  }
+}

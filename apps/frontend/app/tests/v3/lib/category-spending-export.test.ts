@@ -334,6 +334,10 @@ test('all nine locales produce actual CSV bytes and XLSX XML from own resources 
         count: 1,
       });
       const labels = bundle.v3.spending.export;
+      expect(
+        app.exists('v3.spending.export.overviewOnly', { lng: language, fallbackLng: false })
+      ).toBe(true);
+      expect(fixed('v3.spending.export.overviewOnly')).toBe(labels.overviewOnly);
       for (const key of Object.keys(labels.column))
         expect(
           app.exists(`v3.spending.export.column.${key}`, { lng: language, fallbackLng: false })

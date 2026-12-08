@@ -182,13 +182,16 @@ export function CategorySpendingExport({
       if (generation.current === token) attempt.current = null;
     }
   };
-  if (input.accountId || input.detail || auth?.isDemo) return null;
+  if (auth?.isDemo) return null;
   return (
     <div className="min-w-0 space-y-2">
       <Button
         variant="outline"
         size="icon"
         aria-label={t('v3.spending.export.trigger')}
+        aria-describedby={
+          input.accountId || input.detail ? 'spending-export-overview-only' : undefined
+        }
         disabled={!available}
         onClick={() => {
           if (available) sheet.open();
@@ -200,7 +203,7 @@ export function CategorySpendingExport({
         <p className="text-caption text-muted-foreground">{t('v3.spending.export.empty')}</p>
       ) : null}
       <ExportSheet
-        open={open}
+        open={open && !input.accountId && !input.detail}
         onOpenChange={(next) => {
           if (!next) closeSheet.current();
           else sheet.open();

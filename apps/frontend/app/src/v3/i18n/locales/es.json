@@ -4244,7 +4244,8 @@
         "action": "Exportar {{count}} filas",
         "empty": "No hay gastos ni límites mensuales que exportar este mes.",
         "precisionError": "Excel no admite tantas posiciones decimales. Elige CSV para conservar todos los dígitos.",
-        "failed": "No se pudo exportar el resumen. Inténtalo de nuevo."
+        "failed": "No se pudo exportar el resumen. Inténtalo de nuevo.",
+        "overviewOnly": "La exportación está disponible para Todas las cuentas en el resumen mensual."
       }
     },
     "budgets": {

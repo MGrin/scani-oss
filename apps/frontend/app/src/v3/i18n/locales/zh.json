@@ -3786,7 +3786,8 @@
         "action": "导出{{count}}行",
         "empty": "本月没有可导出的支出或月度限额。",
         "precisionError": "Excel无法保留这么多小数位。请选择CSV以保存所有数字。",
-        "failed": "无法导出概览。请重试。"
+        "failed": "无法导出概览。请重试。",
+        "overviewOnly": "请在月度概览中选择所有账户以使用导出功能。"
       }
     },
     "budgets": {

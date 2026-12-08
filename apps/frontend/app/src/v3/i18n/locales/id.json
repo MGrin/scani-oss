@@ -3786,7 +3786,8 @@
         "action": "Ekspor {{count}} baris",
         "empty": "Tidak ada pengeluaran atau batas bulanan untuk diekspor pada bulan ini.",
         "precisionError": "Excel tidak dapat mempertahankan jumlah tempat desimal ini. Pilih CSV untuk menyimpan setiap digit.",
-        "failed": "Ringkasan tidak dapat diekspor. Coba lagi."
+        "failed": "Ringkasan tidak dapat diekspor. Coba lagi.",
+        "overviewOnly": "Ekspor tersedia untuk Semua akun dalam ringkasan bulanan."
       }
     },
     "budgets": {

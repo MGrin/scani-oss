@@ -400,19 +400,19 @@ export function ExportSheet({
   const [hideAmounts, setHideAmounts] = useState<boolean>(readHideAmounts);
   const [running, setRunning] = useState(false);
   const epoch = useRef(0);
-  const inFlight = useRef(false);
+  const inFlight = useRef<number | null>(null);
   const wasOpen = useRef(open);
   if (wasOpen.current !== open) {
     wasOpen.current = open;
     epoch.current += 1;
-    inFlight.current = false;
+    if (onCancelExport) inFlight.current = null;
   }
   const cancelLatest = useRef(onCancelExport);
   cancelLatest.current = onCancelExport;
   useEffect(
     () => () => {
       epoch.current += 1;
-      inFlight.current = false;
+      inFlight.current = null;
       cancelLatest.current?.();
     },
     []
@@ -421,9 +421,11 @@ export function ExportSheet({
   const changeOpen = (next: boolean) => {
     if (!next) {
       epoch.current += 1;
-      inFlight.current = false;
-      onCancelExport?.();
-      setRunning(false);
+      if (onCancelExport) {
+        inFlight.current = null;
+        onCancelExport();
+        setRunning(false);
+      }
     }
     onOpenChange(next);
   };
@@ -438,38 +440,40 @@ export function ExportSheet({
   useEffect(() => {
     if (!open) {
       setChosen(null);
-      setRunning(false);
-      onCancelExport?.();
+      if (onCancelExport) {
+        setRunning(false);
+        onCancelExport();
+      }
     }
   }, [open, onCancelExport]);
 
   const chooseFormat = (next: ExportFormat) => {
-    if (onCancelExport && inFlight.current) return;
+    if (onCancelExport && inFlight.current !== null) return;
     setFormat(next);
     writeExportFormat(next);
   };
   const chooseSeparator = (next: CsvSeparator) => {
-    if (onCancelExport && inFlight.current) return;
+    if (onCancelExport && inFlight.current !== null) return;
     setSeparator(next);
     writeCsvSeparator(next);
   };
   const chooseHideAmounts = (next: boolean) => {
-    if (onCancelExport && inFlight.current) return;
+    if (onCancelExport && inFlight.current !== null) return;
     setHideAmounts(next);
     writeHideAmounts(next);
   };
 
   const run = async () => {
-    if (!open || inFlight.current || disabled?.(scope)) return;
-    inFlight.current = true;
+    if (!open || inFlight.current !== null || disabled?.(scope)) return;
     const runEpoch = epoch.current;
+    inFlight.current = runEpoch;
     setRunning(true);
     try {
       await onExport({ scope, format, separator, hideAmounts });
       if (epoch.current === runEpoch) changeOpen(false);
     } finally {
-      if (epoch.current === runEpoch) {
-        inFlight.current = false;
+      if (inFlight.current === runEpoch) {
+        inFlight.current = null;
         setRunning(false);
       }
     }
@@ -481,7 +485,7 @@ export function ExportSheet({
       scopes={scopes}
       scope={scope}
       onScopeChange={(next) => {
-        if (!onCancelExport || !inFlight.current) setChosen(next);
+        if (!onCancelExport || inFlight.current === null) setChosen(next);
       }}
       frozen={frozen}
       formats={formats}
