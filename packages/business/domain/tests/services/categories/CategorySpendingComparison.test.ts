@@ -1,7 +1,7 @@
 import { afterEach, expect, setSystemTime, spyOn, test } from 'bun:test';
 import { getDb } from '@scani/db';
 import * as schema from '@scani/db/schema';
-import { eq, sql } from 'drizzle-orm';
+import { eq, inArray, sql } from 'drizzle-orm';
 import { PgDialect } from 'drizzle-orm/pg-core';
 import {
   CategorySpendingDataError,
@@ -11,11 +11,36 @@ import {
 import { spendingFixture } from '../../../test/helpers/category-spending';
 import { makeAccount, makeHolding, makeToken } from '../../../test/helpers/factories-extra';
 
-afterEach(() => setSystemTime());
+const fixtures: Awaited<ReturnType<typeof spendingFixture>>[] = [];
+const extraTokens: string[] = [];
+afterEach(async () => {
+  setSystemTime();
+  if (fixtures.length === 0) return;
+  const db = getDb();
+  await db.delete(schema.users).where(
+    inArray(
+      schema.users.id,
+      fixtures.map((f) => f.user.id)
+    )
+  );
+  await db
+    .delete(schema.tokens)
+    .where(inArray(schema.tokens.id, [...fixtures.map((f) => f.token.id), ...extraTokens]));
+  await db.delete(schema.institutions).where(
+    inArray(
+      schema.institutions.id,
+      fixtures.map((f) => f.account.institutionId)
+    )
+  );
+  fixtures.length = 0;
+  extraTokens.length = 0;
+});
 const service = () => new CategorySpendingService();
 const input = { month: '2026-03', compareMonth: '2026-02' };
 async function fixture() {
-  return spendingFixture(getDb());
+  const fixture = await spendingFixture(getDb());
+  fixtures.push(fixture);
+  return fixture;
 }
 
 test('March primary remains uncapped across February and January with exact inclusive and exclusive edges', async () => {
@@ -119,6 +144,7 @@ test('completed leap windows and zero-duration inclusive starts preserve native 
     typeId: f.token.typeId,
     marketSegment: crypto.randomUUID(),
   });
+  extraTokens.push(twin.id);
   await f.row({ tokenId: twin.id, quantity: '-99' });
   const other = await fixture();
   await expect(
@@ -134,6 +160,7 @@ test('paired SQL bypasses malformed budget data before execution and refuses a f
   const f = await fixture();
   await f.row({ quantity: '-2' });
   const crypto = await makeToken(getDb(), { typeId: f.token.typeId });
+  extraTokens.push(crypto.id);
   await getDb().insert(schema.monthlyCategoryBudgets).values({
     userId: f.user.id,
     categoryId: f.food.id,
@@ -199,6 +226,7 @@ test('both windows reuse monthly eligibility and distinguish same-symbol currenc
     name: f.token.name,
     marketSegment: crypto.randomUUID(),
   });
+  extraTokens.push(twin.id);
   const holding = await makeHolding(db, {
     userId: f.user.id,
     tokenId: twin.id,
