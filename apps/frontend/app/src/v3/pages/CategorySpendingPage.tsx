@@ -116,7 +116,7 @@ export function CategorySpendingPage() {
     setParams(search);
   };
   const previousMonth = (selected: string) => {
-    const date = new Date(`${selected}-01T00:00:00.000Z`);
+    const date = new Date(`${selected}-01T00:00:00Z`);
     date.setUTCMonth(date.getUTCMonth() - 1);
     return date.toISOString().slice(0, 7);
   };

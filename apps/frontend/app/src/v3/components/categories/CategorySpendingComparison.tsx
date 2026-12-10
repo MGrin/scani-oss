@@ -66,7 +66,7 @@ export function CategorySpendingComparison({
       ));
   const readError = error || (invalid ? t('v3.spending.error') : undefined);
   const current = !loading && !readError ? data : undefined;
-  const previous = new Date(`${input.month}-01T00:00:00.000Z`);
+  const previous = new Date(`${input.month}-01T00:00:00Z`);
   previous.setUTCMonth(previous.getUTCMonth() - 1);
   const comparisonMax = Number.isFinite(previous.getTime())
     ? previous.toISOString().slice(0, 7)
