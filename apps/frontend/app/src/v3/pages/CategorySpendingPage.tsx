@@ -1,7 +1,9 @@
 import {
+  type CategorySpendingComparisonInput,
   type CategorySpendingInput,
   type CategorySpendingReport,
   type CategorySpendingRow,
+  categorySpendingComparisonInputSchema,
   categorySpendingInputSchema,
 } from '@scani/shared';
 import { useDocumentTitle } from '@scani/ui/hooks/useDocumentTitle';
@@ -12,12 +14,14 @@ import { Block } from '@scani/ui/v3/components/Block';
 import { DataRow, DataRowList } from '@scani/ui/v3/components/DataRow';
 import { Numeric } from '@scani/ui/v3/components/Numeric';
 import { PageHeader, PageLayout } from '@scani/ui/v3/components/PageLayout';
+import { Columns2 } from 'lucide-react';
 import { type ReactNode, useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, useLocation, useSearchParams } from 'react-router-dom';
 import { useIsDemo } from '@/contexts/auth-context';
 import { CategoryBudgetRows } from '../components/categories/CategoryBudgetRows';
 import { CategoryBudgets } from '../components/categories/CategoryBudgets';
+import { CategorySpendingComparison } from '../components/categories/CategorySpendingComparison';
 import { CategorySpendingExport } from '../components/categories/CategorySpendingExport';
 import { CategoryCell } from '../components/transactions/ledgerConfig';
 import { useCategorySpendingReport } from '../hooks/useCategorySpendingReport';
@@ -71,7 +75,50 @@ export function CategorySpendingPage() {
       : undefined,
   });
   const input = parsed.success ? parsed.data : { month: new Date().toISOString().slice(0, 7) };
-  const query = useCategorySpendingReport(input, parsed.success);
+  const comparisonMode = params.has('compare');
+  const rawScope = JSON.stringify(
+    ['month', 'compare', 'account', 'currency', 'category', 'offset'].map((key) =>
+      params.getAll(key)
+    )
+  );
+  const pair = categorySpendingComparisonInputSchema.safeParse({
+    month,
+    compareMonth: params.get('compare'),
+    accountId: params.get('account') ?? undefined,
+  });
+  const comparisonValid =
+    pair.success &&
+    !hasDetail &&
+    !isDemo &&
+    ['month', 'compare', 'account'].every((key) => params.getAll(key).length <= 1);
+  const comparisonInput: CategorySpendingComparisonInput = pair.success
+    ? pair.data
+    : { month, compareMonth: params.get('compare') ?? '' };
+  const query = useCategorySpendingReport(
+    input,
+    parsed.success && !comparisonMode,
+    comparisonMode
+      ? { mode: 'comparison', input: comparisonInput, valid: comparisonValid, rawScope }
+      : undefined
+  );
+  const navigateComparison = (next: CategorySpendingComparisonInput) => {
+    const search = new URLSearchParams({ month: next.month, compare: next.compareMonth });
+    if (next.accountId) search.set('account', next.accountId);
+    setParams(search);
+  };
+  const previousMonth = (selected: string) => {
+    const date = new Date(`${selected}-01T00:00:00.000Z`);
+    date.setUTCMonth(date.getUTCMonth() - 1);
+    return date.toISOString().slice(0, 7);
+  };
+  const exportControl = !isDemo ? (
+    <CategorySpendingExport
+      input={input}
+      envelope={query.envelope}
+      ready={!comparisonMode && parsed.success && !query.isFetching && !query.isError}
+      routeScope={`${location.pathname}:${comparisonMode}:${parsed.success}:${rawScope}`}
+    />
+  ) : undefined;
   useEffect(() => {
     const href = (location.state as { focusHref?: string } | null)?.focusHref;
     if (query.data && href) {
@@ -80,21 +127,65 @@ export function CategorySpendingPage() {
         ?.focus();
     }
   }, [query.data, location.state]);
+  if (comparisonMode)
+    return (
+      <>
+        <div hidden>{exportControl}</div>
+        <CategorySpendingComparison
+          input={comparisonInput}
+          data={query.comparisonData}
+          loading={comparisonValid && query.isFetching}
+          error={
+            !comparisonValid
+              ? t('v3.spending.invalid')
+              : query.isError
+                ? t('v3.spending.error')
+                : undefined
+          }
+          onChange={navigateComparison}
+          onOverview={() =>
+            setParams(
+              new URLSearchParams(
+                reportPath({
+                  month,
+                  accountId: pair.success ? pair.data.accountId : undefined,
+                }).split('?')[1]
+              )
+            )
+          }
+          onRetry={() => {
+            if (comparisonValid) void query.refetch();
+            else {
+              const current = new Date().toISOString().slice(0, 7);
+              navigateComparison({ month: current, compareMonth: previousMonth(current) });
+            }
+          }}
+        />
+      </>
+    );
   return (
     <CategorySpendingView
       input={input}
-      exportControl={
-        !isDemo ? (
-          <CategorySpendingExport
-            input={input}
-            envelope={query.envelope}
-            ready={parsed.success && !query.isFetching && !query.isError}
-            routeScope={`${location.pathname}:${parsed.success}:${JSON.stringify(
-              ['month', 'account', 'currency', 'category', 'offset'].map((key) =>
-                params.getAll(key)
-              )
-            )}`}
-          />
+      exportControl={exportControl}
+      comparisonControl={
+        !isDemo && !input.detail ? (
+          <Button
+            variant="outline"
+            size="icon"
+            className="h-11 w-11"
+            aria-label={t('v3.spending.compare.trigger')}
+            title={t('v3.spending.compare.trigger')}
+            disabled={!parsed.success || input.month <= '1900-01'}
+            onClick={() =>
+              navigateComparison({
+                month: input.month,
+                compareMonth: previousMonth(input.month),
+                accountId: input.accountId,
+              })
+            }
+          >
+            <Columns2 aria-hidden="true" className="h-4 w-4" />
+          </Button>
         ) : undefined
       }
       budgetControls={
@@ -165,11 +256,13 @@ export function CategorySpendingView({
   onRetry,
   budgetControls,
   exportControl,
+  comparisonControl,
 }: {
   input: CategorySpendingInput;
   data?: CategorySpendingReport;
   budgetControls?: ReactNode;
   exportControl?: ReactNode;
+  comparisonControl?: ReactNode;
   loading: boolean;
   error?: string;
   onChange: (input: CategorySpendingInput) => void;
@@ -195,6 +288,7 @@ export function CategorySpendingView({
         action={
           <div className="flex shrink-0 items-center gap-2">
             {exportControl}
+            {comparisonControl}
             <Button asChild variant="outline">
               <Link to={V3_ROUTES.transactions}>{t('v3.transactions.title')}</Link>
             </Button>

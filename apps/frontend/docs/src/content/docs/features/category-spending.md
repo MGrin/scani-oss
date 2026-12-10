@@ -47,6 +47,38 @@ change past totals; deactivation does not.
 The report covers your own accounts only. Household membership does not grant
 access to another owner’s spending or category names. It does not add rollover, forecasts or currency conversion.
 
+## Compare two months
+
+Select **Compare months** in a monthly overview. The primary month keeps the
+current month and account selection. The comparison defaults to the preceding
+month; January 1900 disables comparison. Choose an earlier comparison month.
+Both periods use the same optional account and the same recorded-spending rules.
+Comparison is unavailable in demo mode.
+
+Completed months use their full UTC calendar windows. For the current month,
+the primary period runs from its start through one captured server instant,
+including that instant. The earlier month uses the same elapsed duration,
+capped at its calendar end. Calendar ends are excluded. Both starts are included,
+even when the captured instant equals the primary month's start.
+
+For example, at March 31, 12:00 UTC, March includes March 30 spending whether
+you compare February or January. February ends at March 1, 00:00 UTC, excluded;
+January reaches January 31, 12:00 UTC, included. February's shorter window never
+clips March's recorded spending. Leap-year February contains 29 days.
+
+The comparison shows both actual UTC windows, their durations and any cap or
+duration difference. Each native currency stays separate. A change is primary
+minus comparison, calculated exactly on the server. Positive changes show `+`,
+negative changes show `−`, and zero is unsigned. These signs do not label a
+change as good or bad. Totals are not normalized, converted or rounded.
+
+Both periods and current category identities come from one database snapshot.
+A missing recorded bucket contributes zero; a failed read fails the whole pair.
+Missing records still do not prove no actual spending occurred. Comparison has
+no budget editor, transaction drilldown or export. **Monthly overview** preserves
+the primary month and account and loads a fresh report before overview export
+can become available. Leaving the overview cancels pending export preparation.
+
 ## Monthly limits
 
 With **All accounts** selected, set an explicit root-category limit for the selected

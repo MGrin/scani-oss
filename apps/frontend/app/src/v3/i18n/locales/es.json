@@ -4246,6 +4246,26 @@
         "precisionError": "Excel no admite tantas posiciones decimales. Elige CSV para conservar todos los dígitos.",
         "failed": "No se pudo exportar el resumen. Inténtalo de nuevo.",
         "overviewOnly": "La exportación está disponible para Todas las cuentas en el resumen mensual."
+      },
+      "compare": {
+        "title": "Comparar gastos",
+        "trigger": "Comparar meses",
+        "overview": "Resumen mensual",
+        "primary": "Período principal",
+        "comparison": "Período de comparación",
+        "change": "Cambio",
+        "total": "Gasto total registrado",
+        "fullMonths": "Dos meses naturales completos en UTC.",
+        "monthToDate": "Mes principal hasta el instante UTC capturado; el mes anterior usa la misma duración, limitada por su final.",
+        "bounds": "Inicio UTC incluido; final efectivo {{end}}.",
+        "inclusive": "incluido",
+        "exclusive": "excluido",
+        "duration": "Duración real: {{days}} días, {{hours}} horas ({{ms}} ms).",
+        "monthEnd": "Fin del mes (excluido):",
+        "capped": "La comparación alcanza el fin de su mes. El período principal conserva todos los gastos registrados hasta el instante capturado.",
+        "unequal": "Las duraciones difieren. Los totales no se normalizan ni convierten.",
+        "counts": "Operaciones: {{count}} · Retiradas sin revisar: {{unreviewed}}",
+        "exclusions": "Excluidas — Principal: {{primarySplit}} divididas, {{primaryUnclassified}} sin clasificar. Comparación: {{comparisonSplit}} divididas, {{comparisonUnclassified}} sin clasificar."
       }
     },
     "budgets": {

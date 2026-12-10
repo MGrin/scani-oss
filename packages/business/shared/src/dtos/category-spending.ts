@@ -25,6 +25,80 @@ export const categorySpendingInputSchema = z
   .strict();
 
 export type CategorySpendingInput = z.infer<typeof categorySpendingInputSchema>;
+
+const comparisonInput = (clock: () => Date) =>
+  z
+    .object({
+      month: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/),
+      compareMonth: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/),
+      accountId: selectorId.optional(),
+    })
+    .strict()
+    .superRefine((input, ctx) => {
+      const current = clock().toISOString().slice(0, 7);
+      if (
+        input.compareMonth < '1900-01' ||
+        input.month > current ||
+        input.compareMonth >= input.month
+      ) {
+        ctx.addIssue({
+          code: 'custom',
+          message: 'Choose an earlier comparison from January 1900 through the current UTC month.',
+        });
+      }
+    });
+
+export const categorySpendingComparisonInputSchema = comparisonInput(() => new Date());
+export type CategorySpendingComparisonInput = z.infer<typeof categorySpendingComparisonInputSchema>;
+export function parseCategorySpendingComparisonInput(
+  input: unknown,
+  at: Date
+): CategorySpendingComparisonInput {
+  return comparisonInput(() => at).parse(input);
+}
+
+export interface CategorySpendingWindow {
+  fromInclusive: string;
+  monthEndExclusive: string;
+  effectiveTo: string;
+  effectiveToInclusive: boolean;
+  durationMs: number;
+}
+
+interface SpendingPair {
+  primaryTotal: string;
+  comparisonTotal: string;
+  delta: string;
+  primaryCount: number;
+  comparisonCount: number;
+  primaryUnreviewedCount: number;
+  comparisonUnreviewedCount: number;
+}
+
+export interface CategorySpendingComparison {
+  month: string;
+  compareMonth: string;
+  accountId: string | null;
+  generatedAt: string;
+  windowMode: 'full-months' | 'month-to-date';
+  comparisonCapped: boolean;
+  unequalDurations: boolean;
+  primaryWindow: CategorySpendingWindow;
+  comparisonWindow: CategorySpendingWindow;
+  accounts: CategorySpendingReport['accounts'];
+  currencies: (SpendingPair & {
+    tokenId: string;
+    symbol: string;
+    name: string;
+    categories: (SpendingPair & {
+      categoryId: string | null;
+      name: string | null;
+      color: string | null;
+    })[];
+  })[];
+  primaryExclusions: { splitCount: number; unclassifiedCount: number };
+  comparisonExclusions: { splitCount: number; unclassifiedCount: number };
+}
 export interface CategorySpendingRow {
   id: string;
   occurredAt: string;

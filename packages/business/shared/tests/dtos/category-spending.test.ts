@@ -1,5 +1,35 @@
 import { describe, expect, test } from 'bun:test';
-import { categorySpendingInputSchema } from '../../src/dtos/category-spending';
+import {
+  categorySpendingComparisonInputSchema,
+  categorySpendingInputSchema,
+  parseCategorySpendingComparisonInput,
+} from '../../src/dtos/category-spending';
+
+test('paired months use one server instant and accept only an earlier comparison and one account', () => {
+  const at = new Date('2026-03-31T12:00:00Z');
+  const input = { month: '2026-03', compareMonth: '2026-02' };
+  expect(parseCategorySpendingComparisonInput(input, at)).toEqual(input);
+  expect(
+    parseCategorySpendingComparisonInput({ month: '1900-02', compareMonth: '1900-01' }, at)
+  ).toBeDefined();
+  for (const override of [
+    { compareMonth: '2026-03' },
+    { compareMonth: '2026-04' },
+    { compareMonth: '1899-12' },
+    { month: '2026-04' },
+    { month: '2026-3' },
+    { userId: crypto.randomUUID() },
+    { effectiveTo: at.toISOString() },
+    { detail: {} },
+    { fx: true },
+    { budgets: true },
+  ])
+    expect(() => parseCategorySpendingComparisonInput({ ...input, ...override }, at)).toThrow();
+  const id = crypto.randomUUID().toUpperCase();
+  expect(categorySpendingComparisonInputSchema.parse({ ...input, accountId: id }).accountId).toBe(
+    id.toLowerCase()
+  );
+});
 
 describe('category spending input', () => {
   test('accepts bounded UTC months and refuses unknown nested scope', () => {

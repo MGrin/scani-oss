@@ -3788,6 +3788,26 @@
         "precisionError": "Excelではこの小数桁数を保持できません。全桁を保存するにはCSVを選択してください。",
         "failed": "概要をエクスポートできませんでした。再試行してください。",
         "overviewOnly": "月次概要で「すべての口座」を選択するとエクスポートできます。"
+      },
+      "compare": {
+        "title": "支出を比較",
+        "trigger": "月を比較",
+        "overview": "月次概要",
+        "primary": "主期間",
+        "comparison": "比較期間",
+        "change": "差額",
+        "total": "記録済み支出の合計",
+        "fullMonths": "UTCの暦月全体を2か月比較します。",
+        "monthToDate": "主月は取得したUTC時刻まで。過去月は同じ経過時間で、その月の末尾までに制限します。",
+        "bounds": "UTC開始時刻を含む。実効終了時刻は{{end}}。",
+        "inclusive": "含む",
+        "exclusive": "含まない",
+        "duration": "実際の期間：{{days}}日{{hours}}時間（{{ms}}ミリ秒）。",
+        "monthEnd": "暦月の終了（含まない）：",
+        "capped": "比較期間は月の末尾に達しています。主期間は取得時刻までの記録済み支出をすべて含みます。",
+        "unequal": "期間の長さが異なります。合計の正規化や通貨換算は行いません。",
+        "counts": "取引件数：{{count}}・未確認の出金件数：{{unreviewed}}",
+        "exclusions": "除外 — 主期間：分割{{primarySplit}}件、未分類{{primaryUnclassified}}件。比較期間：分割{{comparisonSplit}}件、未分類{{comparisonUnclassified}}件。"
       }
     },
     "budgets": {

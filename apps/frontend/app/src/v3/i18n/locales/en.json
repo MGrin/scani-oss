@@ -4019,6 +4019,26 @@
         "precisionError": "Excel cannot preserve this fractional scale. Choose CSV to keep every digit.",
         "failed": "Could not export this overview. Try again.",
         "overviewOnly": "Export is available for All accounts in the monthly overview."
+      },
+      "compare": {
+        "title": "Compare spending",
+        "trigger": "Compare months",
+        "overview": "Monthly overview",
+        "primary": "Primary period",
+        "comparison": "Comparison period",
+        "change": "Change",
+        "total": "Total recorded spending",
+        "fullMonths": "Two complete UTC calendar months.",
+        "monthToDate": "Primary month to the captured UTC instant; the earlier month uses the same elapsed duration, capped at its end.",
+        "bounds": "UTC start included; effective end {{end}}.",
+        "inclusive": "included",
+        "exclusive": "excluded",
+        "duration": "Actual duration: {{days}} days, {{hours}} hours ({{ms}} ms).",
+        "monthEnd": "Calendar end (excluded):",
+        "capped": "The comparison reaches its calendar end. The primary period still includes all recorded spending through the captured instant.",
+        "unequal": "Durations differ. Totals are not normalized or converted.",
+        "counts": "Transactions: {{count}} · Unreviewed withdrawals: {{unreviewed}}",
+        "exclusions": "Excluded — Primary: {{primarySplit}} split, {{primaryUnclassified}} unclassified. Comparison: {{comparisonSplit}} split, {{comparisonUnclassified}} unclassified."
       }
     },
     "budgets": {

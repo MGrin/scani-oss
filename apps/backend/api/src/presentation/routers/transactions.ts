@@ -18,10 +18,11 @@ import {
   CategorySpendingService,
   LearnedCategoryRules,
 } from '@scani/domain/services';
-import { categorySpendingInputSchema } from '@scani/shared';
+import { categorySpendingComparisonInputSchema, categorySpendingInputSchema } from '@scani/shared';
 import { TRPCError } from '@trpc/server';
 import { Container } from 'typedi';
 import { z } from 'zod';
+import { isDemoMode } from '../../config/demo';
 import { strictInput } from '../lib/strict-input';
 import { requireAuth } from '../middleware/auth';
 import { protectedProcedure, router } from '../trpc';
@@ -45,6 +46,28 @@ const ListInput = z.object({
 });
 
 export const transactionsRouter = router({
+  spendingComparison: protectedProcedure
+    .input(strictInput(categorySpendingComparisonInputSchema))
+    .query(async ({ ctx, input }) => {
+      if (isDemoMode())
+        throw new TRPCError({
+          code: 'FORBIDDEN',
+          message: 'Spending comparison is unavailable in demo mode.',
+        });
+      const { dbUser } = await requireAuth(ctx);
+      try {
+        return await Container.get(CategorySpendingService).readComparison(dbUser.id, input);
+      } catch (error) {
+        if (error instanceof CategorySpendingNotFoundError)
+          throw new TRPCError({ code: 'NOT_FOUND', message: error.message });
+        if (error instanceof CategorySpendingDataError)
+          throw new TRPCError({ code: 'PRECONDITION_FAILED', message: error.message });
+        throw new TRPCError({
+          code: 'INTERNAL_SERVER_ERROR',
+          message: 'Spending comparison could not be loaded. Refresh before trying again.',
+        });
+      }
+    }),
   spending: protectedProcedure
     .input(strictInput(categorySpendingInputSchema))
     .query(async ({ ctx, input }) => {

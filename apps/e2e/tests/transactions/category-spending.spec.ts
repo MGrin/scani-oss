@@ -126,6 +126,56 @@ test('gross category report and bounded drilldown work with synthetic data on de
   expect(csvText).toContain('Uncategorized');
   expect(csvText).not.toContain('Report everyday');
 
+  const pairedResponse = page.waitForResponse(
+    (response) => response.url().includes('transactions.spendingComparison') && response.ok()
+  );
+  await page.getByRole('button', { name: 'Compare months', exact: true }).click();
+  const paired = await pairedResponse;
+  expect(paired.status()).toBe(200);
+  await expect(page.getByRole('heading', { name: 'Compare spending', exact: true })).toBeVisible();
+  await expect(page.getByLabel('Primary period', { exact: true })).toHaveValue('2026-01');
+  await expect(page.getByLabel('Comparison period', { exact: true })).toHaveValue('2025-12');
+  await page.getByLabel('Primary period', { exact: true }).focus();
+  await expect(page.getByLabel('Primary period', { exact: true })).toBeFocused();
+  await page.getByRole('combobox', { name: 'Account', exact: true }).focus();
+  await page.getByRole('combobox', { name: 'Account', exact: true }).press('ArrowDown');
+  await expect(page.getByRole('listbox')).toBeVisible();
+  await page.getByRole('listbox').press('Escape');
+  await expect(page.getByRole('combobox', { name: 'Account', exact: true })).toBeFocused();
+  const comparison = await trpcGet<{
+    currencies: { primaryTotal: string; comparisonTotal: string; delta: string }[];
+    primaryWindow: { effectiveTo: string; effectiveToInclusive: boolean };
+    comparisonWindow: { effectiveTo: string; effectiveToInclusive: boolean };
+  }>(page, 'transactions.spendingComparison', { month: '2026-01', compareMonth: '2025-12' });
+  expect(comparison.currencies[0]).toMatchObject({
+    primaryTotal: '55',
+    comparisonTotal: '0',
+    delta: '55',
+  });
+  await expect(page.getByText('+55', { exact: true }).first()).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Export overview', exact: true })).toBeHidden();
+  await page.setViewportSize({ width: 360, height: 800 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  for (const label of ['Primary period', 'Comparison period'])
+    expect(
+      (await page.getByLabel(label, { exact: true }).boundingBox())?.height
+    ).toBeGreaterThanOrEqual(44);
+  const pairViolations = (
+    await new AxeBuilder({ page }).include('main').analyze()
+  ).violations.filter((violation) => ['critical', 'serious'].includes(violation.impact ?? ''));
+  expect(pairViolations).toEqual([]);
+  await page.screenshot({ path: info.outputPath('comparison-phone.png'), fullPage: true });
+  const freshOverview = page.waitForResponse(
+    (response) =>
+      response.url().includes('transactions.spending') &&
+      !response.url().includes('spendingComparison') &&
+      response.ok()
+  );
+  await page.getByRole('button', { name: 'Monthly overview', exact: true }).press('Enter');
+  await freshOverview;
+  await expect(page.getByRole('button', { name: 'Export overview', exact: true })).toBeEnabled();
+  await page.setViewportSize({ width: 1280, height: 900 });
+
   await categoryLink.click();
   await expect(page.getByText('Transactions 1–50 of 52 · live', { exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Export overview', exact: true })).toBeDisabled();
