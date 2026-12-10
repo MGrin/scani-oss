@@ -3788,6 +3788,26 @@
         "precisionError": "Excel无法保留这么多小数位。请选择CSV以保存所有数字。",
         "failed": "无法导出概览。请重试。",
         "overviewOnly": "请在月度概览中选择所有账户以使用导出功能。"
+      },
+      "compare": {
+        "title": "比较支出",
+        "trigger": "比较月份",
+        "overview": "月度概览",
+        "primary": "主要期间",
+        "comparison": "比较期间",
+        "change": "变化",
+        "total": "已记录支出总额",
+        "fullMonths": "两个完整的UTC日历月。",
+        "monthToDate": "主要月份截至捕获的UTC时刻；较早月份使用相同的已过时长，但不超过该月末。",
+        "bounds": "包含UTC起点；实际终点{{end}}。",
+        "inclusive": "包含",
+        "exclusive": "不包含",
+        "duration": "实际时长：{{days}}天{{hours}}小时（{{ms}}毫秒）。",
+        "monthEnd": "日历月终点（不包含）：",
+        "capped": "比较期间已到达月末。主要期间仍包含截至捕获时刻的全部已记录支出。",
+        "unequal": "时长不同。总额未经标准化或货币换算。",
+        "counts": "交易笔数：{{count}} · 未审核取款笔数：{{unreviewed}}",
+        "exclusions": "已排除 — 主要：{{primarySplit}}笔拆分，{{primaryUnclassified}}笔未分类。比较：{{comparisonSplit}}笔拆分，{{comparisonUnclassified}}笔未分类。"
       }
     },
     "budgets": {

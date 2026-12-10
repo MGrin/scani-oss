@@ -37,7 +37,7 @@ describe('transactions.spending', () => {
         owner = id;
         return empty;
       },
-    } as CategorySpendingService);
+    } as unknown as CategorySpendingService);
     expect(await makeAuthedCaller(user).transactions.spending({ month: '2026-01' })).toEqual(empty);
     expect(owner).toBe(user.id);
     await expect(
@@ -59,7 +59,7 @@ describe('transactions.spending', () => {
         read: async () => {
           throw error;
         },
-      } as CategorySpendingService);
+      } as unknown as CategorySpendingService);
       await expect(
         makeAuthedCaller(user).transactions.spending({ month: '2026-01' })
       ).rejects.toMatchObject({ code, message: error.message });

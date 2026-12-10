@@ -3788,6 +3788,26 @@
         "precisionError": "Excel tidak dapat mempertahankan jumlah tempat desimal ini. Pilih CSV untuk menyimpan setiap digit.",
         "failed": "Ringkasan tidak dapat diekspor. Coba lagi.",
         "overviewOnly": "Ekspor tersedia untuk Semua akun dalam ringkasan bulanan."
+      },
+      "compare": {
+        "title": "Bandingkan pengeluaran",
+        "trigger": "Bandingkan bulan",
+        "overview": "Ringkasan bulanan",
+        "primary": "Periode utama",
+        "comparison": "Periode pembanding",
+        "change": "Perubahan",
+        "total": "Total pengeluaran tercatat",
+        "fullMonths": "Dua bulan kalender UTC penuh.",
+        "monthToDate": "Bulan utama hingga waktu UTC yang dicatat; bulan sebelumnya memakai durasi yang sama, dibatasi akhir bulannya.",
+        "bounds": "Awal UTC disertakan; akhir efektif {{end}}.",
+        "inclusive": "disertakan",
+        "exclusive": "tidak disertakan",
+        "duration": "Durasi aktual: {{days}} hari, {{hours}} jam ({{ms}} md).",
+        "monthEnd": "Akhir bulan (tidak disertakan):",
+        "capped": "Pembanding mencapai akhir bulannya. Periode utama tetap mencakup semua pengeluaran tercatat hingga waktu yang dicatat.",
+        "unequal": "Durasi berbeda. Total tidak dinormalisasi atau dikonversi.",
+        "counts": "Transaksi: {{count}} · Penarikan belum ditinjau: {{unreviewed}}",
+        "exclusions": "Dikecualikan — Utama: {{primarySplit}} terbagi, {{primaryUnclassified}} belum diklasifikasi. Pembanding: {{comparisonSplit}} terbagi, {{comparisonUnclassified}} belum diklasifikasi."
       }
     },
     "budgets": {

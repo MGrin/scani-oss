@@ -281,47 +281,56 @@ for (const transition of [
     }
   });
 }
-test('cancelled native share rejection produces no fallback, toast, or second payload', async () => {
-  const pending = deferred<Blob>();
-  write = () => pending.promise;
-  let reject!: (value: unknown) => void;
-  let shares = 0;
-  let clicks = 0;
-  const nav = navigator as Navigator & { standalone?: boolean };
-  const oldShare = nav.share;
-  const oldCanShare = nav.canShare;
-  const originalClick = HTMLAnchorElement.prototype.click;
-  nav.standalone = true;
-  nav.canShare = () => true;
-  nav.share = (data) => {
-    expect(Object.keys(data ?? {})).toEqual(['files']);
-    shares++;
-    return new Promise((_yes, no) => {
-      reject = no;
-    });
-  };
-  HTMLAnchorElement.prototype.click = () => {
-    clicks++;
-  };
-  try {
-    await mounted(async (app) => {
-      await app.start();
-      await act(async () => pending.resolve(new Blob(['synthetic'])));
-      expect(shares).toBe(1);
-      await act(async () => button('Cancel').click());
-      await act(async () =>
-        reject(new DOMException('synthetic activation loss', 'NotAllowedError'))
-      );
-      expect(clicks).toBe(0);
-      expect(messages).toHaveLength(0);
-    });
-  } finally {
-    nav.standalone = undefined;
-    nav.share = oldShare;
-    nav.canShare = oldCanShare;
-    HTMLAnchorElement.prototype.click = originalClick;
-  }
-});
+for (const transition of ['close', 'comparison-cycle'] as const)
+  test(`cancelled native share rejection after ${transition} produces no fallback, toast, or second payload`, async () => {
+    const pending = deferred<Blob>();
+    write = () => pending.promise;
+    let reject!: (value: unknown) => void;
+    let shares = 0;
+    let clicks = 0;
+    const nav = navigator as Navigator & { standalone?: boolean };
+    const oldShare = nav.share;
+    const oldCanShare = nav.canShare;
+    const originalClick = HTMLAnchorElement.prototype.click;
+    nav.standalone = true;
+    nav.canShare = () => true;
+    nav.share = (data) => {
+      expect(Object.keys(data ?? {})).toEqual(['files']);
+      shares++;
+      return new Promise((_yes, no) => {
+        reject = no;
+      });
+    };
+    HTMLAnchorElement.prototype.click = () => {
+      clicks++;
+    };
+    try {
+      await mounted(async (app) => {
+        await app.start();
+        await act(async () => pending.resolve(new Blob(['synthetic'])));
+        expect(shares).toBe(1);
+        if (transition === 'close') await act(async () => button('Cancel').click());
+        else {
+          app.route('comparison:2026-01:2025-12');
+          await app.render();
+          app.route('initial');
+          await app.render();
+          await act(async () => button('Export overview').click());
+        }
+        await act(async () =>
+          reject(new DOMException('synthetic activation loss', 'NotAllowedError'))
+        );
+        if (transition === 'comparison-cycle') expect(button('Export 1 rows').disabled).toBe(false);
+        expect(clicks).toBe(0);
+        expect(messages).toHaveLength(0);
+      });
+    } finally {
+      nav.standalone = undefined;
+      nav.share = oldShare;
+      nav.canShare = oldCanShare;
+      HTMLAnchorElement.prototype.click = originalClick;
+    }
+  });
 
 test('close/reopen keeps the newer masked run intact while the older unmasked writer completes', async () => {
   const first = deferred<Blob>();
@@ -392,6 +401,9 @@ for (const invalid of [
   'account=invalid',
   'currency=invalid&category=invalid',
   'month=invalid',
+  'compare=2026-01',
+  'compare=2026-01&compare=2026-02',
+  'compare=2026-01&currency=invalid',
 ] as const) {
   for (const roundTrip of [false, true]) {
     test(`real page cancels delayed current-month export across ${invalid}${roundTrip ? ' and back' : ''}`, async () => {
@@ -487,10 +499,19 @@ for (const invalid of [
         );
         await settle();
         await act(async () => button('Export overview').click());
+        if (invalid.startsWith('compare='))
+          await act(async () =>
+            Array.from(document.querySelectorAll('button'))
+              .find((node) => node.textContent?.startsWith('Excel (.xlsx)'))!
+              .click()
+          );
         await act(async () => button('Export 1 rows').click());
         expect(writes).toBe(1);
         const params = new URLSearchParams({ month, sheet: 'export:category-spending' });
-        for (const [key, value] of new URLSearchParams(invalid)) params.set(key, value);
+        for (const [key, value] of new URLSearchParams(invalid)) {
+          if (key === 'compare') params.append(key, value);
+          else params.set(key, value);
+        }
         await act(async () => navigate(`/transactions/spending?${params}`));
         await settle();
         if (roundTrip) {

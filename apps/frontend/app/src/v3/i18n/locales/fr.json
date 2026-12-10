@@ -4249,6 +4249,26 @@
         "precisionError": "Excel ne peut pas conserver autant de décimales. Choisissez CSV pour conserver chaque chiffre.",
         "failed": "Impossible d’exporter la synthèse. Réessayez.",
         "overviewOnly": "L’export est disponible pour Tous les comptes dans la synthèse mensuelle."
+      },
+      "compare": {
+        "title": "Comparer les dépenses",
+        "trigger": "Comparer les mois",
+        "overview": "Vue mensuelle",
+        "primary": "Période principale",
+        "comparison": "Période de comparaison",
+        "change": "Variation",
+        "total": "Total des dépenses enregistrées",
+        "fullMonths": "Deux mois calendaires complets en UTC.",
+        "monthToDate": "Mois principal jusqu’à l’instant UTC capturé ; le mois précédent utilise la même durée, limitée à sa fin.",
+        "bounds": "Début UTC inclus ; fin effective {{end}}.",
+        "inclusive": "incluse",
+        "exclusive": "exclue",
+        "duration": "Durée réelle : {{days}} jours, {{hours}} heures ({{ms}} ms).",
+        "monthEnd": "Fin du mois (exclue) :",
+        "capped": "La comparaison atteint la fin de son mois. La période principale conserve toutes les dépenses enregistrées jusqu’à l’instant capturé.",
+        "unequal": "Les durées diffèrent. Les totaux ne sont ni normalisés ni convertis.",
+        "counts": "Opérations : {{count}} · Retraits non vérifiés : {{unreviewed}}",
+        "exclusions": "Exclus — Principal : {{primarySplit}} fractionnés, {{primaryUnclassified}} non classés. Comparaison : {{comparisonSplit}} fractionnés, {{comparisonUnclassified}} non classés."
       }
     },
     "budgets": {
