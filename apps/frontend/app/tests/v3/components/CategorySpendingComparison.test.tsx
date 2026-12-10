@@ -93,6 +93,7 @@ test('comparison renders every canonical digit with neutral signed changes and b
   expect(html).toContain('dir="ltr"');
   expect(html).toContain('break-all');
   expect(html).toContain('max="2026-02"');
+  expect(html).toContain('Export is available for All accounts in the monthly overview.');
   expect(html).not.toContain('text-success');
   expect(html).not.toContain('+0<');
   expect(html).not.toContain('href=');

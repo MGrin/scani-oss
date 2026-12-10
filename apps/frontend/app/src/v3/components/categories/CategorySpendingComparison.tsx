@@ -126,6 +126,7 @@ export function CategorySpendingComparison({
           </Button>
         }
       />
+      <p className="text-caption text-muted-foreground">{t('v3.spending.export.overviewOnly')}</p>
       <div className="grid min-w-0 gap-3 sm:grid-cols-3">
         {(['month', 'compareMonth'] as const).map((key) => (
           <label key={key} className="flex min-w-0 flex-col gap-1 text-label">
