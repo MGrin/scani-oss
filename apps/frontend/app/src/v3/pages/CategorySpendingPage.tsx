@@ -76,6 +76,13 @@ export function CategorySpendingPage() {
   });
   const input = parsed.success ? parsed.data : { month: new Date().toISOString().slice(0, 7) };
   const comparisonMode = params.has('compare');
+  const selectedAccount = categorySpendingInputSchema.shape.accountId.safeParse(
+    params.get('account') ?? undefined
+  );
+  const selectedMonth = categorySpendingInputSchema.shape.month.safeParse(month);
+  const selectorsValid =
+    selectedAccount.success &&
+    ['month', 'compare', 'account'].every((key) => params.getAll(key).length <= 1);
   const rawScope = JSON.stringify(
     ['month', 'compare', 'account', 'currency', 'category', 'offset'].map((key) =>
       params.getAll(key)
@@ -86,14 +93,16 @@ export function CategorySpendingPage() {
     compareMonth: params.get('compare'),
     accountId: params.get('account') ?? undefined,
   });
-  const comparisonValid =
-    pair.success &&
-    !hasDetail &&
-    !isDemo &&
-    ['month', 'compare', 'account'].every((key) => params.getAll(key).length <= 1);
+  const comparisonValid = pair.success && !hasDetail && !isDemo && selectorsValid;
   const comparisonInput: CategorySpendingComparisonInput = pair.success
     ? pair.data
-    : { month, compareMonth: params.get('compare') ?? '' };
+    : {
+        month,
+        compareMonth: params.get('compare') ?? '',
+        accountId: selectedAccount.success
+          ? selectedAccount.data
+          : (params.get('account') ?? undefined),
+      };
   const query = useCategorySpendingReport(
     input,
     parsed.success && !comparisonMode,
@@ -142,22 +151,40 @@ export function CategorySpendingPage() {
                 ? t('v3.spending.error')
                 : undefined
           }
-          onChange={navigateComparison}
-          onOverview={() =>
+          onChange={(next) => {
+            const search = new URLSearchParams(params);
+            if (next.month !== comparisonInput.month) search.set('month', next.month);
+            if (next.compareMonth !== comparisonInput.compareMonth)
+              search.set('compare', next.compareMonth);
+            if (next.accountId !== comparisonInput.accountId) {
+              if (next.accountId) search.set('account', next.accountId);
+              else search.delete('account');
+            }
+            setParams(search);
+          }}
+          overviewDisabled={!selectorsValid || !selectedMonth.success}
+          retryDisabled={!selectorsValid}
+          onOverview={() => {
+            if (!selectorsValid || !selectedMonth.success) return;
             setParams(
               new URLSearchParams(
                 reportPath({
-                  month,
-                  accountId: pair.success ? pair.data.accountId : undefined,
+                  month: selectedMonth.data,
+                  accountId: selectedAccount.data,
                 }).split('?')[1]
               )
-            )
-          }
+            );
+          }}
           onRetry={() => {
+            if (!selectorsValid) return;
             if (comparisonValid) void query.refetch();
             else {
               const current = new Date().toISOString().slice(0, 7);
-              navigateComparison({ month: current, compareMonth: previousMonth(current) });
+              navigateComparison({
+                month: current,
+                compareMonth: previousMonth(current),
+                accountId: selectedAccount.data,
+              });
             }
           }}
         />
@@ -175,7 +202,7 @@ export function CategorySpendingPage() {
             className="h-11 w-11"
             aria-label={t('v3.spending.compare.trigger')}
             title={t('v3.spending.compare.trigger')}
-            disabled={!parsed.success || input.month <= '1900-01'}
+            disabled={!parsed.success || !selectorsValid || input.month <= '1900-01'}
             onClick={() =>
               navigateComparison({
                 month: input.month,

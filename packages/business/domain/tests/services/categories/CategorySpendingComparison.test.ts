@@ -159,6 +159,62 @@ test('completed leap windows and zero-duration inclusive starts preserve native 
   ).rejects.toBeInstanceOf(CategorySpendingNotFoundError);
 });
 
+test('comparison cap includes exact month-end equality and preserves adjacent financial cutoffs', async () => {
+  const f = await fixture();
+  for (const [occurredAt, quantity] of [
+    ['2026-03-01T00:00:00.000Z', '-1'],
+    ['2026-03-28T23:59:59.999Z', '-2'],
+    ['2026-03-29T00:00:00.000Z', '-4'],
+    ['2026-03-29T00:00:00.001Z', '-8'],
+    ['2026-03-29T00:00:00.002Z', '-16'],
+    ['2026-02-01T00:00:00.000Z', '-10'],
+    ['2026-02-28T23:59:59.999Z', '-20'],
+  ] as const)
+    await f.row({ occurredAt: new Date(occurredAt), quantity });
+  for (const [at, capped, unequal, total, count, duration] of [
+    ['2026-03-28T23:59:59.999Z', false, false, '3', 2, 2419199999],
+    ['2026-03-29T00:00:00.000Z', true, false, '7', 3, 2419200000],
+    ['2026-03-29T00:00:00.001Z', true, true, '15', 4, 2419200001],
+  ] as const) {
+    setSystemTime(new Date(at));
+    const pair = await service().readComparison(f.user.id, input);
+    expect(pair).toMatchObject({
+      comparisonCapped: capped,
+      unequalDurations: unequal,
+      windowMode: 'month-to-date',
+    });
+    expect(pair.primaryWindow).toMatchObject({
+      effectiveTo: at,
+      effectiveToInclusive: true,
+      durationMs: duration,
+    });
+    expect(pair.comparisonWindow).toMatchObject({
+      effectiveTo: capped ? '2026-03-01T00:00:00.000Z' : '2026-02-28T23:59:59.999Z',
+      effectiveToInclusive: !capped,
+      durationMs: Math.min(duration, 2419200000),
+    });
+    expect(pair.currencies[0]).toMatchObject({
+      primaryTotal: total,
+      primaryCount: count,
+      comparisonTotal: '30',
+      comparisonCount: 2,
+    });
+  }
+  const completed = await service().readComparison(f.user.id, {
+    month: '2026-02',
+    compareMonth: '2026-01',
+  });
+  expect(completed).toMatchObject({
+    comparisonCapped: false,
+    windowMode: 'full-months',
+    unequalDurations: true,
+  });
+  expect(completed.comparisonWindow).toMatchObject({
+    effectiveTo: '2026-02-01T00:00:00.000Z',
+    effectiveToInclusive: false,
+  });
+});
+
 test('paired SQL bypasses malformed budget data before execution and refuses a failed side', async () => {
   const f = await fixture();
   await f.row({ quantity: '-2' });

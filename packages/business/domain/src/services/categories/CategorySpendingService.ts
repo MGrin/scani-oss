@@ -78,7 +78,8 @@ export class CategorySpendingService {
           accountId: input.accountId ?? null,
           generatedAt: at.toISOString(),
           windowMode: current ? 'month-to-date' : 'full-months',
-          comparisonCapped: current && primaryWindow.durationMs > comparisonWindow.durationMs,
+          comparisonCapped:
+            current && comparisonWindow.effectiveTo === comparisonWindow.monthEndExclusive,
           unequalDurations: primaryWindow.durationMs !== comparisonWindow.durationMs,
           primaryWindow,
           comparisonWindow,

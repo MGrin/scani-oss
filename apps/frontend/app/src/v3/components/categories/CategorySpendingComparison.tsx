@@ -39,6 +39,8 @@ export function CategorySpendingComparison({
   onChange,
   onOverview,
   onRetry,
+  overviewDisabled,
+  retryDisabled,
 }: {
   input: CategorySpendingComparisonInput;
   data?: Comparison;
@@ -47,6 +49,8 @@ export function CategorySpendingComparison({
   onChange: (input: CategorySpendingComparisonInput) => void;
   onOverview: () => void;
   onRetry: () => void;
+  overviewDisabled?: boolean;
+  retryDisabled?: boolean;
 }) {
   const { t } = useTranslation();
   const validPair = (
@@ -121,7 +125,12 @@ export function CategorySpendingComparison({
       <PageHeader
         title={t('v3.spending.compare.title')}
         action={
-          <Button className="h-11" variant="outline" onClick={onOverview}>
+          <Button
+            className="h-11"
+            variant="outline"
+            onClick={onOverview}
+            disabled={overviewDisabled}
+          >
             {t('v3.spending.compare.overview')}
           </Button>
         }
@@ -177,7 +186,7 @@ export function CategorySpendingComparison({
       {readError ? (
         <Block className="p-4">
           <p role="alert">{readError}</p>
-          <Button className="mt-3 h-11" onClick={onRetry}>
+          <Button className="mt-3 h-11" onClick={onRetry} disabled={retryDisabled}>
             {t('v3.spending.retry')}
           </Button>
         </Block>
