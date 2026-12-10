@@ -118,6 +118,7 @@ test('March primary remains uncapped across February and January with exact incl
 test('completed leap windows and zero-duration inclusive starts preserve native UUID identities', async () => {
   const f = await fixture();
   await f.row({ quantity: '-0.000000000000000001', occurredAt: new Date('2024-03-01T00:00:00Z') });
+  await f.row({ quantity: '-2', occurredAt: new Date('2024-02-01T00:00:00Z') });
   await f.row({
     quantity: '-123456789012345678901234567890.004',
     occurredAt: new Date('2024-02-29T23:59:59.999Z'),
@@ -129,7 +130,9 @@ test('completed leap windows and zero-duration inclusive starts preserve native 
   });
   expect(start.primaryWindow.durationMs).toBe(0);
   expect(start.currencies[0]?.primaryTotal).toBe('0.000000000000000001');
-  expect(start.currencies[0]?.comparisonTotal).toBe('0');
+  expect(start.currencies[0]?.comparisonTotal).toBe('2');
+  expect(start.comparisonWindow.durationMs).toBe(0);
+  expect(start.comparisonWindow.effectiveToInclusive).toBe(true);
   setSystemTime(new Date('2024-04-01T00:00:00Z'));
   const full = await service().readComparison(f.user.id, {
     month: '2024-03',
@@ -138,7 +141,7 @@ test('completed leap windows and zero-duration inclusive starts preserve native 
   expect(full.windowMode).toBe('full-months');
   expect(full.primaryWindow.durationMs).toBe(31 * 86400000);
   expect(full.comparisonWindow.durationMs).toBe(29 * 86400000);
-  expect(full.currencies[0]?.delta).toBe('-123456789012345678901234567890.003999999999999999');
+  expect(full.currencies[0]?.delta).toBe('-123456789012345678901234567892.003999999999999999');
   const twin = await makeToken(getDb(), {
     symbol: f.token.symbol,
     typeId: f.token.typeId,
