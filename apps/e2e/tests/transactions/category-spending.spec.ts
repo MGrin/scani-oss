@@ -287,3 +287,105 @@ test('gross category report and bounded drilldown work with synthetic data on de
     await otherContext.close();
   }
 });
+
+test('A overview exports without offering rollover enable', async ({ page }, info) => {
+  await signIn({ page, testInfo: info });
+  const currencies = await trpcGet<{ id: string; symbol: string }[]>(
+    page,
+    'users.getSupportedCurrencies',
+    undefined
+  );
+  const usd = currencies.find((currency) => currency.symbol === 'USD');
+  expect(usd).toBeDefined();
+  const root = await trpcMutate<{ id: string }>(page, 'categories.create', {
+    name: 'Synthetic A base',
+  });
+  await trpcMutate(page, 'categories.budgets.set', {
+    month: '2026-01',
+    categoryId: root.id,
+    tokenId: usd!.id,
+    limit: '0',
+  });
+  const original = await trpcGet<{
+    budgetContract: string;
+    budgets: null;
+    budgetState: {
+      status: string;
+      rows: {
+        limit: string;
+        rolloverEnabled: boolean;
+        carryIn: string;
+        available: string;
+        chainMonthCount: number;
+      }[];
+    };
+  }>(page, 'transactions.spending', { month: '2026-01', budgetContract: 'rollover-v1' });
+  expect(original).toMatchObject({
+    budgetContract: 'rollover-v1',
+    budgets: null,
+    budgetState: {
+      status: 'ok',
+      rows: [
+        { limit: '0', rolloverEnabled: false, carryIn: '0', available: '0', chainMonthCount: 1 },
+      ],
+    },
+  });
+  const submitted: Record<string, unknown>[] = [];
+  page.on('request', (request) => {
+    if (!request.url().includes('categories.budgets.set')) return;
+    const body = request.postDataJSON();
+    for (const value of Object.values(body) as Record<string, unknown>[])
+      submitted.push((value.json ?? value) as Record<string, unknown>);
+  });
+  await page.goto('/transactions/spending?month=2026-01');
+  await expect(page.getByText('Synthetic A base', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Edit monthly limit', exact: true }).click();
+  await expect(
+    page.getByRole('checkbox', { name: "Include previous month's unused amount", exact: true })
+  ).not.toBeChecked();
+  await expect(
+    page.getByRole('checkbox', { name: "Include previous month's unused amount", exact: true })
+  ).toBeDisabled();
+  await page.getByLabel('Limit', { exact: true }).fill('125');
+  const saved = page.waitForResponse(
+    (response) => response.url().includes('categories.budgets.set') && response.ok()
+  );
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await saved;
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(page.getByText('125', { exact: true }).first()).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Export overview', exact: true })).toBeEnabled();
+  await page.getByRole('button', { name: 'Export overview', exact: true }).click();
+  const download = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Export 1 rows', exact: true }).click();
+  const file = await download,
+    path = await file.path();
+  expect(path).not.toBeNull();
+  const csv = await Bun.file(path!).text();
+  for (const text of [
+    'Incoming carry',
+    'Available',
+    'Rollover enabled',
+    'Chain starts',
+    'Chain months',
+    'Disabled',
+    '125',
+    root.id,
+  ])
+    expect(csv).toContain(text);
+  expect(submitted).toHaveLength(1);
+  expect(submitted[0]?.limit).toBe('125');
+  expect(submitted.some((payload) => payload.rolloverEnabled === true)).toBe(false);
+  await page.screenshot({
+    path: info.outputPath('rollover-A-compatible-overview.png'),
+    fullPage: true,
+  });
+  await info.attach('rollover-A-request-evidence', {
+    body: JSON.stringify({
+      submitted,
+      offDefault: original.budgetState.rows[0],
+      download: file.suggestedFilename(),
+    }),
+    contentType: 'application/json',
+  });
+});

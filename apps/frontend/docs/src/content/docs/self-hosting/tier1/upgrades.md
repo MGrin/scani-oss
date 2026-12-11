@@ -207,6 +207,10 @@ Then run the check again and continue from step 3.
 
 ## Monthly-budget compatibility boundary
 
+These are the original monthly-budget stages. They precede incoming-carry A below.
+Their zero-budget bridge prerequisite does not apply to a populated installation
+upgrading to incoming-carry compatibility.
+
 The additive migration `20261126010000_monthly_category_budgets_compatibility`
 introduces budget storage and protects root categories with a native foreign key.
 Compatibility build A exports and erases budgets, but provides no budget setter,
@@ -253,3 +257,45 @@ restore until replaced. Preserve queued job IDs during supported process replace
 Use the maintenance procedure above when skipping the bridge. Restart every writer
 and direct runner from the matching verified artifact. Once limits exist, retain the
 budget-aware export/erasure floor. Never remove limits to permit a downgrade.
+
+
+## Incoming-carry compatibility A
+
+This is a separate rollout from the original monthly-budget bridge above.
+The migration `20261211102323_monthly_category_budget_rollover` adds a non-null,
+false-default setting to existing budget rows. It preserves populated bases and
+their timestamps. Do not reapply the original bridge's zero-budget prerequisite.
+Unexpected enabled rows before the compatible process floor is established hold
+progression; preserve them for investigation instead of clearing data.
+
+A exports portable format5 and restores validated false-setting format5 files.
+It also restores format4 with every setting off. Formats1–3 retain their existing
+no-budget rules. A refuses enabled-setting format5 restores before catalog or
+target writes. It reads enabled settings truthfully, preserves omitted settings
+on base edits, and permits explicit disable. No A setter, UI or restore can
+produce an enabled setting.
+
+Before admitting **any format5 producer**, replace every admitted restore consumer
+and approved direct runner with A-or-newer artifacts. Verify actual artifacts,
+handlers and process exits. Old backup, restore and erasure executions must have
+ended. Keep queued IDs, payloads and states intact during supported consumer
+replacement. A refused restore is terminal; retrying it is not a version transition.
+Use the existing maintenance procedure when that process floor cannot be established.
+Retain the A-or-newer schema and migration rollback floor.
+
+### Future producer B and role-specific rollback
+
+Producer B remains a separate source and rollout stage. Before allowing any true
+setter or restore input, replace or exclude **every A restore executor**: worker
+replicas, consumer hosts, approved direct runners, and their rollback, restart,
+scale-out and autostart sources. All admitted restore executors must have verified
+B-capable dependency closures and handlers. One healthy B worker is insufficient.
+End old executions before compatible B consumption. Preserve pending jobs and
+verify true restoration plus its normal history follow-up on B.
+
+An API-only rollback to A can preserve enabled rows and omitted settings, while
+B restore consumers stay in place. An A worker rollback is not a supported
+ordinary rollback after true producers are admitted. Downloaded enabled backups
+can outlive their source rows, so zero enabled rows do not establish an A restore
+floor. Unknown consumer coverage holds B. Never clear settings, downgrade files,
+purge or replay queued work to make a rollback appear compatible.

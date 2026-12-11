@@ -63,6 +63,33 @@ Treat `ENCRYPTION_KEY` like a database backup credential — losing it
 means losing the ability to decrypt integration credentials, which
 breaks every sync until each user re-enters their keys.
 
+## Portable account backups
+
+Portable exports now use **format5**, including accounts without monthly limits.
+They store each saved base and its strict boolean incoming-carry setting. Carry,
+availability and remaining are derived from recorded data and are not stored in
+the backup. An export owns one read-only snapshot and publishes file metadata
+after releasing it.
+
+The incoming-carry compatibility A build restores format5 only when every setting
+is false. It refuses a true-bearing file before catalog resolution or target
+writes. Format4 imports default all settings off and refuse any incoming-carry
+setting key, even false, as a mis-versioned record. Formats1–3 retain their
+existing behavior and cannot carry monthly-budget rows. Missing or nonboolean
+format5 settings refuse. Restore still requires an entirely empty target account,
+including budget-only data, and rewrites owned IDs atomically.
+
+Older format4 readers refuse format5 headers before writes. Do not rename a header
+or strip settings to force an import. Retain refused files for a capable build.
+A restore refusal is terminal in the worker; automatic retry will not move it to
+a later consumer. Supported consumer replacement preserves queued jobs. Read the
+[incoming-carry upgrade boundary](/self-hosting/tier1/upgrades/#incoming-carry-compatibility-a)
+before admitting format5 producers or future enabled-setting producers.
+
+A full Postgres backup still includes every budget row and BullMQ schema. A
+portable account backup is not a database downgrade or a replacement for the full
+recovery materials above.
+
 ## Redis
 
 **Skip it.** Nothing in Redis needs to survive a restart:
