@@ -3,6 +3,7 @@ import { getDb } from '@scani/db';
 import * as schema from '@scani/db/schema';
 import { eq, inArray, sql } from 'drizzle-orm';
 import { PgDialect } from 'drizzle-orm/pg-core';
+import { CategoryBudgetError } from '../../../src/services/categories/CategoryBudgetService';
 import {
   CategorySpendingDataError,
   CategorySpendingNotFoundError,
@@ -236,7 +237,7 @@ test('paired SQL bypasses malformed budget data before execution and refuses a f
     .set({ typeId: cryptoType!.id })
     .where(eq(schema.tokens.id, crypto.id));
   await expect(service().read(f.user.id, { month: '2026-01' })).rejects.toBeInstanceOf(
-    CategorySpendingDataError
+    CategoryBudgetError
   );
   const db = getDb();
   const original = db.transaction.bind(db);

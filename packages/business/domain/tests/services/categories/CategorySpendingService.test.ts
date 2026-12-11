@@ -1,4 +1,5 @@
-import { describe, expect, test } from 'bun:test';
+import { afterEach, describe, expect, test } from 'bun:test';
+import { getDb } from '@scani/db';
 import * as schema from '@scani/db/schema';
 import { eq, sql } from 'drizzle-orm';
 import {
@@ -6,20 +7,37 @@ import {
   CategorySpendingNotFoundError,
   CategorySpendingService,
 } from '../../../src/services/categories/CategorySpendingService';
-import { spendingFixture as fixture } from '../../../test/helpers/category-spending';
-import { withTestDb } from '../../../test/helpers/db';
+import { spendingFixture } from '../../../test/helpers/category-spending';
 import {
   makeHolding,
   makeHoldingTransaction,
   makeToken,
 } from '../../../test/helpers/factories-extra';
+import { withCommittedSpendingDb } from '../../../test/helpers/rollover';
 
 const month = '2026-01';
-const reader = () => new CategorySpendingService();
+const reader = () => ({
+  read: (...[user, input]: Parameters<CategorySpendingService['read']>) =>
+    new CategorySpendingService().read(user, input),
+});
+const fixtures: Awaited<ReturnType<typeof spendingFixture>>[] = [];
+async function fixture(db: Parameters<typeof spendingFixture>[0]) {
+  const f = await spendingFixture(db);
+  fixtures.push(f);
+  return f;
+}
+afterEach(async () => {
+  const db = getDb();
+  for (const f of fixtures.splice(0)) {
+    await db.delete(schema.users).where(eq(schema.users.id, f.user.id));
+    await db.delete(schema.tokens).where(eq(schema.tokens.id, f.token.id));
+    await db.delete(schema.institutions).where(eq(schema.institutions.id, f.account.institutionId));
+  }
+});
 
 describe('CategorySpendingService', () => {
   test('partitions direct parents, children and uncategorized gross spending exactly', async () => {
-    await withTestDb(async (tx) => {
+    await withCommittedSpendingDb(async (tx) => {
       const f = await fixture(tx);
       await f.row({ quantity: '-20', categoryId: f.food.id, categorySetBy: 'person' });
       await f.row({ quantity: '-30', categoryId: f.child.id, categorySetBy: 'custom_rule' });
@@ -54,7 +72,7 @@ describe('CategorySpendingService', () => {
   });
 
   test('excludes metadata-only settlement fees, transfers, splits and unclassified rows', async () => {
-    await withTestDb(async (tx) => {
+    await withCommittedSpendingDb(async (tx) => {
       const f = await fixture(tx);
       await f.row({ quantity: '-2.5', kind: 'fee', ledgerKind: 'fee' });
       await f.row({
@@ -81,7 +99,7 @@ describe('CategorySpendingService', () => {
   });
 
   test('includes inactive history and automatic hides but preserves owner and legacy hides', async () => {
-    await withTestDb(async (tx) => {
+    await withCommittedSpendingDb(async (tx) => {
       const f = await fixture(tx);
       await f.row({ quantity: '-12' });
       await tx
@@ -123,7 +141,7 @@ describe('CategorySpendingService', () => {
   });
 
   test('enforces owners, primary tokens, account classes and category selection', async () => {
-    await withTestDb(async (tx) => {
+    await withCommittedSpendingDb(async (tx) => {
       const f = await fixture(tx);
       const other = await fixture(tx);
       await f.row({ quantity: '-4' });
@@ -162,7 +180,7 @@ describe('CategorySpendingService', () => {
   });
 
   test('keeps exact numeric totals, UTC microseconds and same-symbol tokens separate', async () => {
-    await withTestDb(async (tx) => {
+    await withCommittedSpendingDb(async (tx) => {
       const f = await fixture(tx);
       await f.row({ quantity: '-123456789012345678901234567890.004' });
       await f.row({ quantity: '-0.006', occurredAt: new Date('2026-01-01T00:00:00Z') });
@@ -192,7 +210,7 @@ describe('CategorySpendingService', () => {
   });
 
   test('refuses malformed prospective amounts without casting excluded or foreign data', async () => {
-    await withTestDb(async (tx) => {
+    await withCommittedSpendingDb(async (tx) => {
       const f = await fixture(tx);
       await f.row({ quantity: '-4' });
       await f.row({ quantity: 'bad-trade', kind: 'buy', ledgerKind: 'trade_leg' });
@@ -214,7 +232,7 @@ describe('CategorySpendingService', () => {
   });
 
   test('keeps all 503 tied-order transactions reachable in bounded pages', async () => {
-    await withTestDb(async (tx) => {
+    await withCommittedSpendingDb(async (tx) => {
       const f = await fixture(tx);
       await tx.insert(schema.holdingTransactions).values(
         Array.from({ length: 503 }, (_, i) => ({
@@ -247,7 +265,7 @@ describe('CategorySpendingService', () => {
     });
   });
   test('preserves category owner constraints and reflects deletion without duplicating children', async () => {
-    await withTestDb(async (tx) => {
+    await withCommittedSpendingDb(async (tx) => {
       const f = await fixture(tx);
       const other = await fixture(tx);
       await f.row({ quantity: '-7', categoryId: f.child.id });
@@ -278,7 +296,7 @@ describe('CategorySpendingService', () => {
   });
 
   test('applies a single current-month cutoff and excludes future rows', async () => {
-    await withTestDb(async (tx) => {
+    await withCommittedSpendingDb(async (tx) => {
       const f = await fixture(tx);
       const now = new Date();
       await f.row({ quantity: '-3', occurredAt: new Date(now.getTime() - 1000) });
@@ -289,7 +307,7 @@ describe('CategorySpendingService', () => {
     });
   });
   test('retains the selected category name when its live detail becomes empty', async () => {
-    await withTestDb(async (tx) => {
+    await withCommittedSpendingDb(async (tx) => {
       const f = await fixture(tx);
       await f.row({ quantity: '-4' });
       const report = await reader().read(
@@ -303,7 +321,7 @@ describe('CategorySpendingService', () => {
 });
 
 test('monthly comparisons reuse gross buckets with exact signed subtraction and no-spend rows without altering currencies', async () => {
-  await withTestDb(async (tx) => {
+  await withCommittedSpendingDb(async (tx) => {
     const f = await fixture(tx);
     await f.row({ quantity: '-123456789012345678901234567890.004', categoryId: f.child.id });
     await f.row({ quantity: '20', kind: 'deposit', ledgerKind: 'inflow', categoryId: f.food.id });
@@ -366,7 +384,7 @@ test('monthly comparisons reuse gross buckets with exact signed subtraction and 
 });
 
 test('past limits remain native and independent while live attribution and base currency change', async () => {
-  await withTestDb(async (tx) => {
+  await withCommittedSpendingDb(async (tx) => {
     const f = await fixture(tx);
     const transaction = await f.row({ quantity: '-3', categoryId: f.child.id });
     await tx.insert(schema.monthlyCategoryBudgets).values({
