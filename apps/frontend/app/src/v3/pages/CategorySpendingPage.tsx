@@ -15,7 +15,7 @@ import { DataRow, DataRowList } from '@scani/ui/v3/components/DataRow';
 import { Numeric } from '@scani/ui/v3/components/Numeric';
 import { PageHeader, PageLayout } from '@scani/ui/v3/components/PageLayout';
 import { Columns2 } from 'lucide-react';
-import { type ReactNode, useEffect } from 'react';
+import { type ReactNode, useEffect, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, useLocation, useSearchParams } from 'react-router-dom';
 import { useIsDemo } from '@/contexts/auth-context';
@@ -63,6 +63,7 @@ export function CategorySpendingPage() {
   const hasDetail = ['currency', 'category', 'offset'].some((key) => params.has(key));
   const parsed = categorySpendingInputSchema.safeParse({
     month,
+    budgetContract: !hasDetail && !params.has('account') ? 'rollover-v1' : undefined,
     accountId: params.get('account') ?? undefined,
     detail: hasDetail
       ? {
@@ -74,12 +75,20 @@ export function CategorySpendingPage() {
         }
       : undefined,
   });
-  const input = parsed.success ? parsed.data : { month: new Date().toISOString().slice(0, 7) };
   const comparisonMode = params.has('compare');
-  const selectedAccount = categorySpendingInputSchema.shape.accountId.safeParse(
-    params.get('account') ?? undefined
-  );
-  const selectedMonth = categorySpendingInputSchema.shape.month.safeParse(month);
+  const selectedAccount = categorySpendingInputSchema.safeParse({
+    month: new Date().toISOString().slice(0, 7),
+    accountId: params.get('account') ?? undefined,
+  });
+  const selectedMonth = categorySpendingInputSchema.safeParse({ month });
+  const input: CategorySpendingInput = parsed.success
+    ? parsed.data
+    : {
+        month: selectedMonth.success
+          ? selectedMonth.data.month
+          : new Date().toISOString().slice(0, 7),
+        accountId: params.get('account') ?? undefined,
+      };
   const selectorsValid =
     selectedAccount.success &&
     ['month', 'compare', 'account'].every((key) => params.getAll(key).length <= 1);
@@ -100,15 +109,20 @@ export function CategorySpendingPage() {
         month,
         compareMonth: params.get('compare') ?? '',
         accountId: selectedAccount.success
-          ? selectedAccount.data
+          ? selectedAccount.data.accountId
           : (params.get('account') ?? undefined),
       };
+  const overviewValid =
+    parsed.success &&
+    selectorsValid &&
+    ['currency', 'category', 'offset'].every((key) => params.getAll(key).length <= 1);
   const query = useCategorySpendingReport(
     input,
-    parsed.success && !comparisonMode,
+    overviewValid && !comparisonMode,
     comparisonMode
       ? { mode: 'comparison', input: comparisonInput, valid: comparisonValid, rawScope }
-      : undefined
+      : undefined,
+    rawScope
   );
   const navigateComparison = (next: CategorySpendingComparisonInput) => {
     const search = new URLSearchParams({ month: next.month, compare: next.compareMonth });
@@ -120,12 +134,16 @@ export function CategorySpendingPage() {
     date.setUTCMonth(date.getUTCMonth() - 1);
     return date.toISOString().slice(0, 7);
   };
+  const cancelExport = useRef<(() => void) | null>(null);
   const exportControl = !isDemo ? (
     <CategorySpendingExport
       input={input}
       envelope={query.envelope}
-      ready={!comparisonMode && parsed.success && !query.isFetching && !query.isError}
-      routeScope={`${location.pathname}:${comparisonMode}:${parsed.success}:${rawScope}`}
+      cancelRef={cancelExport}
+      ready={
+        !comparisonMode && overviewValid && !query.dirty && !query.isFetching && !query.isError
+      }
+      routeScope={`${location.pathname}:${comparisonMode}:${overviewValid}:${rawScope}`}
     />
   ) : undefined;
   useEffect(() => {
@@ -169,8 +187,8 @@ export function CategorySpendingPage() {
             setParams(
               new URLSearchParams(
                 reportPath({
-                  month: selectedMonth.data,
-                  accountId: selectedAccount.data,
+                  month: selectedMonth.data.month,
+                  accountId: selectedAccount.data.accountId,
                 }).split('?')[1]
               )
             );
@@ -183,7 +201,7 @@ export function CategorySpendingPage() {
               navigateComparison({
                 month: current,
                 compareMonth: previousMonth(current),
-                accountId: selectedAccount.data,
+                accountId: selectedAccount.data.accountId,
               });
             }
           }}
@@ -202,7 +220,7 @@ export function CategorySpendingPage() {
             className="h-11 w-11"
             aria-label={t('v3.spending.compare.trigger')}
             title={t('v3.spending.compare.trigger')}
-            disabled={!parsed.success || !selectorsValid || input.month <= '1900-01'}
+            disabled={!overviewValid || !selectorsValid || input.month <= '1900-01'}
             onClick={() =>
               navigateComparison({
                 month: input.month,
@@ -216,34 +234,58 @@ export function CategorySpendingPage() {
         ) : undefined
       }
       budgetControls={
-        parsed.success && !input.accountId && !input.detail ? (
+        !isDemo && overviewValid && !input.accountId && !input.detail ? (
           <CategoryBudgets
             key={`${query.envelope?.ownerId}:${query.envelope?.authRevision}:${input.month}`}
             month={input.month}
             onRefresh={query.refresh}
-            rows={query.data?.budgets ?? []}
+            rows={[]}
+            budgetState={query.data?.budgetState}
+            onMutationIntent={() => {
+              cancelExport.current?.();
+              query.invalidate();
+            }}
+            baseReady={
+              !query.isFetching &&
+              !query.isError &&
+              query.data?.month === input.month &&
+              query.data.budgetContract === 'rollover-v1' &&
+              Boolean(query.envelope) &&
+              Boolean(query.data.budgetState)
+            }
             ready={
               !query.isFetching &&
               !query.isError &&
               query.data?.month === input.month &&
-              Array.isArray(query.data?.budgets)
+              query.data?.budgetContract === 'rollover-v1' &&
+              query.data.budgetState?.status === 'ok'
             }
           />
         ) : undefined
       }
+      retryDisabled={!overviewValid}
       data={query.data}
-      loading={parsed.success && query.isFetching}
+      loading={overviewValid && query.isFetching}
       error={
-        !parsed.success
+        !overviewValid
           ? t('v3.spending.invalid')
           : query.isError
             ? t('v3.spending.error')
             : undefined
       }
-      onChange={(next) => setParams(new URLSearchParams(reportPath(next).split('?')[1]))}
+      onChange={(next, field = 'reset') => {
+        const search = field === 'reset' ? new URLSearchParams() : new URLSearchParams(params);
+        if (field === 'month' || field === 'reset' || !search.has('month'))
+          search.set('month', next.month);
+        if (field === 'account' || field === 'reset') {
+          if (next.accountId) search.set('account', next.accountId);
+          else search.delete('account');
+        }
+        for (const key of ['currency', 'category', 'offset']) search.delete(key);
+        setParams(search);
+      }}
       onRetry={() => {
-        if (!parsed.success) setParams({ month: new Date().toISOString().slice(0, 7) });
-        else void query.refetch();
+        if (overviewValid) void query.refetch();
       }}
     />
   );
@@ -281,6 +323,7 @@ export function CategorySpendingView({
   error,
   onChange,
   onRetry,
+  retryDisabled = false,
   budgetControls,
   exportControl,
   comparisonControl,
@@ -292,8 +335,9 @@ export function CategorySpendingView({
   comparisonControl?: ReactNode;
   loading: boolean;
   error?: string;
-  onChange: (input: CategorySpendingInput) => void;
+  onChange: (input: CategorySpendingInput, field?: 'month' | 'account' | 'reset') => void;
   onRetry: () => void;
+  retryDisabled?: boolean;
 }) {
   const { t } = useTranslation();
   const scope = { month: input.month, accountId: input.accountId };
@@ -336,7 +380,7 @@ export function CategorySpendingView({
             min="1900-01"
             max={new Date().toISOString().slice(0, 7)}
             value={input.month}
-            onChange={(event) => onChange({ ...scope, month: event.target.value })}
+            onChange={(event) => onChange({ ...scope, month: event.target.value }, 'month')}
           />
         </label>
         <div className="flex min-w-0 flex-col gap-1 text-label">
@@ -344,7 +388,10 @@ export function CategorySpendingView({
           <Select
             value={input.accountId ?? 'all'}
             onValueChange={(value) =>
-              onChange({ month: input.month, accountId: value === 'all' ? undefined : value })
+              onChange(
+                { month: input.month, accountId: value === 'all' ? undefined : value },
+                'account'
+              )
             }
           >
             <SelectTrigger id="spending-account" className="min-h-11">
@@ -383,13 +430,13 @@ export function CategorySpendingView({
       {readError ? (
         <Block className="p-4">
           <p role="alert">{readError}</p>
-          <Button onClick={onRetry} className="mt-3 min-h-11">
+          <Button onClick={onRetry} disabled={retryDisabled} className="mt-3 min-h-11">
             {t('v3.spending.retry')}
           </Button>
           <Button
             variant="outline"
             className="mt-3 min-h-11 ms-2"
-            onClick={() => onChange({ month: new Date().toISOString().slice(0, 7) })}
+            onClick={() => onChange({ month: new Date().toISOString().slice(0, 7) }, 'reset')}
           >
             {t('v3.spending.reset')}
           </Button>
@@ -400,8 +447,15 @@ export function CategorySpendingView({
       ) : null}
       {!input.accountId && !input.detail
         ? (budgetControls ??
-          (current && Array.isArray(current.budgets) ? (
-            <CategoryBudgetRows month={input.month} rows={current.budgets} />
+          (current && (Array.isArray(current.budgets) || current.budgetState?.status === 'ok') ? (
+            <CategoryBudgetRows
+              month={input.month}
+              rows={
+                current.budgetState?.status === 'ok'
+                  ? current.budgetState.rows
+                  : (current.budgets ?? [])
+              }
+            />
           ) : null))
         : null}
       {current && !input.detail && current.currencies.length === 0 ? (

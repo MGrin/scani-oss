@@ -4227,7 +4227,12 @@
           "actual": "Despesas registradas",
           "limit": "Limite mensal",
           "remaining": "Restante",
-          "count": "Número de transações"
+          "count": "Número de transações",
+          "rollover": "Transição ativada",
+          "carry": "Saldo transitado",
+          "available": "Disponível",
+          "chainStart": "Início da sequência",
+          "chainMonths": "Meses da sequência"
         },
         "from": "Início UTC",
         "to": "Fim UTC (exclusivo)",
@@ -4282,7 +4287,7 @@
       "invalid": "Escolha categoria raiz, moeda fiduciária e decimal não negativo (15 dígitos inteiros, 18 decimais).",
       "failed": "Falha ao salvar. Atualize para verificar o limite salvo.",
       "copy": "Copiar mês anterior",
-      "copyNote": "Copie apenas limites para este mês totalmente vazio. Um limite zero também ocupa o destino.",
+      "copyNote": "Só são copiados os limites base guardados. O saldo transitado fica desativado em todas as cópias. O mês de destino deve estar totalmente vazio, incluindo limites de zero.",
       "copied": "{{source}} → {{destination}} · Limites copiados: {{total}}",
       "copyFailed": "A cópia falhou ou a resposta se perdeu. Atualize o destino antes de tentar novamente.",
       "refreshRequired": "Atualize o destino com Tentar novamente.",
@@ -4291,7 +4296,20 @@
       "cleanup": "Excluir também limites mensais ({{total}})",
       "cleanupRequired": "Confirme a exclusão dos limites mensais.",
       "add": "Definir limite mensal",
-      "copyConfirm": "Copiar limites de {{source}} para {{destination}}?"
+      "copyConfirm": "Copiar limites de {{source}} para {{destination}}?",
+      "base": "Base",
+      "rollover": "Incluir o valor não utilizado do mês anterior",
+      "rolloverNote": "Esta definição pertence ao mês recetor. Alterações anteriores podem afetar este mês e os seguintes.",
+      "rolloverHeld": "Esta versão não permite ativar o saldo transitado. As definições existentes podem ser mantidas ou desativadas.",
+      "resetWarning": "Desativar remove o saldo transitado deste mês e pode reduzir o valor disponível nos meses seguintes. A base guardada não muda.",
+      "blocked": "Os valores calculados estão indisponíveis. Os limites base continuam editáveis. A exportação exige um relatório completo e atualizado.",
+      "enabled": "Ativado",
+      "disabled": "Desativado",
+      "carry": "Saldo transitado",
+      "available": "Disponível",
+      "chain": "Sequência desde {{month}} · meses: {{count}}",
+      "live": "O saldo é recalculado a partir da despesa bruta registada. Os reembolsos não o repõem.",
+      "missing": "Nenhum limite mensal anterior contribui para o saldo transitado."
     }
   }
 }

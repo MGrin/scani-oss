@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import type * as schema from '@scani/db/schema';
 import {
+  CategoryBudgetError,
   CategorySpendingDataError,
   CategorySpendingNotFoundError,
   CategorySpendingService,
@@ -54,6 +55,13 @@ describe('transactions.spending', () => {
     for (const [error, code] of [
       [new CategorySpendingNotFoundError(), 'NOT_FOUND'],
       [new CategorySpendingDataError(), 'PRECONDITION_FAILED'],
+      [
+        new CategoryBudgetError(
+          'PRECONDITION_FAILED',
+          'Update and refresh before viewing rollover budgets.'
+        ),
+        'PRECONDITION_FAILED',
+      ],
     ] as const) {
       Container.set(CategorySpendingService, {
         read: async () => {
@@ -98,4 +106,42 @@ describe('transactions.spending', () => {
     expect(output).toContain('VISIBLE_CONTROL_MARKER');
     expect(output).not.toContain('PRIVATE_SPENDING_MARKER');
   });
+});
+
+test('budget query failures never expose SQL or nested financial causes in emitted logs', async () => {
+  const program = `
+    import 'reflect-metadata';
+    import {Container} from 'typedi';
+    import {CategorySpendingService} from '@scani/domain/services';
+    import {HoldingTransactionRepository} from '@scani/domain/repositories';
+    import {makeAuthedCaller} from './apps/backend/api/tests/helpers/test-caller';
+    Container.set(CategorySpendingService,{read:async()=>{throw new Error('PRIVATE_ROLLOVER_QUERY_987654321.123',{cause:new Error('PRIVATE_ROLLOVER_CAUSE')});}});
+    Container.set(HoldingTransactionRepository,{findByRange:async()=>[{marker:'VISIBLE_ROLLOVER_CONTROL'}]});
+    const caller=makeAuthedCaller({id:crypto.randomUUID(),email:'rollover-log@scani.local'});
+    try {await caller.transactions.spending({month:'2026-03',budgetContract:'rollover-v1'});} catch(error) {
+      if(error.cause || error.message.includes('PRIVATE')) throw new Error('unsafe financial error');
+    }
+    await caller.transactions.list({});
+  `;
+  const child = Bun.spawn(['bun', '-e', program], {
+    cwd: new URL('../../../../../..', import.meta.url).pathname,
+    env: {
+      ...Bun.env,
+      NODE_ENV: 'test',
+      LOG_LEVEL: 'debug',
+      LOG_PRETTY: 'false',
+      LOG_REQUEST_BODIES: 'true',
+      LOG_RESPONSE_BODIES: 'true',
+    },
+    stdout: 'pipe',
+    stderr: 'pipe',
+  });
+  const [output, errors, code] = await Promise.all([
+    new Response(child.stdout).text(),
+    new Response(child.stderr).text(),
+    child.exited,
+  ]);
+  expect({ code, errors }).toEqual({ code: 0, errors: '' });
+  expect(output).toContain('VISIBLE_ROLLOVER_CONTROL');
+  expect(output).not.toContain('PRIVATE_ROLLOVER');
 });

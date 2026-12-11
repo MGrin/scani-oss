@@ -1,30 +1,43 @@
 import { z } from 'zod';
-import type { CategoryBudgetComparison } from './category-budgets';
+import type { CategoryBudgetComparison, CategoryBudgetRolloverState } from './category-budgets';
 
 const selectorId = z.string().uuid().toLowerCase();
 
-export const categorySpendingInputSchema = z
-  .object({
-    month: z
-      .string()
-      .regex(/^\d{4}-(0[1-9]|1[0-2])$/)
-      .refine(
-        (month) => month >= '1900-01' && month <= new Date().toISOString().slice(0, 7),
-        'Choose a month from January 1900 through the current UTC month.'
-      ),
-    accountId: selectorId.optional(),
-    detail: z
-      .object({
-        tokenId: selectorId,
-        category: z.union([z.literal('all'), z.literal('uncategorized'), selectorId]),
-        offset: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).default(0),
-      })
-      .strict()
-      .optional(),
-  })
-  .strict();
-
+const monthPattern = z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/);
+const spendingInput = (month: z.ZodType<string>) =>
+  z
+    .object({
+      month,
+      accountId: selectorId.optional(),
+      detail: z
+        .object({
+          tokenId: selectorId,
+          category: z.union([z.literal('all'), z.literal('uncategorized'), selectorId]),
+          offset: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).default(0),
+        })
+        .strict()
+        .optional(),
+      budgetContract: z.literal('rollover-v1').optional(),
+    })
+    .strict()
+    .superRefine((input, ctx) => {
+      if (input.budgetContract && (input.accountId !== undefined || input.detail !== undefined))
+        ctx.addIssue({
+          code: 'custom',
+          message: 'The budget contract requires an all-accounts overview.',
+        });
+    });
+const temporalMonth = (clock: () => Date) =>
+  monthPattern.refine(
+    (month) => month >= '1900-01' && month <= clock().toISOString().slice(0, 7),
+    'Choose a month from January 1900 through the current UTC month.'
+  );
+export const categorySpendingWireInputSchema = spendingInput(monthPattern);
+export const categorySpendingInputSchema = spendingInput(temporalMonth(() => new Date()));
 export type CategorySpendingInput = z.infer<typeof categorySpendingInputSchema>;
+export function parseCategorySpendingInput(input: unknown, at: Date): CategorySpendingInput {
+  return spendingInput(temporalMonth(() => at)).parse(input);
+}
 
 const comparisonInput = (clock: () => Date) =>
   z
@@ -137,6 +150,8 @@ export interface CategorySpendingReport {
     }[];
   }[];
   budgets: CategoryBudgetComparison[] | null;
+  budgetContract?: 'rollover-v1';
+  budgetState?: CategoryBudgetRolloverState;
   excludedSplitCount: number;
   excludedUnclassifiedCount: number;
   detail: {

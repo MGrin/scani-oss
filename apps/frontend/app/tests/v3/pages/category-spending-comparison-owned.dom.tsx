@@ -28,7 +28,7 @@ test('paired mode, raw selectors, session, owner and account epochs reject late 
   let identity: AuthIdentity = { ownerId: 'A', revision: 1, eligible: true, logoutPending: false };
   let demo = false;
   let selection: Parameters<typeof useCategorySpendingReport>[2];
-  const input = { month: '2026-03' };
+  const input = { month: '2026-03', budgetContract: 'rollover-v1' as const };
   let result!: ReturnType<typeof useCategorySpendingReport>;
   const waiting: Array<(data: CategorySpendingReport | CategorySpendingComparison) => void> = [];
   const paths: string[] = [];
@@ -82,7 +82,9 @@ test('paired mode, raw selectors, session, owner and account epochs reject late 
   const overview = {
     month: input.month,
     currencies: [],
-    budgets: [],
+    budgets: null,
+    budgetContract: 'rollover-v1',
+    budgetState: { status: 'ok', rows: [] },
     accounts: [],
     detail: null,
   } as unknown as CategorySpendingReport;
@@ -95,7 +97,7 @@ test('paired mode, raw selectors, session, owner and account epochs reject late 
   } as unknown as CategorySpendingComparison;
   const compare = (rawScope = 'A', compareMonth = '2026-02') => ({
     mode: 'comparison' as const,
-    input: { ...input, compareMonth },
+    input: { month: input.month, compareMonth },
     valid: true,
     rawScope,
   });
@@ -331,7 +333,22 @@ for (const outcome of ['saved', 'copied', 'copy-error'] as const)
                   result: {
                     data:
                       path === 'transactions.spending'
-                        ? overview
+                        ? {
+                            ...overview,
+                            budgets: null,
+                            budgetContract: 'rollover-v1',
+                            budgetState: {
+                              status: 'ok',
+                              rows: overview.budgets!.map((row) => ({
+                                ...row,
+                                rolloverEnabled: false,
+                                carryIn: '0',
+                                available: row.limit,
+                                chainStartMonth: month,
+                                chainMonthCount: 1,
+                              })),
+                            },
+                          }
                         : path === 'transactions.spendingComparison'
                           ? pair
                           : path === 'categories.budgets.copyPrevious'
@@ -395,3 +412,270 @@ for (const outcome of ['saved', 'copied', 'copy-error'] as const)
     expect(requests.filter((path) => path === 'transactions.spendingComparison')).toHaveLength(1);
     expect(document.body.textContent).not.toContain('95');
   });
+
+for (const outcome of [
+  'blocked',
+  'legacy',
+  'invalid',
+  'timeout',
+  'duplicate-month',
+  'duplicate-account',
+  'invalid-month-account',
+] as const)
+  test(`real overview ${outcome} admits only validated bases and requests the v1 contract`, async () => {
+    const month = '2026-03';
+    const base = {
+      categoryId: '20000000-0000-4000-8000-000000000001',
+      categoryName: 'Synthetic blocked root',
+      categoryColor: null,
+      tokenId: '10000000-0000-4000-8000-000000000001',
+      symbol: 'USD',
+      tokenName: 'Synthetic dollar',
+      tokenActive: true,
+      limit: '0',
+      rolloverEnabled: true,
+    };
+    const report: CategorySpendingReport = {
+      month,
+      from: '2026-03-01T00:00:00Z',
+      to: '2026-04-01T00:00:00Z',
+      effectiveTo: '2026-04-01T00:00:00Z',
+      generatedAt: '2026-12-11T00:00:00Z',
+      accounts: [],
+      currencies: [],
+      budgets: null,
+      budgetContract: 'rollover-v1',
+      budgetState: { status: 'work-limit', workLimit: 10000, bases: [base] },
+      detail: null,
+      excludedSplitCount: 0,
+      excludedUnclassifiedCount: 0,
+    };
+    if (outcome === 'legacy') {
+      delete report.budgetContract;
+      delete report.budgetState;
+      report.budgets = [];
+    }
+    if (outcome === 'invalid') base.limit = 'NaN';
+    const inputs: unknown[] = [];
+    globalThis.fetch = (async (input: string | URL | Request) => {
+      const url = new URL(String(input)),
+        paths = decodeURIComponent(url.pathname.slice(6)).split(',');
+      const params = JSON.parse(url.searchParams.get('input') ?? '{}');
+      return new Response(
+        JSON.stringify(
+          paths.map((path, index) => {
+            if (path === 'transactions.spending') {
+              inputs.push(params[index]?.json ?? params[index]);
+              if (outcome === 'timeout')
+                return {
+                  error: {
+                    message: 'Synthetic statement timeout',
+                    code: -32603,
+                    data: { code: 'INTERNAL_SERVER_ERROR', httpStatus: 500 },
+                  },
+                };
+              return { result: { data: report } };
+            }
+            return { result: { data: [] } };
+          })
+        ),
+        { headers: { 'Content-Type': 'application/json' } }
+      );
+    }) as typeof fetch;
+    const identity: AuthIdentity = {
+      ownerId: 'A',
+      revision: 1,
+      eligible: true,
+      logoutPending: false,
+    };
+    const auth = {
+      status: 'authenticated',
+      user: { id: 'A' },
+      session: { user: { id: 'A' } },
+      isDemo: false,
+      logoutPending: false,
+      identityRevision: 1,
+      getIdentity: () => identity,
+    } as unknown as AuthContextType;
+    const cache = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const client = trpc.createClient({
+      links: [httpBatchLink({ url: 'http://synthetic.test/trpc' })],
+    });
+    const host = document.createElement('div');
+    document.body.append(host);
+    root = createRoot(host);
+    try {
+      await act(async () =>
+        root.render(
+          <trpc.Provider client={client} queryClient={cache}>
+            <QueryClientProvider client={cache}>
+              <AuthContext.Provider value={auth}>
+                <MemoryRouter
+                  initialEntries={[
+                    '/transactions/spending?month=' +
+                      (outcome === 'invalid-month-account' ? 'invalid' : month) +
+                      (outcome === 'duplicate-month'
+                        ? '&month=2026-02'
+                        : outcome === 'duplicate-account'
+                          ? '&account=' + base.categoryId + '&account=' + base.tokenId
+                          : outcome === 'invalid-month-account'
+                            ? '&account=' + base.tokenId
+                            : ''),
+                  ]}
+                >
+                  <CategorySpendingPage />
+                </MemoryRouter>
+              </AuthContext.Provider>
+            </QueryClientProvider>
+          </trpc.Provider>
+        )
+      );
+      await settle();
+      expect(inputs).toEqual(
+        outcome.startsWith('duplicate-') || outcome === 'invalid-month-account'
+          ? []
+          : [{ month, budgetContract: 'rollover-v1' }]
+      );
+      const edit = Array.from(document.querySelectorAll('button')).find(
+        (button) => button.textContent === 'Edit monthly limit'
+      );
+      const download = document.querySelector<HTMLButtonElement>(
+        'button[aria-label="Export overview"]'
+      );
+      expect(download?.disabled).toBe(true);
+      if (outcome === 'duplicate-account' || outcome === 'invalid-month-account') {
+        await act(async () => {
+          const field = document.querySelector<HTMLInputElement>('input[type="month"]')!;
+          Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(
+            field,
+            outcome === 'duplicate-account' ? '2026-04' : '2026-03'
+          );
+          field.dispatchEvent(new Event('input', { bubbles: true }));
+        });
+        await settle();
+        expect(inputs).toEqual(
+          outcome === 'duplicate-account' ? [] : [{ month: '2026-03', accountId: base.tokenId }]
+        );
+      }
+
+      if (outcome === 'blocked') {
+        expect(edit).toBeDefined();
+        expect(document.body.textContent).toContain('Derived amounts are unavailable');
+        await act(async () => edit!.click());
+        expect(document.querySelector<HTMLInputElement>('#budget-limit')?.value).toBe('0');
+      } else expect(edit).toBeUndefined();
+    } finally {
+      await act(async () => root.unmount());
+      cache.clear();
+      await settle();
+    }
+  });
+
+test('overview raw-route A to B to A requires a new owned read before admitting any late snapshot', async () => {
+  const identity: AuthIdentity = {
+    ownerId: 'A',
+    revision: 1,
+    eligible: true,
+    logoutPending: false,
+  };
+  const auth = {
+    status: 'authenticated',
+    user: { id: 'A' },
+    session: { user: { id: 'A' } },
+    isDemo: false,
+    logoutPending: false,
+    identityRevision: 1,
+    getIdentity: () => identity,
+  } as unknown as AuthContextType;
+  let rawScope = 'A';
+  let result!: ReturnType<typeof useCategorySpendingReport>;
+  const input = { month: '2026-03', budgetContract: 'rollover-v1' as const };
+  const pending: ((report: CategorySpendingReport) => void)[] = [];
+  globalThis.fetch = ((_url: string) =>
+    new Promise<Response>((resolve) => {
+      pending.push((report) =>
+        resolve(
+          new Response(JSON.stringify([{ result: { data: report } }]), {
+            headers: { 'Content-Type': 'application/json' },
+          })
+        )
+      );
+    })) as typeof fetch;
+  const cache = new QueryClient({
+    defaultOptions: { queries: { retry: false, staleTime: 30000 } },
+  });
+  const client = trpc.createClient({
+    links: [httpBatchLink({ url: 'http://synthetic.test/trpc' })],
+  });
+  function Probe() {
+    result = useCategorySpendingReport(input, true, undefined, rawScope);
+    return <div>{result.data ? 'ready' : 'waiting'}</div>;
+  }
+  const host = document.createElement('div');
+  document.body.append(host);
+  root = createRoot(host);
+  const render = async () => {
+    await act(async () =>
+      root.render(
+        <trpc.Provider client={client} queryClient={cache}>
+          <QueryClientProvider client={cache}>
+            <AuthContext.Provider value={auth}>
+              <Probe />
+            </AuthContext.Provider>
+          </QueryClientProvider>
+        </trpc.Provider>
+      )
+    );
+    await settle();
+  };
+  const report: CategorySpendingReport = {
+    month: input.month,
+    from: '2026-03-01T00:00:00Z',
+    to: '2026-04-01T00:00:00Z',
+    effectiveTo: '2026-04-01T00:00:00Z',
+    generatedAt: '2026-12-11T00:00:00Z',
+    budgets: null,
+    budgetContract: 'rollover-v1',
+    budgetState: { status: 'ok', rows: [] },
+    accounts: [],
+    currencies: [],
+    detail: null,
+    excludedSplitCount: 0,
+    excludedUnclassifiedCount: 0,
+  };
+  try {
+    await render();
+    rawScope = 'B';
+    await render();
+    rawScope = 'A';
+    await render();
+    expect(pending).toHaveLength(3);
+    await act(async () => pending[0]!(report));
+    await settle();
+    expect(result.data).toBeUndefined();
+    await act(async () => pending[2]!(report));
+    await settle();
+    expect(result.data?.month).toBe('2026-03');
+    rawScope = 'B';
+    await render();
+    expect(pending).toHaveLength(4);
+    await act(async () => pending[1]!(report));
+    await settle();
+    expect(result.data).toBeUndefined();
+    await act(async () => pending[3]!(report));
+    await settle();
+    expect(result.data?.month).toBe('2026-03');
+    console.info(
+      'overview-epoch-evidence',
+      JSON.stringify({
+        requests: pending.length,
+        rawScopes: ['A', 'B', 'A', 'B'],
+        staleSnapshotsAdmitted: 0,
+      })
+    );
+  } finally {
+    await act(async () => root.unmount());
+    cache.clear();
+    await settle();
+  }
+});

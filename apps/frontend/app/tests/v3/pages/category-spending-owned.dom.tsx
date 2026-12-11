@@ -214,21 +214,31 @@ test('the real report page drops an open budget draft across an owner epoch', as
   });
   const data = (name: string): CategorySpendingReport => ({
     ...report('2026-01'),
-    budgets: [
-      {
-        categoryId: '20000000-0000-4000-8000-000000000001',
-        categoryName: name,
-        categoryColor: null,
-        tokenId: '10000000-0000-4000-8000-000000000001',
-        symbol: 'USD',
-        tokenName: 'Dollar',
-        tokenActive: true,
-        limit: '100',
-        actual: '0',
-        remaining: '100',
-        count: 0,
-      },
-    ],
+    budgets: null,
+    budgetContract: 'rollover-v1',
+    budgetState: {
+      status: 'ok',
+      rows: [
+        {
+          categoryId: '20000000-0000-4000-8000-000000000001',
+          categoryName: name,
+          categoryColor: null,
+          tokenId: '10000000-0000-4000-8000-000000000001',
+          symbol: 'USD',
+          tokenName: 'Dollar',
+          tokenActive: true,
+          limit: '100',
+          actual: '0',
+          remaining: '100',
+          count: 0,
+          rolloverEnabled: false,
+          carryIn: '0',
+          available: '100',
+          chainStartMonth: '2026-01',
+          chainMonthCount: 1,
+        },
+      ],
+    },
   });
   globalThis.fetch = (async (input: string | URL | Request) => {
     const url = new URL(String(input));

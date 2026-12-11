@@ -4227,7 +4227,12 @@
           "actual": "Gasto registrado",
           "limit": "Límite mensual",
           "remaining": "Restante",
-          "count": "Número de transacciones"
+          "count": "Número de transacciones",
+          "rollover": "Remanente activado",
+          "carry": "Remanente entrante",
+          "available": "Disponible",
+          "chainStart": "Inicio de la cadena",
+          "chainMonths": "Meses de la cadena"
         },
         "from": "Inicio UTC",
         "to": "Fin UTC (excluido)",
@@ -4282,7 +4287,7 @@
       "invalid": "Elige categoría raíz, moneda fiat y decimal no negativo (15 dígitos enteros, 18 decimales).",
       "failed": "Error al guardar. Actualiza para comprobar el límite guardado.",
       "copy": "Copiar mes anterior",
-      "copyNote": "Copia solo límites a este mes completamente vacío. Un límite cero también ocupa el destino.",
+      "copyNote": "Solo se copian los límites base guardados. El remanente entrante queda desactivado en todas las copias. El mes de destino debe estar totalmente vacío, incluidos los límites de cero.",
       "copied": "{{source}} → {{destination}} · Límites copiados: {{total}}",
       "copyFailed": "La copia falló o se perdió la respuesta. Actualiza el destino antes de reintentar.",
       "refreshRequired": "Actualiza el destino con Reintentar.",
@@ -4291,7 +4296,20 @@
       "cleanup": "Eliminar también límites mensuales ({{total}})",
       "cleanupRequired": "Confirma la eliminación de los límites mensuales.",
       "add": "Establecer límite mensual",
-      "copyConfirm": "¿Copiar límites de {{source}} a {{destination}}?"
+      "copyConfirm": "¿Copiar límites de {{source}} a {{destination}}?",
+      "base": "Base",
+      "rollover": "Incluir el importe no utilizado del mes anterior",
+      "rolloverNote": "Este ajuste corresponde al mes receptor. Los cambios anteriores pueden afectar a este mes y a los posteriores.",
+      "rolloverHeld": "Esta versión no permite activar el remanente entrante. Puedes conservar o desactivar los ajustes existentes.",
+      "resetWarning": "Desactivarlo elimina el remanente entrante de este mes y puede reducir el importe disponible en meses posteriores. La base guardada no cambia.",
+      "blocked": "Los importes calculados no están disponibles. Puedes editar los límites base. La exportación requiere un informe completo y actualizado.",
+      "enabled": "Activado",
+      "disabled": "Desactivado",
+      "carry": "Remanente entrante",
+      "available": "Disponible",
+      "chain": "Cadena desde {{month}} · meses: {{count}}",
+      "live": "El remanente se actualiza con el gasto bruto registrado. Los reembolsos no lo reponen.",
+      "missing": "Ningún límite mensual anterior aporta remanente entrante."
     }
   }
 }

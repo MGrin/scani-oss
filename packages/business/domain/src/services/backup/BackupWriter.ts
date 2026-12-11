@@ -235,6 +235,11 @@ export class BackupWriter {
         ) {
           row.documentId = null;
         }
+        if (
+          entry.table === schema.monthlyCategoryBudgets &&
+          typeof row.rolloverEnabled !== 'boolean'
+        )
+          throw new Error('BackupWriter: a monthly limit has an invalid rollover setting');
         yield { type: 'row', table: name, row };
         n++;
       }

@@ -38,7 +38,13 @@ export class CategoryBudgetRepository {
   }
   async set(
     userId: string,
-    input: { month: string; categoryId: string; tokenId: string; limit: string | null },
+    input: {
+      month: string;
+      categoryId: string;
+      tokenId: string;
+      limit: string | null;
+      rolloverEnabled?: boolean;
+    },
     tx: DatabaseTransaction
   ) {
     const where = and(
@@ -56,7 +62,13 @@ export class CategoryBudgetRepository {
       .values({ ...input, limit: input.limit, userId, month: `${input.month}-01` })
       .onConflictDoUpdate({
         target: [b.userId, b.month, b.categoryId, b.tokenId],
-        set: { limit: input.limit, updatedAt: sql`clock_timestamp()` },
+        set: {
+          limit: input.limit,
+          updatedAt: sql`clock_timestamp()`,
+          ...(input.rolloverEnabled === undefined
+            ? {}
+            : { rolloverEnabled: input.rolloverEnabled }),
+        },
       });
   }
   preview(rows: Awaited<ReturnType<CategoryBudgetRepository['rows']>>): CategoryBudgetPreview {
@@ -65,7 +77,16 @@ export class CategoryBudgetRepository {
       months: [...new Set(rows.map((r) => r.month.slice(0, 7)))].sort(),
       fingerprint: createHash('sha256')
         .update(
-          JSON.stringify(rows.map((r) => [r.id, r.month, r.tokenId, r.limit, r.updatedAtExact]))
+          JSON.stringify(
+            rows.map((r) => [
+              r.id,
+              r.month,
+              r.tokenId,
+              r.limit,
+              r.rolloverEnabled,
+              r.updatedAtExact,
+            ])
+          )
         )
         .digest('hex'),
     };

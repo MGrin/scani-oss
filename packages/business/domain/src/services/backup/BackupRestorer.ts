@@ -33,7 +33,8 @@ export type RestoreRefusal =
   | 'not-empty'
   | 'unknown-catalog'
   | 'budgets-not-supported'
-  | 'invalid-budget';
+  | 'invalid-budget'
+  | 'rollover-not-supported';
 
 /** A file this restore will not load, or an account it will not load into. Nothing was written. */
 export class RestoreRefused extends Error {
@@ -157,7 +158,7 @@ export class BackupRestorer {
     const written: string[] = [];
     const write = async (t: DatabaseTransaction) => {
       await lockCategoryRuleOwner(t, userId);
-      return this.write(userId, open, ids, fallbacks, t, { store: files, written });
+      return this.write(userId, open, ids, fallbacks, t, { store: files, written }, scan.version);
     };
     try {
       return await (tx
@@ -218,7 +219,11 @@ export class BackupRestorer {
           );
         }
       }
-      if (record.type === 'header') version = record.version;
+      if (record.type === 'header') {
+        if (records !== 0)
+          throw new RestoreRefused('not-a-backup', 'This backup contains multiple headers.');
+        version = record.version;
+      }
       records++;
       if (record.type === 'catalog') {
         const rows = catalog.get(record.table) ?? [];
@@ -229,30 +234,7 @@ export class BackupRestorer {
         if (record.table === 'transaction_categories' && typeof record.row.id === 'string')
           categories.set(record.row.id.toLowerCase(), record.row);
         if (record.table === 'monthly_category_budgets') {
-          if (version !== 4)
-            throw new RestoreRefused(
-              'budgets-not-supported',
-              'Monthly limits require backup format4.'
-            );
-          const month = String(record.row.month).slice(0, 7);
-          const shape = categoryBudgetSetSchema.safeParse({
-            month,
-            categoryId: record.row.categoryId,
-            tokenId: record.row.tokenId,
-            limit: record.row.limit,
-          });
-          if (
-            !shape.success ||
-            record.row.limit === null ||
-            record.row.requiresRoot !== true ||
-            record.row.month !== `${month}-01` ||
-            !categoryBudgetSetSchema.shape.categoryId.safeParse(record.row.id).success ||
-            !categoryBudgetSetSchema.shape.categoryId.safeParse(record.row.userId).success
-          )
-            throw new RestoreRefused(
-              'invalid-budget',
-              'A monthly limit has invalid scope or amount.'
-            );
+          this.validateBudget(record.row, version);
           budgets.push(record.row);
         }
         const links = LINKS.get(record.table);
@@ -315,7 +297,48 @@ export class BackupRestorer {
         );
     }
     for (const group of groups) if (!ids.has(group)) ids.set(group, randomUUID());
-    return { ids, users, catalog, files: counts.files ?? 0, budgets: budgets.length };
+    return { ids, users, catalog, files: counts.files ?? 0, budgets: budgets.length, version };
+  }
+
+  private validateBudget(row: Row, version: number): void {
+    if (version > BACKUP_VERSION)
+      throw new RestoreRefused('newer-version', 'This backup requires a newer reader.');
+    if (version < 4)
+      throw new RestoreRefused(
+        'budgets-not-supported',
+        'Monthly limits require backup format4 or newer.'
+      );
+    if (
+      (version === 4 &&
+        (Object.hasOwn(row, 'rolloverEnabled') || Object.hasOwn(row, 'rollover_enabled'))) ||
+      (version === 5 &&
+        (typeof row.rolloverEnabled !== 'boolean' || Object.hasOwn(row, 'rollover_enabled')))
+    )
+      throw new RestoreRefused(
+        'invalid-budget',
+        'A monthly limit has an invalid rollover setting for its backup format.'
+      );
+    if (version === 5 && row.rolloverEnabled === true)
+      throw new RestoreRefused(
+        'rollover-not-supported',
+        'This instance cannot restore enabled rollover settings.'
+      );
+    const month = String(row.month).slice(0, 7);
+    const shape = categoryBudgetSetSchema.safeParse({
+      month,
+      categoryId: row.categoryId,
+      tokenId: row.tokenId,
+      limit: row.limit,
+    });
+    if (
+      !shape.success ||
+      row.limit === null ||
+      row.requiresRoot !== true ||
+      row.month !== `${month}-01` ||
+      !categoryBudgetSetSchema.shape.categoryId.safeParse(row.id).success ||
+      !categoryBudgetSetSchema.shape.categoryId.safeParse(row.userId).success
+    )
+      throw new RestoreRefused('invalid-budget', 'A monthly limit has invalid scope or amount.');
   }
 
   /**
@@ -464,7 +487,8 @@ export class BackupRestorer {
     ids: Map<string, string>,
     fallbacks: { tokens: Row[]; institutions: Row[] },
     tx: DatabaseTransaction,
-    files: { store: BackupFileStore | undefined; written: string[] }
+    files: { store: BackupFileStore | undefined; written: string[] },
+    version: number
   ): Promise<RestoreReport> {
     await this.refuseUnlessEmpty(userId, tx);
     /** Each restored document's new key and type, by its new id. */
@@ -543,6 +567,8 @@ export class BackupRestorer {
     };
 
     for await (const record of open()) {
+      if (record.type === 'row' && record.table === 'monthly_category_budgets')
+        this.validateBudget(record.row, version);
       if (record.type === 'user') {
         await updateSettings(tx, userId, rewriteIds(record.row, ids));
         continue;

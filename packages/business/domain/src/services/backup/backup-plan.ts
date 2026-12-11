@@ -2,7 +2,7 @@ import * as schema from '@scani/db/schema';
 import type { AnyPgColumn, PgTable } from 'drizzle-orm/pg-core';
 
 export const BACKUP_FORMAT = 'scani-backup';
-export const BACKUP_VERSION = 4;
+export const BACKUP_VERSION = 5;
 
 /**
  * How a backed-up table's rows are found for one account: by a column naming

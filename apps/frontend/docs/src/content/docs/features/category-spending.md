@@ -45,7 +45,7 @@ holdings retain history. Physically deleted data stays absent. Hiding data can
 change past totals; deactivation does not.
 
 The report covers your own accounts only. Household membership does not grant
-access to another owner’s spending or category names. It does not add rollover, forecasts or currency conversion.
+access to another owner’s spending or category names. It does not forecast spending or convert currencies.
 
 ## Compare two months
 
@@ -90,14 +90,44 @@ Zero is a saved limit; removing a limit makes it absent. Exact values and signed
 remainders remain visible. Refunds never replenish a limit. A configured category
 without spending still appears, without a misleading drilldown link.
 
-Edits affect only the selected month, including past months. Actuals remain live:
+The saved base belongs to the selected month, including past months. Carry may also
+change in later months. Actuals remain live:
 late imports, hiding data or changing categories can change earlier comparisons.
 Account filters and drilldowns hide comparisons because their scope is narrower.
 
 **Copy previous month** explicitly copies only limits from the immediately previous
 UTC month. The entire destination must be empty, including zero limits. The result
 names both months and the copied count. After an error or lost response, refresh the
-destination before trying again. No automatic initialization or rollover occurs.
+destination before trying again. Copies contain saved bases only, with incoming
+carry off on every copied row. Scani never creates a monthly limit automatically.
+
+### Incoming carry compatibility
+
+This version can read incoming-carry settings and disable existing settings.
+It **cannot enable** incoming carry. Existing limits and newly created or copied
+limits start off. Editing an existing enabled row's base preserves its setting
+unless you deliberately switch it off.
+
+The overview shows **Base**, **Incoming carry**, **Available**, recorded spending
+and signed remaining. Carry belongs to the receiving month and stays within one
+owner, root category and native currency UUID. It is the previous month's unused
+available amount, floored at zero. An absent previous limit breaks the chain;
+a disabled previous row can still contribute its own unused base. Zero remains
+an existing limit. January 1900 has no supported predecessor. Off means incoming
+carry is zero and availability equals the saved base. An absent month has no
+budget and creates no row.
+
+Carry recalculates from live recorded gross spending. Refunds never replenish it.
+Turning a setting off removes incoming carry for that month and can reduce
+availability in later months. The saved base remains unchanged. The chain's start
+month and month count explain which existing limits contributed.
+
+The all-accounts overview reads bases, identities, visibility and spending from
+one read-only snapshot. A report that exceeds the owner-wide predecessor-work
+budget shows validated bases with a warning. You can edit those bases or
+explicitly disable an existing setting. Derived budget amounts and export remain
+unavailable. A timeout or invalid report requires a fresh read before editing;
+it never becomes an editable partial result. No chain is silently truncated.
 
 Deleting a category with limits requires an unchecked cleanup option and a current
 deletion preview. The sheet lists every affected month. A changed limit refuses stale
@@ -114,17 +144,20 @@ An empty month disables export; configured limits without spending still produce
 
 The file identifies each root category and currency by UUID. Uncategorized spending
 has its own row. Duplicate names or currency symbols remain separate. Recorded gross
-spending, limits and signed remaining amounts come from the same server snapshot.
+spending, saved bases, incoming carry, availability and signed remaining amounts
+come from the same server snapshot. The file also records each setting and its
+chain-start month and month count.
 Zero limits remain zero; unset limits remain blank. There are no currency totals or
 client-side calculations. The filename uses the snapshot generation date.
 
 Choose comma or semicolon for CSV. Exact decimals use a full stop in either format.
 Excel stores amounts as decimal text when a numeric cell would lose digits. **SUM**
 may ignore those text cells. More than 30 fractional digits requires CSV. **Hide
-amounts** removes every financial column, including zero and negative values, while
+amounts** removes every financial column, including carry, availability, zero and negative values, while
 retaining category and currency identities and transaction counts.
 
 The file includes UTC bounds, generation time and exclusion counts. It uses current
 categories and eligible accounts; historical actuals can change. Changing owner,
-route or language, or closing the sheet, cancels pending preparation. Cancel cannot
+route or language, closing the sheet, or saving a base or setting cancels pending
+preparation. Saving requires a fresh complete report before another export. Cancel cannot
 retract a file already handed to the browser or a native share target.

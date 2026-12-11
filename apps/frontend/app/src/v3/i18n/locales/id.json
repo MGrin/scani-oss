@@ -3769,7 +3769,12 @@
           "actual": "Pengeluaran tercatat",
           "limit": "Batas bulanan",
           "remaining": "Sisa",
-          "count": "Jumlah transaksi"
+          "count": "Jumlah transaksi",
+          "rollover": "Sisa masuk aktif",
+          "carry": "Sisa masuk",
+          "available": "Tersedia",
+          "chainStart": "Awal rangkaian",
+          "chainMonths": "Bulan rangkaian"
         },
         "from": "Awal UTC",
         "to": "Akhir UTC (tidak termasuk)",
@@ -3824,7 +3829,7 @@
       "invalid": "Pilih kategori utama, mata uang fiat, dan desimal nonnegatif (15 digit bilangan bulat, 18 digit pecahan).",
       "failed": "Gagal menyimpan. Muat ulang untuk memeriksa batas tersimpan.",
       "copy": "Salin bulan sebelumnya",
-      "copyNote": "Salin hanya batas ke bulan yang sepenuhnya kosong. Batas nol juga membuat tujuan tidak kosong.",
+      "copyNote": "Hanya batas dasar tersimpan yang disalin. Sisa masuk dinonaktifkan untuk semua salinan. Bulan tujuan harus benar-benar kosong, termasuk batas nol.",
       "copied": "{{source}} → {{destination}} · Batas disalin: {{total}}",
       "copyFailed": "Penyalinan gagal atau respons hilang. Muat ulang tujuan sebelum mencoba lagi.",
       "refreshRequired": "Muat ulang tujuan dengan Coba lagi.",
@@ -3833,7 +3838,20 @@
       "cleanup": "Hapus juga batas bulanan ({{total}})",
       "cleanupRequired": "Konfirmasi penghapusan batas bulanan.",
       "add": "Tetapkan batas bulanan",
-      "copyConfirm": "Salin batas dari {{source}} ke {{destination}}?"
+      "copyConfirm": "Salin batas dari {{source}} ke {{destination}}?",
+      "base": "Dasar",
+      "rollover": "Sertakan jumlah bulan sebelumnya yang belum terpakai",
+      "rolloverNote": "Pengaturan ini berlaku untuk bulan penerima. Perubahan sebelumnya dapat memengaruhi bulan ini dan bulan berikutnya.",
+      "rolloverHeld": "Versi ini belum dapat mengaktifkan sisa masuk. Pengaturan yang sudah ada dapat dipertahankan atau dinonaktifkan.",
+      "resetWarning": "Menonaktifkannya menghapus sisa masuk bulan ini dan dapat mengurangi jumlah tersedia pada bulan berikutnya. Dasar tersimpan tidak berubah.",
+      "blocked": "Jumlah turunan tidak tersedia. Batas dasar tetap dapat diedit. Ekspor memerlukan laporan baru yang lengkap.",
+      "enabled": "Aktif",
+      "disabled": "Nonaktif",
+      "carry": "Sisa masuk",
+      "available": "Tersedia",
+      "chain": "Rangkaian dari {{month}} · bulan: {{count}}",
+      "live": "Sisa dihitung ulang dari pengeluaran bruto tercatat. Pengembalian dana tidak menambahkannya.",
+      "missing": "Tidak ada batas bulanan sebelumnya yang menyumbang sisa masuk."
     }
   }
 }

@@ -349,6 +349,22 @@ test('all nine locales produce actual CSV bytes and XLSX XML from own resources 
           format,
           hideAmounts: false,
         });
+        const modern = categorySpendingExportWorkbook(
+          { ...input, budgetContract: 'rollover-v1' },
+          rolloverReport(),
+          fixed,
+          { format, hideAmounts: false }
+        );
+        expect(modern.sheets[0]!.headers).toContain(labels.column.carry);
+        expect(modern.sheets[0]!.headers).toContain(labels.column.available);
+        const modernBlob = await toExportBlob(modern, format, ';');
+        const modernBytes =
+          format === 'csv'
+            ? await modernBlob.text()
+            : [...(await xmlEntries(modernBlob)).values()].join('');
+        expect(modernBytes).toContain(labels.column.carry);
+        expect(modernBytes).toContain('20.000000000000000001');
+        expect(modernBytes).not.toMatch(/(?:v3\.spending\.|v3\.budgets\.|ui\.export\.|\{\{)/);
         const blob = await toExportBlob(book, format, ';');
         const artifact =
           format === 'csv' ? await blob.text() : [...(await xmlEntries(blob)).values()].join('');
@@ -366,4 +382,94 @@ test('all nine locales produce actual CSV bytes and XLSX XML from own resources 
     uiI18n.options.fallbackLng = fallback;
     await setUiLanguage(previous);
   }
+});
+
+function rolloverReport(): CategorySpendingReport {
+  const data = report();
+  const budgets = data.budgets!;
+  data.budgets = null;
+  data.budgetContract = 'rollover-v1';
+  data.budgetState = {
+    status: 'ok',
+    rows: budgets.map((budget) => ({
+      ...budget,
+      rolloverEnabled: true,
+      carryIn: '20.000000000000000001',
+      available: '120.000000000000000001',
+      remaining: '-3',
+      chainStartMonth: '2025-12',
+      chainMonthCount: 2,
+    })),
+  };
+  return data;
+}
+test('rollover-v1 exports captured exact carry availability settings and basis with every financial column withheld together', () => {
+  const selected = { ...input, budgetContract: 'rollover-v1' as const };
+  const data = rolloverReport();
+  const book = categorySpendingExportWorkbook(selected, data, t, {
+    format: 'csv',
+    hideAmounts: false,
+  });
+  const sheet = book.sheets[0]!;
+  for (const header of [
+    'Incoming carry',
+    'Available',
+    'Rollover enabled',
+    'Chain starts',
+    'Chain months',
+  ])
+    expect(sheet.headers).toContain(header);
+  const text = JSON.stringify(sheet.rows);
+  expect(text).toContain('20.000000000000000001');
+  expect(text).toContain('120.000000000000000001');
+  expect(text).toContain('2025-12');
+  const hidden = categorySpendingExportWorkbook(selected, data, t, {
+    format: 'csv',
+    hideAmounts: true,
+  }).sheets[0]!;
+  for (const header of [
+    'Recorded spending',
+    'Monthly limit',
+    'Remaining',
+    'Incoming carry',
+    'Available',
+  ])
+    expect(hidden.headers).not.toContain(header);
+  expect(JSON.stringify(hidden.rows)).not.toContain('120.000000000000000001');
+});
+test('v1 refuses legacy cached and blocked rows instead of exporting base-only financial values', () => {
+  const selected = { ...input, budgetContract: 'rollover-v1' as const };
+  expect(() => categorySpendingExportRows(selected, report())).toThrow();
+  const blocked = rolloverReport();
+  blocked.budgetState = { status: 'work-limit', bases: [], workLimit: 10000 };
+  expect(() => categorySpendingExportRows(selected, blocked)).toThrow();
+  const invalid = rolloverReport();
+  if (invalid.budgetState?.status === 'ok') invalid.budgetState.rows[0]!.carryIn = 'NaN';
+  expect(() => categorySpendingExportRows(selected, invalid)).toThrow();
+});
+
+test('carry precision keeps CSV exact, refuses unhidden XLSX beyond its scale, and disappears from hidden XLSX', async () => {
+  const data = rolloverReport(),
+    selected = { ...input, budgetContract: 'rollover-v1' as const };
+  if (data.budgetState?.status !== 'ok') throw new Error('Expected complete snapshot');
+  data.budgetState.rows[0]!.carryIn = '0.0000000000000000000000000000001';
+  data.budgetState.rows[0]!.available = '100.0000000000000000000000000000001';
+  const csv = categorySpendingExportWorkbook(selected, data, t, {
+    format: 'csv',
+    hideAmounts: false,
+  });
+  expect(await (await toExportBlob(csv, 'csv', ',')).text()).toContain(
+    '100.0000000000000000000000000000001'
+  );
+  expect(() =>
+    categorySpendingExportWorkbook(selected, data, t, { format: 'xlsx', hideAmounts: false })
+  ).toThrow();
+  const hidden = categorySpendingExportWorkbook(selected, data, t, {
+    format: 'xlsx',
+    hideAmounts: true,
+  });
+  const xml = [...(await xmlEntries(await toExportBlob(hidden, 'xlsx', ','))).values()].join('');
+  expect(xml).not.toContain('100.0000000000000000000000000000001');
+  expect(hidden.sheets[0]!.headers).not.toContain('Incoming carry');
+  expect(hidden.sheets[0]!.headers).not.toContain('Available');
 });

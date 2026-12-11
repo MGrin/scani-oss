@@ -121,7 +121,7 @@ test('populated budget export keeps exact text, owner/category/token IDs and bud
   try {
     await db.insert(t).values([budget(f), budget(other)]);
     const out = await records(f.userId);
-    expect(out[0]).toMatchObject({ type: 'header', version: 4 });
+    expect(out[0]).toMatchObject({ type: 'header', version: 5 });
     expect(
       out.filter((r) => r.type === 'row' && r.table === 'monthly_category_budgets')
     ).toMatchObject([{ row: { ...budget(f), requiresRoot: true } }]);
@@ -685,7 +685,7 @@ test('fallback export owns two independent read-only snapshots and releases both
     expect(exports).toBe(2);
     expect(pids).toHaveLength(2);
     expect(published).toBe(true);
-    expect(file).toMatchObject({ formatVersion: 4, counts: { monthly_category_budgets: 1 } });
+    expect(file).toMatchObject({ formatVersion: 5, counts: { monthly_category_budgets: 1 } });
     expect(await count(f)).toHaveLength(1);
   } finally {
     Container.set(BackupWriter, writerBefore);
@@ -985,43 +985,52 @@ test('another creator does not make fiat private: second owner can insert/update
   }
 });
 
-test('B restores format4 budgets with remapped IDs, exact limits and generated roots', async () => {
-  const source = await fixture();
-  const target = await fixture();
-  try {
-    await db.insert(t).values(budget(source));
-    await db
-      .delete(schema.transactionCategories)
-      .where(eq(schema.transactionCategories.userId, target.userId));
-    const out = await records(source.userId);
-    const report = await new BackupRestorer().restore(target.userId, open(out));
-    const saved = await count(target);
-    expect(saved).toHaveLength(1);
-    expect(saved[0]).toMatchObject({
-      userId: target.userId,
-      categoryId: report.ids.get(source.categoryId),
-      tokenId: report.ids.get(source.tokenId),
-      limit: exact,
-      requiresRoot: true,
-    });
-    expect(saved[0]!.id).not.toBe(
-      (
-        out.find((r) => r.type === 'row' && r.table === 'monthly_category_budgets') as Extract<
-          BackupRecord,
-          { type: 'row' }
-        >
-      ).row.id
-    );
-    const [root] = await db
-      .select()
-      .from(schema.transactionCategories)
-      .where(eq(schema.transactionCategories.id, saved[0]!.categoryId));
-    expect(root?.budgetRoot).toBe(true);
-  } finally {
-    await drop(target);
-    await drop(source);
-  }
-});
+for (const version of [4, 5])
+  test(`A restores format${version} false/default budgets with remapped IDs, exact limits and generated roots`, async () => {
+    const source = await fixture();
+    const target = await fixture();
+    try {
+      await db.insert(t).values(budget(source));
+      await db
+        .delete(schema.transactionCategories)
+        .where(eq(schema.transactionCategories.userId, target.userId));
+      const out = (await records(source.userId)).map((record) => {
+        if (version === 4 && record.type === 'header') return { ...record, version: 4 };
+        if (version === 4 && record.type === 'row' && record.table === 'monthly_category_budgets') {
+          const { rolloverEnabled: _mode, ...row } = record.row;
+          return { ...record, row };
+        }
+        return record;
+      });
+      const report = await new BackupRestorer().restore(target.userId, open(out));
+      const saved = await count(target);
+      expect(saved).toHaveLength(1);
+      expect(saved[0]).toMatchObject({
+        userId: target.userId,
+        categoryId: report.ids.get(source.categoryId),
+        tokenId: report.ids.get(source.tokenId),
+        limit: exact,
+        requiresRoot: true,
+        rolloverEnabled: false,
+      });
+      expect(saved[0]!.id).not.toBe(
+        (
+          out.find((r) => r.type === 'row' && r.table === 'monthly_category_budgets') as Extract<
+            BackupRecord,
+            { type: 'row' }
+          >
+        ).row.id
+      );
+      const [root] = await db
+        .select()
+        .from(schema.transactionCategories)
+        .where(eq(schema.transactionCategories.id, saved[0]!.categoryId));
+      expect(root?.budgetRoot).toBe(true);
+    } finally {
+      await drop(target);
+      await drop(source);
+    }
+  });
 
 for (const mutation of ['reparent', 'delete'] as const)
   for (const first of ['setter', 'legacy'] as const)
@@ -1365,3 +1374,64 @@ for (const first of ['restore', 'copy'] as const) {
     }
   }, 15000);
 }
+
+test('format5 preserves existing true settings as base only and A refuses them without producing a target row', async () => {
+  const source = await fixture(),
+    target = await fixture();
+  try {
+    await db.insert(t).values(budget(source, { rolloverEnabled: true }));
+    await db
+      .delete(schema.transactionCategories)
+      .where(eq(schema.transactionCategories.userId, target.userId));
+    const out = await records(source.userId);
+    const saved = out.find(
+      (record) => record.type === 'row' && record.table === 'monthly_category_budgets'
+    );
+    expect(saved).toMatchObject({ row: { limit: exact, rolloverEnabled: true } });
+    if (saved?.type !== 'row') throw new Error('Missing saved budget');
+    for (const key of ['carryIn', 'available', 'remaining', 'chainStartMonth', 'chainMonthCount'])
+      expect(Object.hasOwn(saved.row, key)).toBe(false);
+    await expect(new BackupRestorer().restore(target.userId, open(out))).rejects.toMatchObject({
+      reason: 'rollover-not-supported',
+    });
+    expect(await count(target)).toHaveLength(0);
+    expect(await count(source)).toMatchObject([{ limit: exact, rolloverEnabled: true }]);
+  } finally {
+    await drop(target);
+    await drop(source);
+  }
+});
+
+test('A second-pass guard cannot write true after a false scan and rolls back target changes', async () => {
+  const source = await fixture(),
+    target = await fixture();
+  try {
+    await db.insert(t).values(budget(source));
+    await db
+      .delete(schema.transactionCategories)
+      .where(eq(schema.transactionCategories.userId, target.userId));
+    const out = await records(source.userId);
+    let passes = 0;
+    const changing = async function* () {
+      passes++;
+      yield* out.map((record) =>
+        passes === 2 && record.type === 'row' && record.table === 'monthly_category_budgets'
+          ? { ...record, row: { ...record.row, rolloverEnabled: true } }
+          : record
+      );
+    };
+    await expect(new BackupRestorer().restore(target.userId, changing)).rejects.toMatchObject({
+      reason: 'rollover-not-supported',
+    });
+    expect(await count(target)).toHaveLength(0);
+    expect(
+      await db
+        .select()
+        .from(schema.transactionCategories)
+        .where(eq(schema.transactionCategories.userId, target.userId))
+    ).toHaveLength(0);
+  } finally {
+    await drop(target);
+    await drop(source);
+  }
+});

@@ -3769,7 +3769,12 @@
           "actual": "已记录支出",
           "limit": "月度限额",
           "remaining": "剩余金额",
-          "count": "交易笔数"
+          "count": "交易笔数",
+          "rollover": "已启用结转",
+          "carry": "转入金额",
+          "available": "可用金额",
+          "chainStart": "连续期间开始",
+          "chainMonths": "连续月数"
         },
         "from": "UTC开始时间",
         "to": "UTC结束时间（不含）",
@@ -3824,7 +3829,7 @@
       "invalid": "请选择根类别、法定货币及非负小数（最多15位整数、18位小数）。",
       "failed": "保存失败。请刷新以检查已保存的限额。",
       "copy": "复制上个月",
-      "copyNote": "仅将限额复制到完全为空的月份。零限额也表示目标非空。",
+      "copyNote": "仅复制已保存的基础额度。所有副本的转入设置均关闭。目标月份必须完全没有额度，包括零额度。",
       "copied": "{{source}} → {{destination}} · 已复制限额：{{total}}",
       "copyFailed": "复制失败或响应丢失。重试前请刷新目标月份。",
       "refreshRequired": "请使用重试刷新目标月份。",
@@ -3833,7 +3838,20 @@
       "cleanup": "同时删除月度限额（{{total}}）",
       "cleanupRequired": "请确认删除月度限额。",
       "add": "设置月度限额",
-      "copyConfirm": "将限额从{{source}}复制到{{destination}}？"
+      "copyConfirm": "将限额从{{source}}复制到{{destination}}？",
+      "base": "基础额度",
+      "rollover": "包含上月未使用金额",
+      "rolloverNote": "此设置属于接收月份。修改较早月份可能影响本月和后续月份。",
+      "rolloverHeld": "此版本无法启用转入。可以保留或关闭现有设置。",
+      "resetWarning": "关闭后会移除本月转入金额，并可能减少后续月份的可用金额。已保存的基础额度不变。",
+      "blocked": "计算金额暂不可用。仍可编辑基础额度。导出需要完整的最新报告。",
+      "enabled": "已启用",
+      "disabled": "已关闭",
+      "carry": "转入金额",
+      "available": "可用金额",
+      "chain": "连续期间始于 {{month}} · 月数：{{count}}",
+      "live": "转入金额根据已记录的总支出重新计算。退款不会补充此金额。",
+      "missing": "没有上月额度提供转入金额。"
     }
   }
 }

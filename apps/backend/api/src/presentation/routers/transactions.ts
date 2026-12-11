@@ -13,12 +13,16 @@ import {
   TransactionsNotFoundError,
 } from '@scani/domain/repositories';
 import {
+  CategoryBudgetError,
   CategorySpendingDataError,
   CategorySpendingNotFoundError,
   CategorySpendingService,
   LearnedCategoryRules,
 } from '@scani/domain/services';
-import { categorySpendingComparisonInputSchema, categorySpendingInputSchema } from '@scani/shared';
+import {
+  categorySpendingComparisonInputSchema,
+  categorySpendingWireInputSchema,
+} from '@scani/shared';
 import { TRPCError } from '@trpc/server';
 import { Container } from 'typedi';
 import { z } from 'zod';
@@ -69,7 +73,7 @@ export const transactionsRouter = router({
       }
     }),
   spending: protectedProcedure
-    .input(strictInput(categorySpendingInputSchema))
+    .input(strictInput(categorySpendingWireInputSchema))
     .query(async ({ ctx, input }) => {
       const { dbUser } = await requireAuth(ctx);
       try {
@@ -77,9 +81,17 @@ export const transactionsRouter = router({
       } catch (error) {
         if (error instanceof CategorySpendingNotFoundError)
           throw new TRPCError({ code: 'NOT_FOUND', message: error.message });
-        if (error instanceof CategorySpendingDataError)
+        if (error instanceof CategorySpendingDataError || error instanceof CategoryBudgetError)
           throw new TRPCError({ code: 'PRECONDITION_FAILED', message: error.message });
-        throw error;
+        if (error instanceof z.ZodError)
+          throw new TRPCError({
+            code: 'BAD_REQUEST',
+            message: 'Choose a supported spending month and selection.',
+          });
+        throw new TRPCError({
+          code: 'INTERNAL_SERVER_ERROR',
+          message: 'Spending could not be loaded. Refresh before trying again.',
+        });
       }
     }),
   list: protectedProcedure.input(strictInput(ListInput)).query(async ({ ctx, input }) => {

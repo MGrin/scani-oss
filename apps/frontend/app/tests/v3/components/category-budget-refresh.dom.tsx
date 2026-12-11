@@ -128,3 +128,104 @@ for (const mode of ['saved', 'copy-error'] as const) {
     }
   });
 }
+
+for (const mode of ['base', 'disable', 'off', 'invalid'] as const)
+  test(
+    mode === 'base'
+      ? 'blocked true base edit omits unchanged setting'
+      : `blocked editor ${mode} preserves A producer boundary`,
+    async () => {
+      const original = globalThis.fetch;
+      const submitted: Record<string, unknown>[] = [];
+      let intents = 0;
+      globalThis.fetch = (async (input, init) => {
+        const url = new URL(String(input));
+        const paths = decodeURIComponent(url.pathname.slice(6)).split(',');
+        const body = init?.body ? JSON.parse(String(init.body)) : {};
+        paths.forEach((path, index) => {
+          if (path === 'categories.budgets.set') submitted.push(body[index]?.json ?? body[index]);
+        });
+        return new Response(
+          JSON.stringify(
+            paths.map((path) => ({ result: { data: path === 'categories.list' ? [] : null } }))
+          ),
+          { headers: { 'Content-Type': 'application/json' } }
+        );
+      }) as typeof fetch;
+      const cache = new QueryClient({
+        defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+      });
+      const client = trpc.createClient({
+        links: [httpBatchLink({ url: 'http://synthetic.test/trpc' })],
+      });
+      const host = document.createElement('div');
+      document.body.append(host);
+      const root = createRoot(host);
+      const { actual: _actual, remaining: _remaining, count: _count, ...base } = row;
+      const state = {
+        status: 'work-limit' as const,
+        workLimit: 10000,
+        bases: [{ ...base, rolloverEnabled: mode !== 'off' }],
+      };
+      try {
+        await act(async () =>
+          root.render(
+            <trpc.Provider client={client} queryClient={cache}>
+              <QueryClientProvider client={cache}>
+                <MemoryRouter>
+                  <CategoryBudgets
+                    month="2026-01"
+                    rows={[]}
+                    budgetState={state}
+                    ready={false}
+                    baseReady={mode !== 'invalid'}
+                    onMutationIntent={() => {
+                      intents++;
+                    }}
+                    onRefresh={async () => {}}
+                  />
+                </MemoryRouter>
+              </QueryClientProvider>
+            </trpc.Provider>
+          )
+        );
+        await settle();
+        if (mode === 'invalid') {
+          expect(document.body.textContent).not.toContain('Edit monthly limit');
+          expect(submitted).toHaveLength(0);
+          return;
+        }
+        expect(document.body.textContent).toContain('Derived amounts are unavailable');
+        await act(async () => button('Edit monthly limit').click());
+        const checkbox = document.querySelector<HTMLButtonElement>('[role="checkbox"]')!;
+        expect(checkbox).not.toBeNull();
+        if (mode === 'off') expect(checkbox.disabled).toBe(true);
+        if (mode === 'disable') {
+          expect(document.body.textContent).toContain('later months');
+          await act(async () => checkbox.click());
+        }
+        await act(async () => {
+          const field = document.querySelector<HTMLInputElement>('#budget-limit')!;
+          Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(
+            field,
+            '125'
+          );
+          field.dispatchEvent(new Event('input', { bubbles: true }));
+        });
+        await act(async () => button('Save').click());
+        await settle();
+        expect(intents).toBe(1);
+        expect(submitted).toHaveLength(1);
+        expect(submitted[0]?.limit).toBe('125');
+        if (mode === 'disable') expect(submitted[0]?.rolloverEnabled).toBe(false);
+        else expect(Object.hasOwn(submitted[0]!, 'rolloverEnabled')).toBe(false);
+        expect(submitted.some((value) => value.rolloverEnabled === true)).toBe(false);
+      } finally {
+        await act(async () => root.unmount());
+        cache.clear();
+        host.remove();
+        document.body.innerHTML = '';
+        globalThis.fetch = original;
+      }
+    }
+  );

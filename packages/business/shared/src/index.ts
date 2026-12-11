@@ -12,8 +12,11 @@ export * from './dtos';
 export {
   budgetLimitSchema,
   budgetMonthSchema,
+  type CategoryBudgetBase,
   type CategoryBudgetComparison,
   type CategoryBudgetPreview,
+  type CategoryBudgetRolloverComparison,
+  type CategoryBudgetRolloverState,
   type CategoryBudgetSet,
   categoryBudgetCopySchema,
   categoryBudgetSetSchema,
