@@ -50,6 +50,55 @@ async function eventually<T>(read: () => Promise<T>, accept: (value: T) => boole
 }
 
 test('actual A queue terminally refuses true while false restore and normal history processor complete', async () => {
+  if (Bun.env.SCANI_ROLLOVER_WORKER_TEST_CHILD !== '1') {
+    const url = new URL(Bun.env.DATABASE_URL!);
+    expect(['localhost', '127.0.0.1']).toContain(url.hostname);
+    const database = `rollover_worker_${crypto.randomUUID().replaceAll('-', '')}`;
+    await getDb().execute(sql.raw(`CREATE DATABASE "${database}"`));
+    url.pathname = `/${database}`;
+    const env = {
+      ...Bun.env,
+      NODE_ENV: 'test',
+      DATABASE_URL: url.href,
+      SCANI_ROLLOVER_WORKER_TEST_CHILD: '1',
+    };
+    const cwd = new URL('../../../../../', import.meta.url).pathname;
+    const report = `${Bun.env.TMPDIR ?? '/tmp'}/${database}.xml`;
+    // The full suite's heap can correctly stop a real history processor before its first chunk.
+    const signal = AbortSignal.timeout(25_000);
+    for (const cmd of [
+      [Bun.argv[0]!, 'scripts/migrate.ts'],
+      [
+        Bun.argv[0]!,
+        'test',
+        '--preload',
+        './packages/business/domain/test-preload.ts',
+        '--preload',
+        './apps/frontend/app/tests/i18n-preload.ts',
+        '--timeout',
+        '30000',
+        '--reporter=junit',
+        `--reporter-outfile=${report}`,
+        import.meta.path,
+      ],
+    ]) {
+      const child = Bun.spawn(cmd, { cwd, env, signal, stdout: 'pipe', stderr: 'pipe' });
+      const [exit, stdout, stderr] = await Promise.all([
+        child.exited,
+        new Response(child.stdout).text(),
+        new Response(child.stderr).text(),
+      ]);
+      console.info(stdout);
+      console.error(stderr);
+      expect(exit, stdout + stderr).toBe(0);
+      if (cmd[1] === 'test') expect(stdout).toContain('rollover-A-worker-evidence');
+    }
+    const xml = await Bun.file(report).text();
+    expect(xml.match(/<testcase\b/g)).toHaveLength(1);
+    expect(xml).not.toMatch(/<(?:failure|error|skipped)\b/);
+    console.info('rollover-A-isolated-worker-junit', xml);
+    return;
+  }
   await withRolloverFixture(async (f, db) => {
     const allowed = await makeUser(db),
       refused = await makeUser(db);

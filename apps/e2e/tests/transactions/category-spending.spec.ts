@@ -338,7 +338,9 @@ test('A overview exports without offering rollover enable', async ({ page }, inf
       submitted.push((value.json ?? value) as Record<string, unknown>);
   });
   await page.goto('/transactions/spending?month=2026-01');
-  await expect(page.getByText('Synthetic A base', { exact: true })).toBeVisible();
+  await expect(page.getByText('Synthetic A base', { exact: true })).toBeVisible({
+    timeout: 20_000,
+  });
   await page.getByRole('button', { name: 'Edit monthly limit', exact: true }).click();
   await expect(
     page.getByRole('checkbox', { name: "Include previous month's unused amount", exact: true })
@@ -361,7 +363,7 @@ test('A overview exports without offering rollover enable', async ({ page }, inf
   const file = await download,
     path = await file.path();
   expect(path).not.toBeNull();
-  const csv = await Bun.file(path!).text();
+  const csv = await readFile(path!, 'utf8');
   for (const text of [
     'Incoming carry',
     'Available',

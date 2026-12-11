@@ -50,7 +50,7 @@ export function CategoryBudgetRows({
                 <p className="text-caption">{t('v3.spending.includesChildren')}</p>
                 <p className="break-all">
                   <span>
-                    {t('rolloverEnabled' in row ? 'v3.budgets.base' : 'v3.budgets.limit')}:{' '}
+                    {'rolloverEnabled' in row ? t('v3.budgets.base') : t('v3.budgets.limit')}:{' '}
                   </span>
                   <code dir="ltr">{row.limit}</code> {row.symbol}
                 </p>
