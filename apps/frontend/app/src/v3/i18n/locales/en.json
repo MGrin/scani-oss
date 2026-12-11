@@ -4000,7 +4000,12 @@
           "actual": "Recorded spending",
           "limit": "Monthly limit",
           "remaining": "Remaining",
-          "count": "Transaction count"
+          "count": "Transaction count",
+          "rollover": "Rollover enabled",
+          "carry": "Incoming carry",
+          "available": "Available",
+          "chainStart": "Chain starts",
+          "chainMonths": "Chain months"
         },
         "from": "UTC start",
         "to": "UTC end (exclusive)",
@@ -4055,7 +4060,7 @@
       "invalid": "Choose a root category, fiat currency and a nonnegative plain decimal (15 integer, 18 fractional digits).",
       "failed": "Save failed. Refresh before checking the saved limit.",
       "copy": "Copy previous month",
-      "copyNote": "Copy only saved limits into this entirely empty month. An explicit zero makes the destination nonempty.",
+      "copyNote": "Copy saved base limits only. Every copied limit has incoming carry off. The destination must be entirely empty, including zero limits.",
       "copied": "{{source}} → {{destination}} · Copied limits: {{total}}",
       "copyFailed": "Copy failed or its response was lost. Refresh the destination before trying again.",
       "refreshRequired": "A fresh destination read is required. Use Retry.",
@@ -4064,7 +4069,20 @@
       "cleanup": "Also remove monthly limits ({{total}})",
       "cleanupRequired": "Confirm monthly-limit removal before deleting.",
       "add": "Set monthly limit",
-      "copyConfirm": "Copy limits from {{source}} to {{destination}}?"
+      "copyConfirm": "Copy limits from {{source}} to {{destination}}?",
+      "base": "Base",
+      "rollover": "Include previous month's unused amount",
+      "rolloverNote": "This setting belongs to the receiving month. Earlier edits can change this month and later months.",
+      "rolloverHeld": "This version cannot enable incoming carry. Existing settings can be kept or disabled.",
+      "resetWarning": "Turning this off removes this month's incoming carry and can reduce available amounts in later months. The saved base stays unchanged.",
+      "blocked": "Derived amounts are unavailable. Base limits remain editable. Export requires a complete fresh report.",
+      "enabled": "Enabled",
+      "disabled": "Disabled",
+      "carry": "Incoming carry",
+      "available": "Available",
+      "chain": "Chain from {{month}} · months: {{count}}",
+      "live": "Carry updates from recorded gross spending. Refunds do not replenish it.",
+      "missing": "No previous monthly limit contributes incoming carry."
     }
   }
 }

@@ -4230,7 +4230,12 @@
           "actual": "Dépenses enregistrées",
           "limit": "Limite mensuelle",
           "remaining": "Restant",
-          "count": "Nombre de transactions"
+          "count": "Nombre de transactions",
+          "rollover": "Report activé",
+          "carry": "Report entrant",
+          "available": "Disponible",
+          "chainStart": "Début de la chaîne",
+          "chainMonths": "Mois de la chaîne"
         },
         "from": "Début UTC",
         "to": "Fin UTC (exclue)",
@@ -4285,7 +4290,7 @@
       "invalid": "Choisissez une catégorie racine, une devise fiat et un décimal positif ou nul (15 chiffres entiers, 18 décimales).",
       "failed": "Échec de l’enregistrement. Actualisez pour vérifier le plafond.",
       "copy": "Copier le mois précédent",
-      "copyNote": "Copiez uniquement les plafonds vers ce mois entièrement vide. Un plafond nul occupe aussi la destination.",
+      "copyNote": "Seuls les plafonds de base enregistrés sont copiés. Le report entrant est désactivé pour chaque copie. Le mois destinataire doit être entièrement vide, y compris de plafonds nuls.",
       "copied": "{{source}} → {{destination}} · Plafonds copiés : {{total}}",
       "copyFailed": "Échec de copie ou réponse perdue. Actualisez la destination avant de réessayer.",
       "refreshRequired": "Actualisez la destination avec Réessayer.",
@@ -4294,7 +4299,20 @@
       "cleanup": "Supprimer aussi les plafonds mensuels ({{total}})",
       "cleanupRequired": "Confirmez la suppression des plafonds mensuels.",
       "add": "Définir un plafond mensuel",
-      "copyConfirm": "Copier les plafonds de {{source}} vers {{destination}} ?"
+      "copyConfirm": "Copier les plafonds de {{source}} vers {{destination}} ?",
+      "base": "Base",
+      "rollover": "Inclure le montant inutilisé du mois précédent",
+      "rolloverNote": "Ce réglage appartient au mois destinataire. Les modifications antérieures peuvent affecter ce mois et les suivants.",
+      "rolloverHeld": "Cette version ne permet pas d’activer le report entrant. Les réglages existants peuvent être conservés ou désactivés.",
+      "resetWarning": "La désactivation supprime le report entrant de ce mois et peut réduire le montant disponible les mois suivants. La base enregistrée ne change pas.",
+      "blocked": "Les montants calculés sont indisponibles. Les plafonds de base restent modifiables. L’export exige un rapport complet et actualisé.",
+      "enabled": "Activé",
+      "disabled": "Désactivé",
+      "carry": "Report entrant",
+      "available": "Disponible",
+      "chain": "Chaîne depuis {{month}} · mois : {{count}}",
+      "live": "Le report évolue selon les dépenses brutes enregistrées. Les remboursements ne le reconstituent pas.",
+      "missing": "Aucun plafond mensuel précédent ne contribue au report entrant."
     }
   }
 }

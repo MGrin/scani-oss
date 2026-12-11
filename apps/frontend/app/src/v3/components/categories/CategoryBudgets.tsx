@@ -1,9 +1,12 @@
 import {
+  type CategoryBudgetBase,
   type CategoryBudgetComparison,
+  type CategoryBudgetRolloverState,
   type CategoryBudgetSet,
   categoryBudgetSetSchema,
 } from '@scani/shared';
 import { Button } from '@scani/ui/ui/button';
+import { Checkbox } from '@scani/ui/ui/checkbox';
 import { Input } from '@scani/ui/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@scani/ui/ui/select';
 import { useState } from 'react';
@@ -17,15 +20,21 @@ export function CategoryBudgets({
   month,
   rows,
   ready,
+  baseReady = ready,
+  budgetState,
+  onMutationIntent,
   onRefresh,
 }: {
   month: string;
   rows: CategoryBudgetComparison[];
   ready: boolean;
+  baseReady?: boolean;
+  budgetState?: CategoryBudgetRolloverState;
+  onMutationIntent?: () => void;
   onRefresh: (month: string) => Promise<void>;
 }) {
   const { t } = useTranslation();
-  const categories = trpc.categories.list.useQuery();
+  const categories = trpc.categories.list.useQuery(undefined, { enabled: baseReady });
   const [draft, setDraft] = useState<CategoryBudgetSet | null>(null);
   const [existing, setExisting] = useState(false);
   const [removing, setRemoving] = useState(false);
@@ -70,8 +79,14 @@ export function CategoryBudgets({
       await refresh(submitted.month);
     },
   });
+  const editingRows =
+    budgetState?.status === 'work-limit'
+      ? budgetState.bases
+      : budgetState?.status === 'ok'
+        ? budgetState.rows
+        : rows;
   const busy = save.isPending || copy.isPending || refreshing;
-  const edit = (row: CategoryBudgetComparison) => {
+  const edit = (row: CategoryBudgetBase | CategoryBudgetComparison) => {
     setExisting(true);
     setRemoving(false);
     setMessage('');
@@ -79,9 +94,14 @@ export function CategoryBudgets({
   };
   const previous = new Date(`${month}-01T00:00:00Z`);
   previous.setUTCMonth(previous.getUTCMonth() - 1);
-  if (!ready) return null;
+  if (!baseReady) return null;
   return (
-    <CategoryBudgetRows month={month} rows={rows} onEdit={edit}>
+    <CategoryBudgetRows
+      month={month}
+      rows={editingRows}
+      onEdit={busy || refreshNeeded ? undefined : edit}
+    >
+      {!ready ? <p role="status">{t('v3.budgets.blocked')}</p> : null}
       {message ? <p role="status">{message}</p> : null}
       <div className="flex flex-wrap gap-2">
         <Button
@@ -97,7 +117,7 @@ export function CategoryBudgets({
         </Button>
         <Button
           variant="outline"
-          disabled={busy || refreshNeeded || rows.length > 0 || month === '1900-01'}
+          disabled={busy || refreshNeeded || editingRows.length > 0 || month === '1900-01'}
           onClick={() => setCopyOpen(true)}
         >
           {t('v3.budgets.copy')}
@@ -130,7 +150,11 @@ export function CategoryBudgets({
             error={null}
             onCancel={() => setDraft(null)}
             onSubmit={() => {
-              if (draft) save.mutate({ ...draft, limit: removing ? null : draft.limit });
+              if (draft) {
+                onMutationIntent?.();
+                setRefreshNeeded(true);
+                save.mutate({ ...draft, limit: removing ? null : draft.limit });
+              }
             }}
           />
         }
@@ -160,8 +184,9 @@ export function CategoryBudgets({
             {existing ? (
               <p className="break-all">
                 {
-                  rows.find((r) => r.categoryId === draft.categoryId && r.tokenId === draft.tokenId)
-                    ?.tokenName
+                  editingRows.find(
+                    (r) => r.categoryId === draft.categoryId && r.tokenId === draft.tokenId
+                  )?.tokenName
                 }{' '}
                 · {draft.tokenId}
               </p>
@@ -182,6 +207,47 @@ export function CategoryBudgets({
               disabled={busy || removing}
               onChange={(event) => setDraft({ ...draft, limit: event.target.value })}
             />
+            <div className="space-y-2">
+              <label htmlFor="budget-rollover" className="flex min-h-11 items-center gap-2">
+                <Checkbox
+                  id="budget-rollover"
+                  checked={
+                    Boolean(
+                      editingRows.find(
+                        (row) =>
+                          row.categoryId === draft.categoryId &&
+                          row.tokenId === draft.tokenId &&
+                          'rolloverEnabled' in row &&
+                          row.rolloverEnabled
+                      )
+                    ) && draft.rolloverEnabled !== false
+                  }
+                  disabled={
+                    busy ||
+                    removing ||
+                    !editingRows.some(
+                      (row) =>
+                        row.categoryId === draft.categoryId &&
+                        row.tokenId === draft.tokenId &&
+                        'rolloverEnabled' in row &&
+                        row.rolloverEnabled
+                    )
+                  }
+                  onCheckedChange={(checked) => {
+                    if (checked) {
+                      const { rolloverEnabled: _mode, ...base } = draft;
+                      setDraft(base);
+                    } else setDraft({ ...draft, rolloverEnabled: false });
+                  }}
+                />
+                {t('v3.budgets.rollover')}
+              </label>
+              <p className="text-caption">{t('v3.budgets.rolloverNote')}</p>
+              <p className="text-caption">{t('v3.budgets.rolloverHeld')}</p>
+              {draft.rolloverEnabled === false ? (
+                <p role="note">{t('v3.budgets.resetWarning')}</p>
+              ) : null}
+            </div>
             {existing && !removing ? (
               <Button variant="outline" disabled={busy} onClick={() => setRemoving(true)}>
                 {t('v3.budgets.remove')}
@@ -208,7 +274,11 @@ export function CategoryBudgets({
             blockers={refreshNeeded ? [t('v3.budgets.refreshRequired')] : []}
             error={null}
             onCancel={() => setCopyOpen(false)}
-            onSubmit={() => copy.mutate({ month })}
+            onSubmit={() => {
+              onMutationIntent?.();
+              setRefreshNeeded(true);
+              copy.mutate({ month });
+            }}
           />
         }
       >

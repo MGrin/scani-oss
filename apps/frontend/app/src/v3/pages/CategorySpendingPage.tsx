@@ -15,7 +15,7 @@ import { DataRow, DataRowList } from '@scani/ui/v3/components/DataRow';
 import { Numeric } from '@scani/ui/v3/components/Numeric';
 import { PageHeader, PageLayout } from '@scani/ui/v3/components/PageLayout';
 import { Columns2 } from 'lucide-react';
-import { type ReactNode, useEffect } from 'react';
+import { type ReactNode, useEffect, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, useLocation, useSearchParams } from 'react-router-dom';
 import { useIsDemo } from '@/contexts/auth-context';
@@ -63,6 +63,7 @@ export function CategorySpendingPage() {
   const hasDetail = ['currency', 'category', 'offset'].some((key) => params.has(key));
   const parsed = categorySpendingInputSchema.safeParse({
     month,
+    budgetContract: !hasDetail && !params.has('account') ? 'rollover-v1' : undefined,
     accountId: params.get('account') ?? undefined,
     detail: hasDetail
       ? {
@@ -121,11 +122,15 @@ export function CategorySpendingPage() {
     date.setUTCMonth(date.getUTCMonth() - 1);
     return date.toISOString().slice(0, 7);
   };
+  const cancelExport = useRef<(() => void) | null>(null);
   const exportControl = !isDemo ? (
     <CategorySpendingExport
       input={input}
       envelope={query.envelope}
-      ready={!comparisonMode && parsed.success && !query.isFetching && !query.isError}
+      cancelRef={cancelExport}
+      ready={
+        !comparisonMode && parsed.success && !query.dirty && !query.isFetching && !query.isError
+      }
       routeScope={`${location.pathname}:${comparisonMode}:${parsed.success}:${rawScope}`}
     />
   ) : undefined;
@@ -217,17 +222,31 @@ export function CategorySpendingPage() {
         ) : undefined
       }
       budgetControls={
-        parsed.success && !input.accountId && !input.detail ? (
+        !isDemo && parsed.success && !input.accountId && !input.detail ? (
           <CategoryBudgets
             key={`${query.envelope?.ownerId}:${query.envelope?.authRevision}:${input.month}`}
             month={input.month}
             onRefresh={query.refresh}
-            rows={query.data?.budgets ?? []}
+            rows={[]}
+            budgetState={query.data?.budgetState}
+            onMutationIntent={() => {
+              cancelExport.current?.();
+              query.invalidate();
+            }}
+            baseReady={
+              !query.isFetching &&
+              !query.isError &&
+              query.data?.month === input.month &&
+              query.data.budgetContract === 'rollover-v1' &&
+              Boolean(query.envelope) &&
+              Boolean(query.data.budgetState)
+            }
             ready={
               !query.isFetching &&
               !query.isError &&
               query.data?.month === input.month &&
-              Array.isArray(query.data?.budgets)
+              query.data?.budgetContract === 'rollover-v1' &&
+              query.data.budgetState?.status === 'ok'
             }
           />
         ) : undefined
@@ -401,8 +420,15 @@ export function CategorySpendingView({
       ) : null}
       {!input.accountId && !input.detail
         ? (budgetControls ??
-          (current && Array.isArray(current.budgets) ? (
-            <CategoryBudgetRows month={input.month} rows={current.budgets} />
+          (current && (Array.isArray(current.budgets) || current.budgetState?.status === 'ok') ? (
+            <CategoryBudgetRows
+              month={input.month}
+              rows={
+                current.budgetState?.status === 'ok'
+                  ? current.budgetState.rows
+                  : (current.budgets ?? [])
+              }
+            />
           ) : null))
         : null}
       {current && !input.detail && current.currencies.length === 0 ? (

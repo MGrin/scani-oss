@@ -7,7 +7,7 @@ import { useSheetRoute } from '@scani/ui/v3/hooks/useSheetRoute';
 import { describeDownload, downloadFile, exportFileName } from '@scani/ui/v3/lib/export/download';
 import { toExportBlob } from '@scani/ui/v3/lib/export/format';
 import { Download } from 'lucide-react';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { type MutableRefObject, useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useAuthIdentity } from '@/contexts/auth-context';
 import { resolveUiLocale } from '@/i18n/resolve-ui-locale';
@@ -23,11 +23,13 @@ export function CategorySpendingExport({
   envelope,
   ready,
   routeScope,
+  cancelRef,
 }: {
   input: CategorySpendingInput;
   envelope?: OwnedSpendingReport;
   ready: boolean;
   routeScope: string;
+  cancelRef?: MutableRefObject<(() => void) | null>;
 }) {
   const { t, i18n } = useTranslation();
   const auth = useAuthIdentity();
@@ -48,6 +50,7 @@ export function CategorySpendingExport({
     attempt.current?.abort();
     attempt.current = null;
   }, []);
+  if (cancelRef) cancelRef.current = cancel;
   closeSheet.current = () => {
     cancel();
     if (!open || closing.current) return;

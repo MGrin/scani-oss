@@ -1,4 +1,5 @@
 import {
+  type CategoryBudgetRolloverComparison,
   type CategorySpendingInput,
   type CategorySpendingReport,
   categoryBudgetSetSchema,
@@ -26,6 +27,11 @@ interface OverviewRow {
   limit: string | null;
   remaining: string | null;
   count: number;
+  rolloverEnabled: boolean | null;
+  carryIn: string | null;
+  available: string | null;
+  chainStartMonth: string | null;
+  chainMonthCount: number | null;
 }
 
 function id(value: string): string {
@@ -69,9 +75,20 @@ export function categorySpendingExportRows(
   if (!parsed.success || parsed.data.accountId || parsed.data.detail) {
     throw new CategorySpendingExportError('scope');
   }
-  if (report.month !== input.month || report.detail !== null || !Array.isArray(report.budgets)) {
+  const supporting = input.budgetContract === 'rollover-v1';
+  if (
+    report.month !== input.month ||
+    report.detail !== null ||
+    Boolean(report.budgetContract) !== supporting ||
+    (supporting &&
+      (report.budgetContract !== 'rollover-v1' ||
+        report.budgets !== null ||
+        report.budgetState?.status !== 'ok')) ||
+    (!supporting && !Array.isArray(report.budgets))
+  )
     throw new CategorySpendingExportError('invalid');
-  }
+  const budgets =
+    report.budgetState?.status === 'ok' && supporting ? report.budgetState.rows : report.budgets!;
   const rows = new Map<string, OverviewRow>();
   const tokens = new Set<string>();
   const key = (tokenId: string, categoryId: string | null) =>
@@ -95,11 +112,16 @@ export function categorySpendingExportRows(
         count: count(category.count),
         limit: null,
         remaining: null,
+        rolloverEnabled: null,
+        carryIn: null,
+        available: null,
+        chainStartMonth: null,
+        chainMonthCount: null,
       });
     }
   }
   const configured = new Set<string>();
-  for (const budget of report.budgets) {
+  for (const budget of budgets) {
     const tokenId = id(budget.tokenId);
     const categoryId = id(budget.categoryId);
     const tuple = key(tokenId, categoryId);
@@ -118,6 +140,16 @@ export function categorySpendingExportRows(
     ) {
       throw new CategorySpendingExportError('invalid');
     }
+    const rollover = supporting ? (budget as CategoryBudgetRolloverComparison) : null;
+    if (
+      rollover &&
+      (typeof rollover.rolloverEnabled !== 'boolean' ||
+        !/^\d{4}-(0[1-9]|1[0-2])$/.test(rollover.chainStartMonth) ||
+        rollover.chainStartMonth < '1900-01' ||
+        rollover.chainStartMonth > input.month ||
+        count(rollover.chainMonthCount) < 1)
+    )
+      throw new CategorySpendingExportError('invalid');
     rows.set(tuple, {
       kind: 'root',
       categoryId,
@@ -129,6 +161,11 @@ export function categorySpendingExportRows(
       count: total,
       limit: amount(budget.limit),
       remaining: amount(budget.remaining, true),
+      rolloverEnabled: rollover?.rolloverEnabled ?? null,
+      carryIn: rollover ? amount(rollover.carryIn) : null,
+      available: rollover ? amount(rollover.available) : null,
+      chainStartMonth: rollover?.chainStartMonth ?? null,
+      chainMonthCount: rollover?.chainMonthCount ?? null,
     });
   }
   return [...rows.values()]
@@ -195,6 +232,36 @@ export function categorySpendingExportWorkbook(
     { header: t('v3.spending.export.column.actual'), value: (row) => financial(row.actual) },
     { header: t('v3.spending.export.column.limit'), value: (row) => financial(row.limit) },
     { header: t('v3.spending.export.column.remaining'), value: (row) => financial(row.remaining) },
+    ...(input.budgetContract === 'rollover-v1'
+      ? [
+          {
+            header: t('v3.spending.export.column.rollover'),
+            value: (row: OverviewRow) =>
+              exportText(
+                row.rolloverEnabled === null
+                  ? null
+                  : t(row.rolloverEnabled ? 'v3.budgets.enabled' : 'v3.budgets.disabled')
+              ),
+          },
+          {
+            header: t('v3.spending.export.column.carry'),
+            value: (row: OverviewRow) => financial(row.carryIn),
+          },
+          {
+            header: t('v3.spending.export.column.available'),
+            value: (row: OverviewRow) => financial(row.available),
+          },
+          {
+            header: t('v3.spending.export.column.chainStart'),
+            value: (row: OverviewRow) => exportText(row.chainStartMonth),
+          },
+          {
+            header: t('v3.spending.export.column.chainMonths'),
+            value: (row: OverviewRow) =>
+              row.chainMonthCount === null ? BLANK_CELL : exportCount(row.chainMonthCount),
+          },
+        ]
+      : []),
     { header: t('v3.spending.export.column.count'), value: (row) => exportCount(row.count) },
   ];
   return {
