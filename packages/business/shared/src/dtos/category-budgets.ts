@@ -22,6 +22,7 @@ export const categoryBudgetSetSchema = z
     categoryId: z.string().uuid().toLowerCase(),
     tokenId: z.string().uuid().toLowerCase(),
     limit: budgetLimitSchema.nullable(),
+    rolloverEnabled: z.boolean().optional(),
   })
   .strict();
 export const categoryBudgetCopySchema = z
@@ -51,3 +52,27 @@ export interface CategoryBudgetComparison {
   remaining: string;
   count: number;
 }
+
+export type CategoryBudgetBase = Pick<
+  CategoryBudgetComparison,
+  | 'categoryId'
+  | 'categoryName'
+  | 'categoryColor'
+  | 'tokenId'
+  | 'symbol'
+  | 'tokenName'
+  | 'tokenActive'
+  | 'limit'
+> & { rolloverEnabled: boolean };
+
+export interface CategoryBudgetRolloverComparison extends CategoryBudgetComparison {
+  rolloverEnabled: boolean;
+  carryIn: string;
+  available: string;
+  chainStartMonth: string;
+  chainMonthCount: number;
+}
+
+export type CategoryBudgetRolloverState =
+  | { status: 'ok'; rows: CategoryBudgetRolloverComparison[] }
+  | { status: 'work-limit'; bases: CategoryBudgetBase[]; workLimit: number };

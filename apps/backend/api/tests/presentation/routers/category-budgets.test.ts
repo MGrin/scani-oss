@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import type * as schema from '@scani/db/schema';
-import { CategoryBudgetService } from '@scani/domain/services';
+import { CategoryBudgetError, CategoryBudgetService } from '@scani/domain/services';
 import { restoreContainerAfterAll } from '@scani/domain/test-helpers';
 import { Container } from 'typedi';
 import { loadDemoConfig, resetDemoConfig } from '../../../src/config/demo';
@@ -130,4 +130,29 @@ test('demo and agent callers cannot set or copy monthly limits', async () => {
   }
   await makeAuthedCaller(user).categories.budgets.set(input);
   expect(calls).toBe(1);
+});
+
+test('A setter maps true refusal safely and preserves omission on old absolute payloads', async () => {
+  const seen: unknown[] = [];
+  Container.set(CategoryBudgetService, {
+    set: async (_id: string, value: Record<string, unknown>) => {
+      seen.push(value);
+      if (value.rolloverEnabled === true)
+        throw new CategoryBudgetError('PRECONDITION_FAILED', 'Rollover enabling is not supported.');
+      return value;
+    },
+  } as unknown as CategoryBudgetService);
+  const user = {
+    id: crypto.randomUUID(),
+    email: 'a-refusal@test.invalid',
+  } as typeof schema.users.$inferSelect;
+  const caller = makeAuthedCaller(user);
+  await expect(
+    caller.categories.budgets.set({ ...input, rolloverEnabled: true })
+  ).rejects.toMatchObject({ code: 'PRECONDITION_FAILED' });
+  expect(await caller.categories.budgets.set(input)).toEqual(input);
+  expect(Object.hasOwn(seen[1]!, 'rolloverEnabled')).toBe(false);
+  expect(await caller.categories.budgets.set({ ...input, rolloverEnabled: false })).toMatchObject({
+    rolloverEnabled: false,
+  });
 });

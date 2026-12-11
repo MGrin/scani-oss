@@ -13,7 +13,7 @@ import { TransactionCategoryRepository } from '../../repositories/TransactionCat
 
 export class CategoryBudgetError extends Error {
   constructor(
-    public readonly code: 'CONFLICT' | 'NOT_FOUND' | 'BAD_REQUEST',
+    public readonly code: 'CONFLICT' | 'NOT_FOUND' | 'BAD_REQUEST' | 'PRECONDITION_FAILED',
     message: string
   ) {
     super(message);
@@ -25,6 +25,8 @@ export class CategoryBudgetService {
   private readonly categories = Container.get(TransactionCategoryRepository);
   async set(userId: string, raw: CategoryBudgetSet, tx?: DatabaseTransaction) {
     const input = categoryBudgetSetSchema.parse(raw);
+    if (input.rolloverEnabled === true)
+      throw new CategoryBudgetError('PRECONDITION_FAILED', 'Rollover enabling is not supported.');
     return this.run(userId, tx, async (db) => {
       await this.root(userId, input.categoryId, db);
       if (!(await this.repo.fiat(input.tokenId, db)))

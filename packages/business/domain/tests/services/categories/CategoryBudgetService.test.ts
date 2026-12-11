@@ -1,7 +1,9 @@
-import { expect, test } from 'bun:test';
+import { expect, spyOn, test } from 'bun:test';
+import type { DatabaseTransaction } from '@scani/db';
 import * as schema from '@scani/db/schema';
 import { eq } from 'drizzle-orm';
 import { Container } from 'typedi';
+import { CategoryBudgetRepository } from '../../../src/repositories/CategoryBudgetRepository';
 import { TransactionCategoryRepository } from '../../../src/repositories/TransactionCategoryRepository';
 import { CategoryBudgetService } from '../../../src/services/categories/CategoryBudgetService';
 import { TransactionCategoryService } from '../../../src/services/categories/TransactionCategoryService';
@@ -255,5 +257,92 @@ test('cross-year copying preserves inactive globally visible fiat; an empty sour
       .where(eq(schema.monthlyCategoryBudgets.userId, user.id));
     expect(rows).toHaveLength(2);
     expect(rows.every((r) => r.limit === '0' && r.tokenId === token.id)).toBe(true);
+  });
+});
+
+test('A refuses explicit rollover true before owner reads', async () => {
+  let ownerReads = 0,
+    targetWrites = 0;
+  const repo = Container.get(CategoryBudgetRepository);
+  const write = spyOn(repo, 'set').mockImplementation(async () => {
+    targetWrites++;
+  });
+  const tx = {
+    transaction: async () => {
+      ownerReads++;
+      throw new Error('owner-access-tripwire');
+    },
+  } as unknown as DatabaseTransaction;
+  const service = new CategoryBudgetService();
+  const input = {
+    month: '2025-01',
+    categoryId: crypto.randomUUID(),
+    tokenId: crypto.randomUUID(),
+    limit: '100',
+  };
+  try {
+    await expect(service.set(crypto.randomUUID(), input, tx)).rejects.toThrow(
+      'owner-access-tripwire'
+    );
+    expect(ownerReads).toBe(1);
+    ownerReads = 0;
+    for (const limit of ['100', null]) {
+      let refusal: unknown;
+      try {
+        await service.set(crypto.randomUUID(), { ...input, limit, rolloverEnabled: true }, tx);
+      } catch (error) {
+        refusal = error;
+      }
+      expect(refusal).toMatchObject({ code: 'PRECONDITION_FAILED' });
+      expect(ownerReads).toBe(0);
+      expect(targetWrites).toBe(0);
+    }
+  } finally {
+    write.mockRestore();
+  }
+});
+
+test('omitted settings preserve synthetic true; explicit false disables and copied bases remain off', async () => {
+  await withTestDb(async (tx) => {
+    const user = await makeUser(tx);
+    const [fiat] = await tx
+      .select()
+      .from(schema.tokenTypes)
+      .where(eq(schema.tokenTypes.code, 'fiat'));
+    const token = await makeToken(tx, { typeId: fiat!.id });
+    const [root] = await tx
+      .insert(schema.transactionCategories)
+      .values({ userId: user.id, name: 'Synthetic rollover' })
+      .returning();
+    const input = { month: '2025-01', categoryId: root!.id, tokenId: token.id, limit: '100' };
+    const service = new CategoryBudgetService(),
+      repo = new CategoryBudgetRepository();
+    await service.set(user.id, input, tx);
+    const [off] = await repo.rows(user.id, tx);
+    expect(off!.rolloverEnabled).toBe(false);
+    await tx
+      .update(schema.monthlyCategoryBudgets)
+      .set({ rolloverEnabled: true })
+      .where(eq(schema.monthlyCategoryBudgets.id, off!.id));
+    const before = await repo.rows(user.id, tx);
+    expect(repo.preview(before).fingerprint).not.toBe(repo.preview([off!]).fingerprint);
+    await service.set(user.id, { ...input, limit: '125' }, tx);
+    expect(await repo.rows(user.id, tx)).toMatchObject([{ limit: '125', rolloverEnabled: true }]);
+    await service.copyPrevious(user.id, { month: '2025-02' }, tx);
+    expect(await repo.rows(user.id, tx, { month: '2025-02' })).toMatchObject([
+      { limit: '125', rolloverEnabled: false },
+    ]);
+    const enabled = await repo.rows(user.id, tx, { month: '2025-01' });
+    const preview = await new TransactionCategoryService().deletionPreview(user.id, root!.id, tx);
+    await service.set(user.id, { ...input, limit: '125', rolloverEnabled: false }, tx);
+    const disabled = await repo.rows(user.id, tx, { month: '2025-01' });
+    expect(disabled[0]!.rolloverEnabled).toBe(false);
+    expect(disabled[0]!.updatedAtExact).not.toBe(enabled[0]!.updatedAtExact);
+    await expect(
+      new TransactionCategoryService().remove(user.id, root!.id, undefined, tx, {
+        removeBudgets: true,
+        budgetFingerprint: preview.fingerprint,
+      })
+    ).rejects.toMatchObject({ code: 'CONFLICT' });
   });
 });

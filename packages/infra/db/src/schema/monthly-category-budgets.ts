@@ -28,6 +28,7 @@ export const monthlyCategoryBudgets = pgTable(
       .references(() => tokens.id, { onDelete: 'restrict', onUpdate: 'restrict' }),
     month: date('month', { mode: 'string' }).notNull(),
     limit: text('limit').notNull(),
+    rolloverEnabled: boolean('rollover_enabled').notNull().default(false),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },

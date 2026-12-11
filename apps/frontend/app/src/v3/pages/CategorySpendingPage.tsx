@@ -76,10 +76,11 @@ export function CategorySpendingPage() {
   });
   const input = parsed.success ? parsed.data : { month: new Date().toISOString().slice(0, 7) };
   const comparisonMode = params.has('compare');
-  const selectedAccount = categorySpendingInputSchema.shape.accountId.safeParse(
-    params.get('account') ?? undefined
-  );
-  const selectedMonth = categorySpendingInputSchema.shape.month.safeParse(month);
+  const selectedAccount = categorySpendingInputSchema.safeParse({
+    month: new Date().toISOString().slice(0, 7),
+    accountId: params.get('account') ?? undefined,
+  });
+  const selectedMonth = categorySpendingInputSchema.safeParse({ month });
   const selectorsValid =
     selectedAccount.success &&
     ['month', 'compare', 'account'].every((key) => params.getAll(key).length <= 1);
@@ -100,7 +101,7 @@ export function CategorySpendingPage() {
         month,
         compareMonth: params.get('compare') ?? '',
         accountId: selectedAccount.success
-          ? selectedAccount.data
+          ? selectedAccount.data.accountId
           : (params.get('account') ?? undefined),
       };
   const query = useCategorySpendingReport(
@@ -169,8 +170,8 @@ export function CategorySpendingPage() {
             setParams(
               new URLSearchParams(
                 reportPath({
-                  month: selectedMonth.data,
-                  accountId: selectedAccount.data,
+                  month: selectedMonth.data.month,
+                  accountId: selectedAccount.data.accountId,
                 }).split('?')[1]
               )
             );
@@ -183,7 +184,7 @@ export function CategorySpendingPage() {
               navigateComparison({
                 month: current,
                 compareMonth: previousMonth(current),
-                accountId: selectedAccount.data,
+                accountId: selectedAccount.data.accountId,
               });
             }
           }}
