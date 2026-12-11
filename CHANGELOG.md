@@ -19,6 +19,32 @@ version heading stays there permanently, above every future release. This
 comment is deliberately in that position; explanatory prose should not be.
 -->
 
+## [0.57.0](https://github.com/MGrin/scani-oss/compare/v0.56.0...v0.57.0) (2026-12-11)
+
+
+### Features
+
+* add explicit monthly category budgets ([f87d3b3](https://github.com/MGrin/scani-oss/commit/f87d3b3456c21920226b1e7199c15309616fb9c8))
+* add format5 compatibility with true restores held ([5d9efc9](https://github.com/MGrin/scani-oss/commit/5d9efc9e6db2d5d8d7fb0466e624fd66d83db4cf))
+* add monthly category spending reports ([5826006](https://github.com/MGrin/scani-oss/commit/58260064db834b223495f2ec14ee1ac06e4dc722))
+* add rollover compatibility model and A write refusals ([cbd301f](https://github.com/MGrin/scani-oss/commit/cbd301f878cae3fba7f9186f92c2aa9907a37673))
+* add rollover-compatible read and export controls ([af7aaa8](https://github.com/MGrin/scani-oss/commit/af7aaa8fa8ff375a827a32967593c205ea1e00ce))
+* add snapshot-consistent bounded rollover reads ([1880fa9](https://github.com/MGrin/scani-oss/commit/1880fa98940f15f3d0df432986396560f126b4b5))
+* **backup:** add monthly budget compatibility layer ([44e54c1](https://github.com/MGrin/scani-oss/commit/44e54c10b1b9c9e7299196586bc78ae491c54881))
+* **spending:** compare paired UTC monthly periods ([7c75ef6](https://github.com/MGrin/scani-oss/commit/7c75ef6b0845837ab83213828ef418fcccb19201))
+
+
+### Bug Fixes
+
+* align rollover acceptance with native test runners ([dabdf7e](https://github.com/MGrin/scani-oss/commit/dabdf7e5a8c403a83fe18094591fa6cd4109fccf))
+* **budgets:** keep fiat visibility shared across creators ([dda5a10](https://github.com/MGrin/scani-oss/commit/dda5a10ff35dfae4e80369f287d18f6e90c481c9))
+* close restore-header and overview-scope bypasses ([e409568](https://github.com/MGrin/scani-oss/commit/e4095680f13b93de6f2da4cbc49768ea48c96244))
+* keep spending report copy translation-safe ([a8e1d82](https://github.com/MGrin/scani-oss/commit/a8e1d827b2d4ca07882331e149930cb21f32ce56))
+* **spending:** explain overview-only export scope ([6bd602a](https://github.com/MGrin/scani-oss/commit/6bd602af3ab05fcf526cf5bd7d5ce58028946351))
+* **spending:** keep month instants compatible with UTC guard ([00a9a97](https://github.com/MGrin/scani-oss/commit/00a9a970ba78fa2821b78911007d854a45db0cf0))
+* **spending:** preserve recovery scope and exact cap metadata ([cece47c](https://github.com/MGrin/scani-oss/commit/cece47cf1f087e951b98ccb6b9d33f6678988907))
+* **ui:** separate budget comparisons from edit sheets ([abc4d8d](https://github.com/MGrin/scani-oss/commit/abc4d8d7ca1616b8b9900e465dd9e3135b46846b))
+
 ## [0.56.0](https://github.com/MGrin/scani-oss/compare/v0.55.6...v0.56.0) (2026-11-23)
 
 
