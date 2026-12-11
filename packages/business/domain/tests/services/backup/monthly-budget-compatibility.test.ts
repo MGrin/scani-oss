@@ -182,3 +182,40 @@ for (const version of [4, 5])
       select.mockRestore();
     }
   });
+
+for (const repeatedVersion of [4, 5, 6])
+  test(`a repeated format${repeatedVersion} header cannot change A restore validation or reach catalog writes`, async () => {
+    const rows = portableBudget(5, { rolloverEnabled: true });
+    rows.splice(1, 0, {
+      type: 'header',
+      format: 'scani-backup',
+      version: repeatedVersion,
+      exportedAt: '2026-12-11T00:00:00Z',
+      notIncluded: [],
+    });
+    const end = rows.at(-1);
+    if (end?.type === 'end') end.records++;
+    const db = getDb();
+    let reads = 0,
+      writes = 0;
+    const select = spyOn(db, 'select').mockImplementation(() => {
+      reads++;
+      throw new Error('repeated-header catalog tripwire');
+    });
+    const transaction = spyOn(db, 'transaction').mockImplementation(async () => {
+      writes++;
+      throw new Error('repeated-header target tripwire');
+    });
+    try {
+      await expect(
+        new BackupRestorer().restore(sourceUser, async function* () {
+          yield* rows;
+        })
+      ).rejects.toMatchObject({ reason: 'not-a-backup' });
+      expect(reads).toBe(0);
+      expect(writes).toBe(0);
+    } finally {
+      select.mockRestore();
+      transaction.mockRestore();
+    }
+  });

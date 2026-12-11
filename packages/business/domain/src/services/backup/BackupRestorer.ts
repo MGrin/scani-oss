@@ -219,7 +219,11 @@ export class BackupRestorer {
           );
         }
       }
-      if (record.type === 'header') version = record.version;
+      if (record.type === 'header') {
+        if (records !== 0)
+          throw new RestoreRefused('not-a-backup', 'This backup contains multiple headers.');
+        version = record.version;
+      }
       records++;
       if (record.type === 'catalog') {
         const rows = catalog.get(record.table) ?? [];
@@ -297,6 +301,8 @@ export class BackupRestorer {
   }
 
   private validateBudget(row: Row, version: number): void {
+    if (version > BACKUP_VERSION)
+      throw new RestoreRefused('newer-version', 'This backup requires a newer reader.');
     if (version < 4)
       throw new RestoreRefused(
         'budgets-not-supported',

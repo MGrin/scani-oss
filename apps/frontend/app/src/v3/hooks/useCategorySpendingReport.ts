@@ -42,7 +42,8 @@ type OwnedResult = {
 export function useCategorySpendingReport(
   input: CategorySpendingInput,
   valid: boolean,
-  selection?: ComparisonSelection
+  selection?: ComparisonSelection,
+  overviewScope = ''
 ) {
   const auth = useAuthIdentity();
   const client = trpc.useUtils().client;
@@ -63,7 +64,8 @@ export function useCategorySpendingReport(
   const selectedInput = selection?.input ?? input;
   const selectedValid = selection?.valid ?? valid;
   const scope = JSON.stringify(selectedInput);
-  const context = `${ownerId}:${revision}:${mode}:${scope}:${selection?.rawScope ?? ''}:${auth?.isDemo === true}:${selectedValid}`;
+  const selectedRawScope = selection?.rawScope ?? overviewScope;
+  const context = `${ownerId}:${revision}:${mode}:${scope}:${selectedRawScope}:${auth?.isDemo === true}:${selectedValid}`;
   const generation = useRef({ context, epoch: 0 });
   if (generation.current.context !== context)
     generation.current = { context, epoch: generation.current.epoch + 1 };
@@ -85,12 +87,12 @@ export function useCategorySpendingReport(
           input: JSON.parse(scope) as CategorySpendingInput | CategorySpendingComparisonInput,
           mode,
           epoch,
-          rawScope: selection?.rawScope,
+          rawScope: selectedRawScope,
           isDemo,
           valid: selectedValid,
         },
       ] as const,
-    [pageId, revision, ownerId, scope, isDemo, selectedValid, mode, epoch, selection?.rawScope]
+    [pageId, revision, ownerId, scope, isDemo, selectedValid, mode, epoch, selectedRawScope]
   );
   const options = {
     queryKey,
