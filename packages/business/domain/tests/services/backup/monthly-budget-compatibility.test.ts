@@ -1,4 +1,5 @@
-import { expect, test } from 'bun:test';
+import { expect, spyOn, test } from 'bun:test';
+import { getDb } from '@scani/db';
 import * as schema from '@scani/db/schema';
 import { getTableColumns } from 'drizzle-orm';
 import { getTableConfig, type PgTable } from 'drizzle-orm/pg-core';
@@ -9,8 +10,8 @@ import { USER_DATA_TABLE_DISPOSITIONS } from '../../../src/use-cases/user-data-d
 
 const name = (t: PgTable) => getTableConfig(t).name;
 
-test('format4 budgets belong to both data manifests, after categories on export and before on erasure', () => {
-  expect(BACKUP_VERSION).toBe(4);
+test('format5 budgets belong to both data manifests, after categories on export and before on erasure', () => {
+  expect(BACKUP_VERSION).toBe(5);
   const backup = BACKED_UP_TABLES.map((e) => name(e.table));
   const erase = USER_DATA_TABLE_DISPOSITIONS.map((e) => name(e.table));
   expect(backup).toContain('monthly_category_budgets');
@@ -79,3 +80,105 @@ for (const version of [0, -1, 1.5, Number.NaN]) {
     ).rejects.toMatchObject({ reason: 'not-a-backup' });
   });
 }
+
+const sourceUser = '16530000-0000-4000-8000-000000000001';
+const rootId = '16530000-0000-4000-8000-000000000002';
+const tokenId = '16530000-0000-4000-8000-000000000003';
+function portableBudget(version: number, setting: Record<string, unknown>): BackupRecord[] {
+  return [
+    {
+      type: 'header',
+      format: 'scani-backup',
+      version,
+      exportedAt: '2026-12-11T00:00:00Z',
+      notIncluded: [],
+    },
+    {
+      type: 'catalog',
+      table: 'token_types',
+      row: { id: '16530000-0000-4000-8000-000000000004', code: 'fiat', name: 'Fiat' },
+    },
+    {
+      type: 'row',
+      table: 'transaction_categories',
+      row: { id: rootId, userId: sourceUser, name: 'Root', parentId: null },
+    },
+    {
+      type: 'row',
+      table: 'monthly_category_budgets',
+      row: {
+        id: '16530000-0000-4000-8000-000000000005',
+        userId: sourceUser,
+        categoryId: rootId,
+        tokenId,
+        requiresRoot: true,
+        month: '2026-01-01',
+        limit: '0',
+        ...setting,
+      },
+    },
+    {
+      type: 'end',
+      records: 5,
+      counts: { 'catalog:token_types': 1, transaction_categories: 1, monthly_category_budgets: 1 },
+    },
+  ];
+}
+for (const [version, setting, reason] of [
+  [5, { rolloverEnabled: true }, 'rollover-not-supported'],
+  [5, {}, 'invalid-budget'],
+  [5, { rolloverEnabled: 'false' }, 'invalid-budget'],
+  [5, { rolloverEnabled: 0 }, 'invalid-budget'],
+  [5, { rolloverEnabled: null }, 'invalid-budget'],
+  [4, { rolloverEnabled: false }, 'invalid-budget'],
+  [4, { rolloverEnabled: true }, 'invalid-budget'],
+] as const)
+  test(
+    version === 5 && 'rolloverEnabled' in setting && setting.rolloverEnabled === true
+      ? 'format5 true refuses before catalog or target writes'
+      : `format${version} ${JSON.stringify(setting)} refuses before catalog or target writes`,
+    async () => {
+      const db = getDb();
+      let catalogReads = 0,
+        targetWrites = 0;
+      const select = spyOn(db, 'select').mockImplementation(() => {
+        catalogReads++;
+        throw new Error('catalog read tripwire');
+      });
+      const transaction = spyOn(db, 'transaction').mockImplementation(async () => {
+        targetWrites++;
+        throw new Error('target write tripwire');
+      });
+      try {
+        await expect(
+          new BackupRestorer().restore(sourceUser, async function* () {
+            yield* portableBudget(version, setting);
+          })
+        ).rejects.toMatchObject({ reason });
+        expect(catalogReads).toBe(0);
+        expect(targetWrites).toBe(0);
+      } finally {
+        select.mockRestore();
+        transaction.mockRestore();
+      }
+    }
+  );
+for (const version of [4, 5])
+  test(`valid format${version} false/default mode scores the catalog tripwire`, async () => {
+    const db = getDb();
+    let catalogReads = 0;
+    const select = spyOn(db, 'select').mockImplementation(() => {
+      catalogReads++;
+      throw new Error('scored catalog tripwire');
+    });
+    try {
+      await expect(
+        new BackupRestorer().restore(sourceUser, async function* () {
+          yield* portableBudget(version, version === 5 ? { rolloverEnabled: false } : {});
+        })
+      ).rejects.toThrow('scored catalog tripwire');
+      expect(catalogReads).toBe(1);
+    } finally {
+      select.mockRestore();
+    }
+  });
