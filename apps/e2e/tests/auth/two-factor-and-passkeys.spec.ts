@@ -44,14 +44,14 @@ async function enrol(page: Page): Promise<{ secret: string; backupCodes: string[
 }
 
 async function followMagicLink(page: Page, email: string) {
+  // Detach the signed-in app before cookie loss can trigger its auth redirect.
+  await page.goto('about:blank', { waitUntil: 'commit' });
+  await page.context().clearCookies();
   await page.request.post(`${API_BASE_URL}/api/auth/sign-in/magic-link`, {
     data: { email, callbackURL: `${ORIGIN}/` },
     headers: { 'content-type': 'application/json', origin: ORIGIN },
   });
   const message = await mailpit.waitForMessageTo(email);
-  // A signed-in tab whose cookies were just cleared navigates itself to the
-  // sign-in page, and that navigation aborts this one (net::ERR_ABORTED).
-  await page.goto('about:blank');
   await page.goto(mailpit.extractMagicLinkFromBody(await mailpit.getBody(message.ID)));
 }
 
@@ -66,7 +66,6 @@ test.describe('auth: two-factor sign-in (SC-1646)', () => {
   }, testInfo) => {
     const { email } = await signIn({ page, testInfo });
     const { secret } = await enrol(page);
-    await page.context().clearCookies();
 
     await followMagicLink(page, email);
     await expect(page).toHaveURL(/\/sign-in\/2fa/);
@@ -86,7 +85,6 @@ test.describe('auth: two-factor sign-in (SC-1646)', () => {
     const code = backupCodes[0] ?? '';
 
     for (const expected of ['signed-in', 'refused'] as const) {
-      await page.context().clearCookies();
       await followMagicLink(page, email);
       await page.getByRole('button', { name: 'Use a backup code' }).click();
       await page.getByLabel('Backup code').fill(code);
