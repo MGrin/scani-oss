@@ -64,6 +64,7 @@ function boundaries(value: Workflow): string[] {
   if (Object.values(value.permissions).includes('write')) findings.push('global write');
   const target = job(value, 'target');
   const check = job(value, 'check');
+  if (target.if !== undefined) findings.push('resolver gate');
   if (target.name !== TARGET_NAME) findings.push('applicability name');
   if (check.name !== VERDICT) findings.push('measured name');
   if (check.if !== GUARD) findings.push('comparison gate');
@@ -236,6 +237,13 @@ describe('release-notes event and permission boundaries', () => {
   });
 
   for (const [name, mutate, finding] of [
+    [
+      'success-only resolver gate',
+      (w: Workflow) => {
+        job(w, 'target').if = "github.event.workflow_run.conclusion == 'success'";
+      },
+      'resolver gate',
+    ],
     [
       'privileged trigger',
       (w: Workflow) => {
