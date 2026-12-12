@@ -4303,7 +4303,6 @@
       "base": "Base",
       "rollover": "Inclure le montant inutilisé du mois précédent",
       "rolloverNote": "Ce réglage appartient au mois destinataire. Les modifications antérieures peuvent affecter ce mois et les suivants.",
-      "rolloverHeld": "Cette version ne permet pas d’activer le report entrant. Les réglages existants peuvent être conservés ou désactivés.",
       "resetWarning": "La désactivation supprime le report entrant de ce mois et peut réduire le montant disponible les mois suivants. La base enregistrée ne change pas.",
       "blocked": "Les montants calculés sont indisponibles. Les plafonds de base restent modifiables. L’export exige un rapport complet et actualisé.",
       "enabled": "Activé",

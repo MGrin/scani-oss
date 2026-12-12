@@ -1,4 +1,5 @@
-import { expect, spyOn, test } from 'bun:test';
+import { expect, test } from 'bun:test';
+import { createHash } from 'node:crypto';
 import { StorageFacade } from '@scani/cloud-client/facades/storage-facade';
 import { getDb } from '@scani/db';
 import * as schema from '@scani/db/schema';
@@ -28,7 +29,6 @@ import {
 } from '@scani/queue';
 import { RedisRealtimeUpdatesService } from '@scani/realtime';
 import { eq, sql } from 'drizzle-orm';
-import { PgDialect } from 'drizzle-orm/pg-core';
 import { Container } from 'typedi';
 import { restoreContainerAfterAll } from '../../../../../packages/business/domain/test/helpers/container';
 import { makeUser } from '../../../../../packages/business/domain/test/helpers/factories';
@@ -49,7 +49,7 @@ async function eventually<T>(read: () => Promise<T>, accept: (value: T) => boole
   throw new Error('Owned worker did not reach its expected state in 15s');
 }
 
-test('actual A queue terminally refuses true while false restore and normal history processor complete', async () => {
+test('actual B queue restores true and false with the normal history processor', async () => {
   if (Bun.env.SCANI_ROLLOVER_WORKER_TEST_CHILD !== '1') {
     const url = new URL(Bun.env.DATABASE_URL!);
     expect(['localhost', '127.0.0.1']).toContain(url.hostname);
@@ -91,12 +91,12 @@ test('actual A queue terminally refuses true while false restore and normal hist
       console.info(stdout);
       console.error(stderr);
       expect(exit, stdout + stderr).toBe(0);
-      if (cmd[1] === 'test') expect(stdout).toContain('rollover-A-worker-evidence');
+      if (cmd[1] === 'test') expect(stdout).toContain('rollover-B-worker-evidence');
     }
     const xml = await Bun.file(report).text();
     expect(xml.match(/<testcase\b/g)).toHaveLength(1);
     expect(xml).not.toMatch(/<(?:failure|error|skipped)\b/);
-    console.info('rollover-A-isolated-worker-junit', xml);
+    console.info('rollover-B-isolated-worker-junit', xml);
     return;
   }
   await withRolloverFixture(async (f, db) => {
@@ -204,146 +204,128 @@ test('actual A queue terminally refuses true while false restore and normal hist
     worker.configure({ ...config, concurrency: 1 });
     worker.register(new UserBackupRestoreProcessor());
     worker.register(new PortfolioHistoryBackfillProcessor());
-    let trueActive = false,
-      trueCatalogReads = 0,
-      trueTargetWrites = 0;
-    const restore = restorer.restore.bind(restorer);
-    const restoreSpy = spyOn(restorer, 'restore').mockImplementation(
-      async (...args: Parameters<typeof restorer.restore>) => {
-        trueActive = args[0] === refused.id;
-        try {
-          return await restore(...args);
-        } finally {
-          trueActive = false;
-        }
-      }
-    );
-    const select = db.select.bind(db),
-      transaction = db.transaction.bind(db);
-    const selectSpy = spyOn(db, 'select').mockImplementation(((
-      ...args: Parameters<typeof db.select>
-    ) => {
-      if (trueActive) trueCatalogReads++;
-      return select(...args);
-    }) as typeof db.select);
-    const transactionSpy = spyOn(db, 'transaction').mockImplementation((work, config) =>
-      transaction(async (tx) => {
-        const execute = tx.execute.bind(tx);
-        spyOn(tx, 'execute').mockImplementation((async (
-          query: Parameters<typeof tx.execute>[0]
-        ) => {
-          const text = new PgDialect().sqlToQuery(
-            typeof query === 'string' ? sql.raw(query) : query.getSQL()
-          ).sql;
-          if (trueActive && /\b(insert into|update|delete from)\b/i.test(text)) trueTargetWrites++;
-          return execute(query);
-        }) as unknown as typeof tx.execute);
-        return work(tx);
-      }, config)
-    );
     try {
       const pending = await queue.add(
         'synthetic-pending',
         { retained: true },
         { jobId: 'original-pending-id', delay: 86400000 }
       );
+      const truePayload = {
+        userId: refused.id,
+        requestId: crypto.randomUUID(),
+        r2Key: 'temp/synthetic/true.gz',
+      };
+      const uploadHash = createHash('sha256').update(uploads.get(truePayload.r2Key)!).digest('hex');
+      const trueId = await enqueue.add(USER_BACKUP_RESTORE, truePayload, {
+        attempts: 3,
+        removeOnFail: false,
+        removeOnComplete: false,
+      });
+      const originalTrue = (await queue.getJob(trueId))!;
+      expect(await originalTrue.getState()).toBe('waiting');
+      expect(originalTrue.data).toEqual(truePayload);
+      expect(originalTrue.attemptsMade).toBe(0);
+      expect(uploads.has(truePayload.r2Key)).toBe(true);
       await worker.start();
-      const trueId = await enqueue.add(
-        USER_BACKUP_RESTORE,
-        { userId: refused.id, requestId: crypto.randomUUID(), r2Key: 'temp/synthetic/true.gz' },
-        { attempts: 3, removeOnFail: false }
-      );
-      let trueJob = await eventually(
-        () => queue.getJob(trueId),
-        (asyncPlaceholder) => Boolean(asyncPlaceholder)
-      );
-      await eventually(
-        () => trueJob!.getState(),
-        (state) => state === 'failed'
-      );
-      trueJob = (await queue.getJob(trueId))!;
-      trueActive = false;
-      expect(trueJob!.attemptsMade).toBe(1);
-      expect(trueJob!.failedReason).toContain('cannot restore enabled rollover');
-      expect(trueCatalogReads).toBe(0);
-      expect(trueTargetWrites).toBe(0);
-      expect(storageWrites).toBe(0);
-      expect(deleted).toEqual([]);
-      expect(
-        await db
-          .select()
-          .from(schema.monthlyCategoryBudgets)
-          .where(eq(schema.monthlyCategoryBudgets.userId, refused.id))
-      ).toHaveLength(0);
       const falseId = await enqueue.add(
         USER_BACKUP_RESTORE,
         { userId: allowed.id, requestId: crypto.randomUUID(), r2Key: 'temp/synthetic/false.gz' },
         { removeOnComplete: false }
       );
-      const falseJob = (await queue.getJob(falseId))!;
-      await eventually(
-        () => falseJob.getState(),
-        (state) => state === 'completed'
-      );
-      const history = await eventually(
-        () => queue.getJobs(['waiting', 'active', 'completed', 'failed', 'delayed']),
-        (jobs) =>
-          jobs.some(
-            (job) => job.name === PORTFOLIO_HISTORY_BACKFILL.name && job.data.userId === allowed.id
-          )
-      );
-      let followup = history.find(
-        (job) => job.name === PORTFOLIO_HISTORY_BACKFILL.name && job.data.userId === allowed.id
-      )!;
-      await eventually(
-        () => followup.getState(),
-        (state) => state === 'completed' || state === 'failed'
-      );
-      followup = (await queue.getJob(followup.id!))!;
-      expect(await followup.getState()).toBe('completed');
-      expect(followup.returnvalue).toMatchObject({
-        deferredAtDayOffset: null,
-        rollup: { errorCount: 0, usersProcessed: 1 },
-      });
-      expect(followup.returnvalue.rollup.daysComputed).toBeGreaterThan(0);
-      const [saved] = await db
-        .select()
-        .from(schema.monthlyCategoryBudgets)
-        .where(eq(schema.monthlyCategoryBudgets.userId, allowed.id));
-      expect(saved).toMatchObject({ limit: '100', rolloverEnabled: false });
-      expect(deleted).toEqual(['temp/synthetic/false.gz']);
-      expect(await pending.getState()).toBe('delayed');
-      expect(pending.data).toEqual({ retained: true });
-      console.info(
-        'rollover-A-worker-evidence',
-        JSON.stringify({
-          queueName,
-          trueJob: {
-            id: trueId,
-            data: trueJob!.data,
-            state: await trueJob!.getState(),
-            attempts: trueJob!.attemptsMade,
-            failure: trueJob!.failedReason,
-            catalogReads: trueCatalogReads,
-            targetWrites: trueTargetWrites,
-          },
-          falseJob: { id: falseId, data: falseJob.data, state: await falseJob.getState() },
+      const completed: Record<string, unknown>[] = [];
+      for (const [id, owner, rolloverEnabled] of [
+        [trueId, refused.id, true],
+        [falseId, allowed.id, false],
+      ] as const) {
+        let job = (await queue.getJob(id))!;
+        await eventually(
+          () => job.getState(),
+          (state) => state === 'completed' || state === 'failed'
+        );
+        job = (await queue.getJob(id))!;
+        expect(await job.getState()).toBe('completed');
+        expect(job.attemptsMade).toBe(1);
+        expect(job.returnvalue).toMatchObject({
+          holdings: 1,
+          balanceDifferences: 1,
+          differences: [{ engine: '93', inFile: '100' }],
+        });
+        if (rolloverEnabled) expect(job.data).toEqual(truePayload);
+        const history = await eventually(
+          () => queue.getJobs(['waiting', 'active', 'completed', 'failed', 'delayed']),
+          (jobs) =>
+            jobs.some(
+              (candidate) =>
+                candidate.name === PORTFOLIO_HISTORY_BACKFILL.name &&
+                candidate.data.userId === owner
+            )
+        );
+        let followup = history.find(
+          (candidate) =>
+            candidate.name === PORTFOLIO_HISTORY_BACKFILL.name && candidate.data.userId === owner
+        )!;
+        await eventually(
+          () => followup.getState(),
+          (state) => state === 'completed' || state === 'failed'
+        );
+        followup = (await queue.getJob(followup.id!))!;
+        expect(await followup.getState()).toBe('completed');
+        expect(followup.returnvalue).toMatchObject({
+          deferredAtDayOffset: null,
+          rollup: { errorCount: 0, usersProcessed: 1 },
+        });
+        expect(followup.returnvalue.rollup.daysComputed).toBeGreaterThan(0);
+        const [saved] = await db
+          .select()
+          .from(schema.monthlyCategoryBudgets)
+          .where(eq(schema.monthlyCategoryBudgets.userId, owner));
+        expect(saved).toMatchObject({ limit: '100', rolloverEnabled });
+        const [root] = await db
+          .select()
+          .from(schema.transactionCategories)
+          .where(eq(schema.transactionCategories.id, saved!.categoryId));
+        expect(root).toMatchObject({ userId: owner, parentId: null, name: 'Food' });
+        expect(saved!.tokenId).toBe(f.token.id);
+        completed.push({
+          id,
+          data: job.data,
+          state: await job.getState(),
+          attempts: job.attemptsMade,
+          processedOn: job.processedOn,
+          finishedOn: job.finishedOn,
+          result: job.returnvalue,
+          budget: saved,
           history: {
             id: followup.id,
             data: followup.data,
             state: await followup.getState(),
             result: followup.returnvalue,
           },
+        });
+      }
+      expect(storageWrites).toBe(0);
+      expect(deleted).toEqual(['temp/synthetic/true.gz', 'temp/synthetic/false.gz']);
+      expect(await pending.getState()).toBe('delayed');
+      expect(pending.id).toBe('original-pending-id');
+      expect(pending.data).toEqual({ retained: true });
+      console.info(
+        'rollover-B-worker-evidence',
+        JSON.stringify({
+          queueName,
+          originalTrue: {
+            id: trueId,
+            data: truePayload,
+            uploadHash,
+            initialState: 'waiting',
+            attempts: 0,
+          },
+          completed,
           pending: { id: pending.id, data: pending.data, state: await pending.getState() },
           storageWrites,
           deleted,
         })
       );
     } finally {
-      trueActive = false;
-      restoreSpy.mockRestore();
-      selectSpy.mockRestore();
-      transactionSpy.mockRestore();
       await worker.close();
       await queueClient.close();
       await db.delete(schema.users).where(eq(schema.users.id, allowed.id));

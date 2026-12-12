@@ -55,11 +55,15 @@ export function CategoryBudgets({
     }
   };
   const save = trpc.categories.budgets.set.useMutation({
+    retry: false,
     onSuccess: async (_result, submitted) => {
       setDraft(null);
       await refresh(submitted.month);
     },
-    onError: () => setMessage(t('v3.budgets.failed')),
+    onError: () => {
+      setDraft(null);
+      setMessage(t('v3.budgets.failed'));
+    },
   });
   const copy = trpc.categories.budgets.copyPrevious.useMutation({
     onSuccess: async (result) => {
@@ -153,7 +157,16 @@ export function CategoryBudgets({
               if (draft) {
                 onMutationIntent?.();
                 setRefreshNeeded(true);
-                save.mutate({ ...draft, limit: removing ? null : draft.limit });
+                save.mutate(
+                  removing
+                    ? {
+                        month: draft.month,
+                        categoryId: draft.categoryId,
+                        tokenId: draft.tokenId,
+                        limit: null,
+                      }
+                    : draft
+                );
               }
             }}
           />
@@ -212,6 +225,7 @@ export function CategoryBudgets({
                 <Checkbox
                   id="budget-rollover"
                   checked={
+                    draft.rolloverEnabled ??
                     Boolean(
                       editingRows.find(
                         (row) =>
@@ -220,30 +234,16 @@ export function CategoryBudgets({
                           'rolloverEnabled' in row &&
                           row.rolloverEnabled
                       )
-                    ) && draft.rolloverEnabled !== false
-                  }
-                  disabled={
-                    busy ||
-                    removing ||
-                    !editingRows.some(
-                      (row) =>
-                        row.categoryId === draft.categoryId &&
-                        row.tokenId === draft.tokenId &&
-                        'rolloverEnabled' in row &&
-                        row.rolloverEnabled
                     )
                   }
-                  onCheckedChange={(checked) => {
-                    if (checked) {
-                      const { rolloverEnabled: _mode, ...base } = draft;
-                      setDraft(base);
-                    } else setDraft({ ...draft, rolloverEnabled: false });
-                  }}
+                  disabled={busy || removing}
+                  onCheckedChange={(checked) =>
+                    setDraft({ ...draft, rolloverEnabled: checked === true })
+                  }
                 />
                 {t('v3.budgets.rollover')}
               </label>
               <p className="text-caption">{t('v3.budgets.rolloverNote')}</p>
-              <p className="text-caption">{t('v3.budgets.rolloverHeld')}</p>
               {draft.rolloverEnabled === false ? (
                 <p role="note">{t('v3.budgets.resetWarning')}</p>
               ) : null}

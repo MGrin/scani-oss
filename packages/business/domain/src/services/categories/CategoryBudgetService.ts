@@ -25,8 +25,11 @@ export class CategoryBudgetService {
   private readonly categories = Container.get(TransactionCategoryRepository);
   async set(userId: string, raw: CategoryBudgetSet, tx?: DatabaseTransaction) {
     const input = categoryBudgetSetSchema.parse(raw);
-    if (input.rolloverEnabled === true)
-      throw new CategoryBudgetError('PRECONDITION_FAILED', 'Rollover enabling is not supported.');
+    if (input.limit === null && input.rolloverEnabled === true)
+      throw new CategoryBudgetError(
+        'BAD_REQUEST',
+        'Removing a monthly limit cannot enable rollover.'
+      );
     return this.run(userId, tx, async (db) => {
       await this.root(userId, input.categoryId, db);
       if (!(await this.repo.fiat(input.tokenId, db)))

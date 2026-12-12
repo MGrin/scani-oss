@@ -1,7 +1,13 @@
 import { expect, test } from 'bun:test';
-import type * as schema from '@scani/db/schema';
+import * as schema from '@scani/db/schema';
 import { CategoryBudgetError, CategoryBudgetService } from '@scani/domain/services';
-import { restoreContainerAfterAll } from '@scani/domain/test-helpers';
+import {
+  makeToken,
+  makeUser,
+  restoreContainerAfterAll,
+  withTestDb,
+} from '@scani/domain/test-helpers';
+import { eq } from 'drizzle-orm';
 import { Container } from 'typedi';
 import { loadDemoConfig, resetDemoConfig } from '../../../src/config/demo';
 import { appRouter } from '../../../src/presentation/router';
@@ -154,5 +160,42 @@ test('A setter maps true refusal safely and preserves omission on old absolute p
   expect(Object.hasOwn(seen[1]!, 'rolloverEnabled')).toBe(false);
   expect(await caller.categories.budgets.set({ ...input, rolloverEnabled: false })).toMatchObject({
     rolloverEnabled: false,
+  });
+});
+
+test('B route writes true through the native service and maps invalid removal without changing the row', async () => {
+  await withTestDb(async (tx) => {
+    const user = await makeUser(tx);
+    const [fiat] = await tx
+      .select()
+      .from(schema.tokenTypes)
+      .where(eq(schema.tokenTypes.code, 'fiat'));
+    const token = await makeToken(tx, { typeId: fiat!.id });
+    const [root] = await tx
+      .insert(schema.transactionCategories)
+      .values({ userId: user.id, name: 'Synthetic B route' })
+      .returning();
+    const service = new CategoryBudgetService();
+    Container.set(CategoryBudgetService, {
+      set: (owner, value) => service.set(owner, value, tx),
+    } as CategoryBudgetService);
+    const caller = makeAuthedCaller(user);
+    const value = {
+      month: '2026-01',
+      categoryId: root!.id,
+      tokenId: token.id,
+      limit: '100',
+      rolloverEnabled: true,
+    };
+    expect(await caller.categories.budgets.set(value)).toEqual(value);
+    await expect(caller.categories.budgets.set({ ...value, limit: null })).rejects.toMatchObject({
+      code: 'BAD_REQUEST',
+    });
+    expect(
+      await tx
+        .select()
+        .from(schema.monthlyCategoryBudgets)
+        .where(eq(schema.monthlyCategoryBudgets.userId, user.id))
+    ).toMatchObject([{ limit: '100', rolloverEnabled: true }]);
   });
 });

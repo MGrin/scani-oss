@@ -3842,7 +3842,6 @@
       "base": "Dasar",
       "rollover": "Sertakan jumlah bulan sebelumnya yang belum terpakai",
       "rolloverNote": "Pengaturan ini berlaku untuk bulan penerima. Perubahan sebelumnya dapat memengaruhi bulan ini dan bulan berikutnya.",
-      "rolloverHeld": "Versi ini belum dapat mengaktifkan sisa masuk. Pengaturan yang sudah ada dapat dipertahankan atau dinonaktifkan.",
       "resetWarning": "Menonaktifkannya menghapus sisa masuk bulan ini dan dapat mengurangi jumlah tersedia pada bulan berikutnya. Dasar tersimpan tidak berubah.",
       "blocked": "Jumlah turunan tidak tersedia. Batas dasar tetap dapat diedit. Ekspor memerlukan laporan baru yang lengkap.",
       "enabled": "Aktif",

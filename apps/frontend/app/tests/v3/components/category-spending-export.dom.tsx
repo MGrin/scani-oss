@@ -399,6 +399,7 @@ test('precision refusal and writer failures use localized copy without financial
 
 for (const invalid of [
   'save-intent',
+  'enable-intent',
   'account=invalid',
   'currency=invalid&category=invalid',
   'month=invalid',
@@ -406,7 +407,7 @@ for (const invalid of [
   'compare=2026-01&compare=2026-02',
   'compare=2026-01&currency=invalid',
 ] as const) {
-  for (const roundTrip of invalid === 'save-intent' ? [false] : [false, true]) {
+  for (const roundTrip of invalid.endsWith('intent') ? [false] : [false, true]) {
     test(`real page cancels delayed current-month export across ${invalid}${roundTrip ? ' and back' : ''}`, async () => {
       await i18n.changeLanguage('en');
       await setUiLanguage('en');
@@ -428,6 +429,7 @@ for (const invalid of [
       const legacy = { ...report(), month };
       let releaseMutation: (() => void) | undefined;
       let spendingReads = 0;
+      const mutationBodies: string[] = [];
       const data: CategorySpendingReport = {
         ...legacy,
         budgets: null,
@@ -444,10 +446,11 @@ for (const invalid of [
           })),
         },
       };
-      globalThis.fetch = (async (input: string | URL | Request) => {
+      globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
         const url = new URL(String(input));
         const paths = decodeURIComponent(url.pathname.slice(6)).split(',');
         if (paths.includes('transactions.spending')) spendingReads++;
+        if (paths.includes('categories.budgets.set')) mutationBodies.push(String(init?.body));
         if (paths.includes('categories.budgets.set'))
           await new Promise<void>((resolve) => {
             releaseMutation = resolve;
@@ -531,11 +534,19 @@ for (const invalid of [
           );
         await act(async () => button('Export 1 rows').click());
         expect(writes).toBe(1);
-        if (invalid === 'save-intent') {
+        if (invalid.endsWith('intent')) {
           await act(async () => button('Edit monthly limit').click());
+          if (invalid === 'enable-intent')
+            await act(async () =>
+              document.querySelector<HTMLButtonElement>('#budget-rollover')!.click()
+            );
           await act(async () => button('Save').click());
           await settle();
           expect(releaseMutation).toBeFunction();
+          if (invalid === 'enable-intent') {
+            expect(mutationBodies).toHaveLength(1);
+            expect(mutationBodies[0]).toContain('"rolloverEnabled":true');
+          }
           expect(spendingReads).toBe(1);
           expect(button('Export overview').disabled).toBe(true);
         } else {
@@ -558,7 +569,7 @@ for (const invalid of [
         expect(handoffs).toBe(0);
         expect(messages).toHaveLength(0);
         expect(writes).toBe(1);
-        if (invalid === 'save-intent') {
+        if (invalid.endsWith('intent')) {
           await act(async () => releaseMutation?.());
           await settle();
           expect(spendingReads).toBe(2);

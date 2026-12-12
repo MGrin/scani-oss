@@ -986,7 +986,7 @@ test('another creator does not make fiat private: second owner can insert/update
 });
 
 for (const version of [4, 5])
-  test(`A restores format${version} false/default budgets with remapped IDs, exact limits and generated roots`, async () => {
+  test(`B restores format${version} false/default budgets with remapped IDs, exact limits and generated roots`, async () => {
     const source = await fixture();
     const target = await fixture();
     try {
@@ -1121,7 +1121,13 @@ for (const first of ['copy', 'setter', 'second-copy'] as const) {
     const setter = (tx: DatabaseTransaction) =>
       service.set(
         f.userId,
-        { month: '2026-02', categoryId: f.categoryId, tokenId: f.tokenId, limit: '0' },
+        {
+          month: '2026-02',
+          categoryId: f.categoryId,
+          tokenId: f.tokenId,
+          limit: '0',
+          rolloverEnabled: true,
+        },
         tx
       );
     let leader: Promise<unknown> | undefined, contender: Promise<{ error?: unknown }> | undefined;
@@ -1153,6 +1159,8 @@ for (const first of ['copy', 'setter', 'second-copy'] as const) {
         );
       await bounded(contenderReady.promise);
       await blocked(pid);
+      const [activity] = await db.execute(sql`select query from pg_stat_activity where pid=${pid}`);
+      expect(activity?.query).toContain('pg_advisory_xact_lock');
       release.resolve();
       await leader;
       const result = await contender;
@@ -1161,6 +1169,7 @@ for (const first of ['copy', 'setter', 'second-copy'] as const) {
       const rows = (await count(f)).filter((r) => r.month === '2026-02-01');
       expect(rows).toHaveLength(1);
       expect(rows[0]!.limit).toBe(first === 'second-copy' ? exact : '0');
+      expect(rows[0]!.rolloverEnabled).toBe(first !== 'second-copy');
     } finally {
       release.resolve();
       await Promise.allSettled([leader, contender]);
@@ -1240,7 +1249,17 @@ test('cleanup waits for concurrent budget edit and refuses the stale fingerprint
       await limits(tx);
       const [backend] = await tx.execute(sql`select pg_backend_pid() pid`);
       leaderPid = backend!.pid as number;
-      await save(tx, f);
+      await new CategoryBudgetService().set(
+        f.userId,
+        {
+          month: '2026-01',
+          categoryId: f.categoryId,
+          tokenId: f.tokenId,
+          limit: '1',
+          rolloverEnabled: true,
+        },
+        tx
+      );
       ready.resolve();
       await bounded(release.promise);
     });
@@ -1261,6 +1280,7 @@ test('cleanup waits for concurrent budget edit and refuses the stale fingerprint
         sql`select query from pg_stat_activity where datname=current_database() and ${leaderPid}=any(pg_blocking_pids(pid))`
       );
       if (rows.length) {
+        expect(rows[0]?.query).toContain('pg_advisory_xact_lock');
         waiting = true;
         break;
       }
@@ -1270,7 +1290,7 @@ test('cleanup waits for concurrent budget edit and refuses the stale fingerprint
     release.resolve();
     await leader;
     expect((await contender).error).toMatchObject({ code: 'CONFLICT' });
-    expect(await count(f)).toMatchObject([{ limit: exact }]);
+    expect(await count(f)).toMatchObject([{ limit: '1', rolloverEnabled: true }]);
     expect(
       await db
         .select()
@@ -1375,7 +1395,7 @@ for (const first of ['restore', 'copy'] as const) {
   }, 15000);
 }
 
-test('format5 preserves existing true settings as base only and A refuses them without producing a target row', async () => {
+test('format5 restores true as base only with rewritten owner, root and native token links', async () => {
   const source = await fixture(),
     target = await fixture();
   try {
@@ -1391,10 +1411,16 @@ test('format5 preserves existing true settings as base only and A refuses them w
     if (saved?.type !== 'row') throw new Error('Missing saved budget');
     for (const key of ['carryIn', 'available', 'remaining', 'chainStartMonth', 'chainMonthCount'])
       expect(Object.hasOwn(saved.row, key)).toBe(false);
-    await expect(new BackupRestorer().restore(target.userId, open(out))).rejects.toMatchObject({
-      reason: 'rollover-not-supported',
-    });
-    expect(await count(target)).toHaveLength(0);
+    const result = await new BackupRestorer().restore(target.userId, open(out));
+    expect(await count(target)).toMatchObject([
+      {
+        userId: target.userId,
+        categoryId: result.ids.get(source.categoryId),
+        tokenId: result.ids.get(source.tokenId),
+        limit: exact,
+        rolloverEnabled: true,
+      },
+    ]);
     expect(await count(source)).toMatchObject([{ limit: exact, rolloverEnabled: true }]);
   } finally {
     await drop(target);
@@ -1402,36 +1428,37 @@ test('format5 preserves existing true settings as base only and A refuses them w
   }
 });
 
-test('A second-pass guard cannot write true after a false scan and rolls back target changes', async () => {
-  const source = await fixture(),
-    target = await fixture();
-  try {
-    await db.insert(t).values(budget(source));
-    await db
-      .delete(schema.transactionCategories)
-      .where(eq(schema.transactionCategories.userId, target.userId));
-    const out = await records(source.userId);
-    let passes = 0;
-    const changing = async function* () {
-      passes++;
-      yield* out.map((record) =>
-        passes === 2 && record.type === 'row' && record.table === 'monthly_category_budgets'
-          ? { ...record, row: { ...record.row, rolloverEnabled: true } }
-          : record
-      );
-    };
-    await expect(new BackupRestorer().restore(target.userId, changing)).rejects.toMatchObject({
-      reason: 'rollover-not-supported',
-    });
-    expect(await count(target)).toHaveLength(0);
-    expect(
+for (const mode of [undefined, 'true', 0, null])
+  test(`B second-pass invalid mode ${String(mode)} rolls back all target changes`, async () => {
+    const source = await fixture(),
+      target = await fixture();
+    try {
+      await db.insert(t).values(budget(source));
       await db
-        .select()
-        .from(schema.transactionCategories)
-        .where(eq(schema.transactionCategories.userId, target.userId))
-    ).toHaveLength(0);
-  } finally {
-    await drop(target);
-    await drop(source);
-  }
-});
+        .delete(schema.transactionCategories)
+        .where(eq(schema.transactionCategories.userId, target.userId));
+      const out = await records(source.userId);
+      let passes = 0;
+      const changing = async function* () {
+        passes++;
+        yield* out.map((record) =>
+          passes === 2 && record.type === 'row' && record.table === 'monthly_category_budgets'
+            ? { ...record, row: { ...record.row, rolloverEnabled: mode } }
+            : record
+        );
+      };
+      await expect(new BackupRestorer().restore(target.userId, changing)).rejects.toMatchObject({
+        reason: 'invalid-budget',
+      });
+      expect(await count(target)).toHaveLength(0);
+      expect(
+        await db
+          .select()
+          .from(schema.transactionCategories)
+          .where(eq(schema.transactionCategories.userId, target.userId))
+      ).toHaveLength(0);
+    } finally {
+      await drop(target);
+      await drop(source);
+    }
+  });

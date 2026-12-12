@@ -260,7 +260,7 @@ test('cross-year copying preserves inactive globally visible fiat; an empty sour
   });
 });
 
-test('A refuses explicit rollover true before owner reads', async () => {
+test('removal with true refuses BAD_REQUEST before owner reads', async () => {
   let ownerReads = 0,
     targetWrites = 0;
   const repo = Container.get(CategoryBudgetRepository);
@@ -286,14 +286,14 @@ test('A refuses explicit rollover true before owner reads', async () => {
     );
     expect(ownerReads).toBe(1);
     ownerReads = 0;
-    for (const limit of ['100', null]) {
+    for (const limit of [null]) {
       let refusal: unknown;
       try {
         await service.set(crypto.randomUUID(), { ...input, limit, rolloverEnabled: true }, tx);
       } catch (error) {
         refusal = error;
       }
-      expect(refusal).toMatchObject({ code: 'PRECONDITION_FAILED' });
+      expect(refusal).toMatchObject({ code: 'BAD_REQUEST' });
       expect(ownerReads).toBe(0);
       expect(targetWrites).toBe(0);
     }
@@ -302,7 +302,7 @@ test('A refuses explicit rollover true before owner reads', async () => {
   }
 });
 
-test('omitted settings preserve synthetic true; explicit false disables and copied bases remain off', async () => {
+test('true saves atomically; omitted settings preserve true, false disables and copied bases remain off', async () => {
   await withTestDb(async (tx) => {
     const user = await makeUser(tx);
     const [fiat] = await tx
@@ -320,11 +320,9 @@ test('omitted settings preserve synthetic true; explicit false disables and copi
     await service.set(user.id, input, tx);
     const [off] = await repo.rows(user.id, tx);
     expect(off!.rolloverEnabled).toBe(false);
-    await tx
-      .update(schema.monthlyCategoryBudgets)
-      .set({ rolloverEnabled: true })
-      .where(eq(schema.monthlyCategoryBudgets.id, off!.id));
+    await service.set(user.id, { ...input, rolloverEnabled: true }, tx);
     const before = await repo.rows(user.id, tx);
+    expect(before).toMatchObject([{ limit: '100', rolloverEnabled: true }]);
     expect(repo.preview(before).fingerprint).not.toBe(repo.preview([off!]).fingerprint);
     await service.set(user.id, { ...input, limit: '125' }, tx);
     expect(await repo.rows(user.id, tx)).toMatchObject([{ limit: '125', rolloverEnabled: true }]);
@@ -332,11 +330,15 @@ test('omitted settings preserve synthetic true; explicit false disables and copi
     expect(await repo.rows(user.id, tx, { month: '2025-02' })).toMatchObject([
       { limit: '125', rolloverEnabled: false },
     ]);
+    await service.set(user.id, { ...input, month: '2025-02', limit: '0' }, tx);
+    await expect(service.copyPrevious(user.id, { month: '2025-02' }, tx)).rejects.toMatchObject({
+      code: 'CONFLICT',
+    });
     const enabled = await repo.rows(user.id, tx, { month: '2025-01' });
     const preview = await new TransactionCategoryService().deletionPreview(user.id, root!.id, tx);
     await service.set(user.id, { ...input, limit: '125', rolloverEnabled: false }, tx);
     const disabled = await repo.rows(user.id, tx, { month: '2025-01' });
-    expect(disabled[0]!.rolloverEnabled).toBe(false);
+    expect(disabled[0]!).toMatchObject({ limit: '125', rolloverEnabled: false });
     expect(disabled[0]!.updatedAtExact).not.toBe(enabled[0]!.updatedAtExact);
     await expect(
       new TransactionCategoryService().remove(user.id, root!.id, undefined, tx, {
@@ -344,5 +346,52 @@ test('omitted settings preserve synthetic true; explicit false disables and copi
         budgetFingerprint: preview.fingerprint,
       })
     ).rejects.toMatchObject({ code: 'CONFLICT' });
+    await service.set(user.id, { ...input, limit: null }, tx);
+    expect(await repo.rows(user.id, tx, { month: '2025-01' })).toEqual([]);
+    expect(await repo.rows(user.id, tx, { month: '2025-02' })).toMatchObject([
+      { limit: '0', rolloverEnabled: false },
+    ]);
+  });
+});
+
+test('true writes retain owner, root and native fiat UUID validation', async () => {
+  await withTestDb(async (tx) => {
+    const owner = await makeUser(tx),
+      other = await makeUser(tx);
+    const [fiat] = await tx
+      .select()
+      .from(schema.tokenTypes)
+      .where(eq(schema.tokenTypes.code, 'fiat'));
+    const token = await makeToken(tx, { typeId: fiat!.id });
+    const [root] = await tx
+      .insert(schema.transactionCategories)
+      .values({ userId: owner.id, name: 'Synthetic root' })
+      .returning();
+    const [child] = await tx
+      .insert(schema.transactionCategories)
+      .values({ userId: owner.id, parentId: root!.id, name: 'Synthetic child' })
+      .returning();
+    const service = new CategoryBudgetService();
+    const input = {
+      month: '2026-01',
+      categoryId: root!.id,
+      tokenId: token.id,
+      limit: '100',
+      rolloverEnabled: true,
+    };
+    await expect(service.set(other.id, input, tx)).rejects.toMatchObject({ code: 'NOT_FOUND' });
+    await expect(
+      service.set(owner.id, { ...input, categoryId: child!.id }, tx)
+    ).rejects.toMatchObject({ code: 'BAD_REQUEST' });
+    await expect(
+      service.set(owner.id, { ...input, tokenId: crypto.randomUUID() }, tx)
+    ).rejects.toMatchObject({ code: 'NOT_FOUND' });
+    await expect(service.set(owner.id, { ...input, tokenId: 'USD' }, tx)).rejects.toBeDefined();
+    expect(
+      await tx
+        .select()
+        .from(schema.monthlyCategoryBudgets)
+        .where(eq(schema.monthlyCategoryBudgets.userId, owner.id))
+    ).toEqual([]);
   });
 });
