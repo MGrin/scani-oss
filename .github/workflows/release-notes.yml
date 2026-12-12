@@ -1,132 +1,13 @@
 name: Release notes
 
-# SC-573. release-please walks `main` in COMMITTER-DATE order and breaks the
-# walk at the previous release's sha, so a branch cut before a release PR
-# merged and merged after it sits behind the stop point and is never read. Its
-# commits are on `main`, unreachable from the tag, and absent from the release
-# notes — with no error, no warning and a green CI.
-#
-# Measured on 0.16.0: four releasable commits on `main`, two listed. A data-loss
-# fix and a security fix were missing, and it was found by a `grep` run out of
-# curiosity about something else (SC-572).
-#
-# This job differences the release PR's own CHANGELOG.md against
-# `git log <previous tag>..<the commit the notes were generated from>`. The two
-# sides are derived independently, which is the only reason a shortfall is
-# visible at all. `scripts/check-release-notes.ts` carries the measurement, the
-# blindness states, and the causes it deliberately only reports.
-#
-# SC-640. THIS RAN ON `pull_request` UNTIL 2026-08-26, AND HAD NEVER EXECUTED
-# ONCE. release-please pushes the release branch with the default GITHUB_TOKEN,
-# and every workflow run on a branch pushed that way landed in
-# `conclusion: action_required` — created, never approved, never started.
-# `gh pr checks` on the release PR reported no checks at all, and
-# `action_required` reads as `status: completed`, so a run list showed three
-# finished runs and hid the whole defect (the same shape as SC-488).
-#
-# It was not broken. Run by hand against the release commit as it stood while
-# SC-638 was dropping entries, it exits 1 and names the missing commit exactly.
-# It was simply never allowed to start.
-#
-# `workflow_run` is the remedy mgrin chose over a personal access token and over
-# loosening the repository's approval setting: it executes in the DEFAULT
-# BRANCH's context and is not approval-gated, so it closes the hole without
-# adding a credential to rotate and without weakening a control on a public
-# repository. The cost is that the result is not automatically a check on the
-# pull request, so this posts a commit status itself.
-#
-# NOT A REQUIRED CHECK. `main-protection` requires exactly two contexts, `CI
-# Success` and `Title is not a changelog entry` (read from the live ruleset
-# 2026-09-25, SC-1125), and this is neither, so it is red-and-visible on the
-# release PR rather than blocking. Adding it to that
-# ruleset's required contexts is a repository-settings change; scani-oss is not
-# under Terraform (SC-565), so it is a manual one.
-
-# SC-1029. TWO JOBS, AND THE SPLIT IS THE POINT — DO NOT MERGE THEM BACK.
-# A job's `name` becomes a CheckRun name, and `gh pr checks` prints CheckRuns
-# and StatusContexts side by side under whatever names they carry. This job's
-# name and the status context it posts are the SAME STRING, deliberately: the
-# context is what a ruleset would match on, so a second wording would satisfy
-# nothing. The cost is that a CheckRun can wear the verdict's name while
-# carrying no verdict.
-#
-# On a RELEASE pull request it could never wear anything else.
-# `pull_request_target` is the only trigger here that attaches a CheckRun to a
-# pull request at all — `workflow_run` and `workflow_dispatch` runs are not
-# associated with one — and on that trigger a release branch always resolves to
-# `mode: silent`. So the CheckRun a reader sees on a release PR is, by
-# construction, always the run that compared nothing, while the real verdict
-# arrives separately as a StatusContext from the `workflow_run` chain.
-#
-# Measured on two runs 46 seconds apart, same repository, same job name:
-#
-#     33925389087  pull_request_target  JOB conclusion: success
-#       skipped  Every releasable commit has a release note   <- nothing compared
-#     33925444500  workflow_dispatch    JOB conclusion: success
-#       success  Every releasable commit has a release note   <- a real verdict
-#
-# `gh pr checks` printed the first as `pass 3s`. Somebody who pushes a repair to
-# a release branch, sees that green and merges has verified nothing — and since
-# `main-protection` does not require this context (SC-647 deadlocked the
-# repository when it did), a reader is this guard's ONLY consumer.
-#
-# So the comparison lives in its own job, gated on the mode the resolver
-# produced. A silent run SKIPS it, and `gh pr checks` renders a skipped job as
-# `skipping` rather than `pass` — measured on `Prod-guards integration (compiled
-# api)`, MGrin/scani-oss#489. Not green, and deliberately not an alarm either:
-# firing on a legitimate silent run is what trains people to ignore a check
-# (SC-726).
-#
-# THE GATE READS THE RESOLVED MODE AND NOTHING ELSE — not `needs.*.result`, not
-# a step conclusion, and never the word `skipped`, which means two opposite
-# things in this repository. `release-notes-workflow.test.ts` refuses if that
-# condition is widened to read any of them.
-
+# Every completed Release Please run can expose stale notes, even if generation failed.
+# Ordinary PRs report applicability without a write token or coverage verdict.
 on:
-  # SC-653. THIS IS NOT A REVERT OF SC-640, AND THE DIFFERENCE IS THE WHOLE
-  # POINT. `pull_request` used to be how the check REACHED THE RELEASE PR, and
-  # it never did — those runs are `action_required` and never start. It is now
-  # how the check reports on an ORDINARY pr, where runs are not approval-gated
-  # and do start. A release branch is refused on this path, below, so it can
-  # never post a verdict about a release PR it did not examine.
-  #
-  # Why it must report at all: a required status check that no ordinary PR can
-  # receive is not strict, it is IMPASSABLE. Adding this context to
-  # `main-protection` on 2026-08-26 deadlocked the repository — the required
-  # contexts then spanned two mutually exclusive populations, an ordinary PR
-  # could never get this one and the release PR could never get the other two,
-  # and all four open PRs blocked (SC-647, SC-653).
-  #
-  # `pull_request_target`, NOT `pull_request`, AND THE REASON IS A FORK.
-  # On a pull request FROM A FORK, `pull_request` hands the job a READ-ONLY
-  # `GITHUB_TOKEN`, so `createCommitStatus` answers 403, the job fails, and
-  # the context never appears on the head. Requiring it would then block every
-  # fork contribution — on a repository whose CONTRIBUTING.md tells people to
-  # fork. That is the SC-647 defect exactly, one population over: a required
-  # check an entire population structurally cannot receive.
-  #
-  # `pull_request_target` runs in the BASE repository's context and does have
-  # a write token. It is dangerous in general because it pairs write
-  # credentials with a contributor's code — and it is safe HERE only because
-  # this path never checks out or executes that code. The one checkout step
-  # is reachable solely at `mode: check`, which this trigger cannot produce:
-  # an ordinary branch resolves to `reported` and a release branch to
-  # `silent`. That step additionally refuses this event outright, and
-  # `release-notes-workflow.test.ts` fails if either guard is removed.
-  #
-  # SO: DO NOT ADD A CHECKOUT, A BUILD, OR ANY STEP THAT RUNS REPOSITORY CODE
-  # TO THIS PATH. It would execute a stranger's branch with a write token.
-  pull_request_target:
+  pull_request:
     types: [opened, reopened, synchronize]
   workflow_run:
     workflows: ["Release Please"]
-    # `completed`, not `completed && success`. The failure this exists for is a
-    # release-please run that SUCCEEDS and regenerates nothing (SC-638), so
-    # gating on its conclusion would skip the exact case.
     types: [completed]
-  # The must-be-FOUND control, kept permanently runnable. Point it at a release
-  # commit known to be short and watch it go red — `6e86a6b81` is the one from
-  # SC-638, and a guard nobody has seen refuse is one nobody has seen work.
   workflow_dispatch:
     inputs:
       head:
@@ -137,49 +18,39 @@ on:
 permissions:
   contents: read
   pull-requests: read
-  statuses: write
 
-# Keyed per pull request rather than globally: a single `release-notes` group
-# made every PR's run queue behind every other PR's, and on this repo runs on a
-# release branch sit unapproved for a long time. `github.ref` is distinct per
-# PR and constant across a `workflow_run`, so the release chain keeps one slot.
 concurrency:
   group: release-notes-${{ github.event.pull_request.number || 'release-chain' }}
   cancel-in-progress: false
 
 jobs:
-  # Runs on every event, and names nothing it has not established: this job
-  # decides WHAT to compare, and never whether the comparison passed.
   target:
-    name: Find the release commit to check
+    name: ${{ github.event_name == 'pull_request' && 'Release notes applicability' || 'Find the release commit to check' }}
     runs-on: ubuntu-latest
     outputs:
       mode: ${{ steps.target.outputs.mode }}
       sha: ${{ steps.target.outputs.sha }}
     steps:
       - id: target
-        name: Find the release commit to check
+        name: Resolve release applicability and target
         uses: actions/github-script@v7
         with:
           script: |
-            // An ordinary pull request: nothing to compare, and saying so IS
-            // the job. `mode: reported` posts a passing status so the context
-            // always exists on the head, which is what makes it safe to
-            // require. A RELEASE branch arriving here is refused rather than
-            // passed — that run is `action_required` and will not start, and
-            // if it ever did, a blanket success about the one population this
-            // check exists for is the worst thing it could say.
-            if (context.eventName === 'pull_request_target') {
-              const ref = context.payload.pull_request.head.ref;
-              const sha = context.payload.pull_request.head.sha;
-              if (ref.startsWith('release-please--')) {
-                core.info(`${ref} is a release branch; the workflow_run chain owns it. Posting nothing.`);
-                core.setOutput('mode', 'silent');
+            if (context.eventName === 'pull_request') {
+              const head = context.payload.pull_request?.head;
+              if (typeof head?.ref !== 'string' || !head.ref) {
+                core.setFailed('Pull request head is missing; applicability is unknown.');
                 return;
               }
-              core.info(`${ref} is not a release branch — nothing to cover. Reporting on ${sha}.`);
-              core.setOutput('sha', sha);
-              core.setOutput('mode', 'reported');
+              await core.summary.addRaw(head.ref.startsWith('release-please--')
+                ? 'Release pull request: the Release Please chain or explicit release-head dispatch owns coverage. No comparison ran here.'
+                : 'Release note coverage is not applicable to this ordinary pull request. No comparison ran here.'
+              ).write();
+              core.setOutput('mode', 'silent');
+              return;
+            }
+            if (!['workflow_run', 'workflow_dispatch'].includes(context.eventName)) {
+              core.setFailed(`Unsupported release notes event: ${context.eventName}`);
               return;
             }
 
@@ -232,29 +103,16 @@ jobs:
             core.setOutput('mode', 'check');
 
   check:
-    # SC-1029. The gate, and the whole reason this is a second job. `silent`
-    # means nothing was compared, so the job carrying that claim must not run
-    # and must not conclude success — a skipped job reads as `skipping`.
-    # Read the resolver's OUTPUT, never a job or step RESULT: `needs.target`
-    # already implies the resolver succeeded, and keying on a conclusion is how
-    # a legitimate skip and a broken chain become one observation.
-    #
-    # On an ordinary pull request (`mode: reported`) this job still runs, only to
-    # post the vacuous success above, so it takes a DIFFERENT name there. Under
-    # one name `gh pr checks` showed two identical green rows, one of which
-    # compared nothing. The STATUS CONTEXT keeps the verdict's name in every
-    # mode, because that string is what a ruleset would match on.
-    if: needs.target.outputs.mode != 'silent'
+    if: needs.target.outputs.mode == 'check' && (github.event_name == 'workflow_run' || github.event_name == 'workflow_dispatch')
     needs: target
-    name: ${{ needs.target.outputs.mode == 'reported' && 'Release notes — not a release pull request, nothing to compare' || 'Release notes cover every releasable commit' }}
+    name: Release notes cover every releasable commit
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      statuses: write
     steps:
-      # The second guard on the fork path, deliberately redundant with
-      # `mode == 'check'` being unreachable from that trigger. Redundant
-      # because the cost of the two disagreeing is executing a contributor's
-      # branch with a write token, and a guard that depends on a script above
-      # it staying correct is not the guard you want for that.
-      - if: needs.target.outputs.mode == 'check' && github.event_name != 'pull_request_target'
+      # A second event boundary prevents PR code execution if resolver output changes.
+      - if: needs.target.outputs.mode == 'check' && (github.event_name == 'workflow_run' || github.event_name == 'workflow_dispatch')
         uses: actions/checkout@1af3b93b6815bc44a9784bd300feb67ff0d1eeb3 # v6.0.0
         with:
           # The release commit itself, whose single parent is exactly what
@@ -267,14 +125,14 @@ jobs:
           fetch-depth: 0
           fetch-tags: true
 
-      - if: needs.target.outputs.mode == 'check' && github.event_name != 'pull_request_target'
+      - if: needs.target.outputs.mode == 'check' && (github.event_name == 'workflow_run' || github.event_name == 'workflow_dispatch')
         uses: ./.github/actions/setup-bun
         with:
           # The check imports nothing but git.
           install: "false"
 
       - id: check
-        if: needs.target.outputs.mode == 'check' && github.event_name != 'pull_request_target'
+        if: needs.target.outputs.mode == 'check' && (github.event_name == 'workflow_run' || github.event_name == 'workflow_dispatch')
         name: Every releasable commit has a release note
         # Not `set -e`: the exit code IS the result, and it has to survive to
         # the status step. Reading `$?` unpiped rather than grepping the text.
@@ -300,28 +158,12 @@ jobs:
           # fails the run either way; the read is on the failure path only.
           GITHUB_TOKEN: ${{ github.token }}
 
-      # `always()`, because the whole point is that the release PR carries a
-      # visible verdict even when the check step exits non-zero. It no longer
-      # re-tests `mode != 'silent'`: the job gate above already decided that,
-      # and a second copy of a condition is a second copy to keep in step.
+      # Checkout or setup failure leaves rc empty and must report BLIND.
       - if: always()
         name: Report the verdict onto the head commit
         uses: actions/github-script@v7
         with:
           script: |
-            const mode = '${{ needs.target.outputs.mode }}';
-            if (mode === 'reported') {
-              await github.rest.repos.createCommitStatus({
-                owner: context.repo.owner,
-                repo: context.repo.repo,
-                sha: '${{ needs.target.outputs.sha }}',
-                state: 'success',
-                context: 'Release notes cover every releasable commit',
-                description: 'Not a release pull request — no release notes to cover',
-                target_url: `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`,
-              });
-              return;
-            }
             const rc = '${{ steps.check.outputs.rc }}';
             const state = rc === '0' ? 'success' : 'failure';
             // An EMPTY rc is the check step never having run — a step above it
