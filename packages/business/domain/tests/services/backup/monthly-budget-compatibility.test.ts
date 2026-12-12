@@ -125,46 +125,48 @@ function portableBudget(version: number, setting: Record<string, unknown>): Back
   ];
 }
 for (const [version, setting, reason] of [
-  [5, { rolloverEnabled: true }, 'rollover-not-supported'],
   [5, {}, 'invalid-budget'],
   [5, { rolloverEnabled: 'false' }, 'invalid-budget'],
   [5, { rolloverEnabled: 0 }, 'invalid-budget'],
   [5, { rolloverEnabled: null }, 'invalid-budget'],
   [4, { rolloverEnabled: false }, 'invalid-budget'],
   [4, { rolloverEnabled: true }, 'invalid-budget'],
+  [4, { rollover_enabled: false }, 'invalid-budget'],
+  [4, { rollover_enabled: true }, 'invalid-budget'],
+  [5, { rolloverEnabled: true, rollover_enabled: true }, 'invalid-budget'],
+  [5, { rolloverEnabled: false, rollover_enabled: false }, 'invalid-budget'],
 ] as const)
-  test(
-    version === 5 && 'rolloverEnabled' in setting && setting.rolloverEnabled === true
-      ? 'format5 true refuses before catalog or target writes'
-      : `format${version} ${JSON.stringify(setting)} refuses before catalog or target writes`,
-    async () => {
-      const db = getDb();
-      let catalogReads = 0,
-        targetWrites = 0;
-      const select = spyOn(db, 'select').mockImplementation(() => {
-        catalogReads++;
-        throw new Error('catalog read tripwire');
-      });
-      const transaction = spyOn(db, 'transaction').mockImplementation(async () => {
-        targetWrites++;
-        throw new Error('target write tripwire');
-      });
-      try {
-        await expect(
-          new BackupRestorer().restore(sourceUser, async function* () {
-            yield* portableBudget(version, setting);
-          })
-        ).rejects.toMatchObject({ reason });
-        expect(catalogReads).toBe(0);
-        expect(targetWrites).toBe(0);
-      } finally {
-        select.mockRestore();
-        transaction.mockRestore();
-      }
+  test(`format${version} ${JSON.stringify(setting)} refuses before catalog or target writes`, async () => {
+    const db = getDb();
+    let catalogReads = 0,
+      targetWrites = 0;
+    const select = spyOn(db, 'select').mockImplementation(() => {
+      catalogReads++;
+      throw new Error('catalog read tripwire');
+    });
+    const transaction = spyOn(db, 'transaction').mockImplementation(async () => {
+      targetWrites++;
+      throw new Error('target write tripwire');
+    });
+    try {
+      await expect(
+        new BackupRestorer().restore(sourceUser, async function* () {
+          yield* portableBudget(version, setting);
+        })
+      ).rejects.toMatchObject({ reason });
+      expect(catalogReads).toBe(0);
+      expect(targetWrites).toBe(0);
+    } finally {
+      select.mockRestore();
+      transaction.mockRestore();
     }
-  );
-for (const version of [4, 5])
-  test(`valid format${version} false/default mode scores the catalog tripwire`, async () => {
+  });
+for (const [version, setting] of [
+  [4, {}],
+  [5, { rolloverEnabled: false }],
+  [5, { rolloverEnabled: true }],
+] as const)
+  test(`valid format${version} ${JSON.stringify(setting)} scores the catalog tripwire`, async () => {
     const db = getDb();
     let catalogReads = 0;
     const select = spyOn(db, 'select').mockImplementation(() => {
@@ -174,7 +176,7 @@ for (const version of [4, 5])
     try {
       await expect(
         new BackupRestorer().restore(sourceUser, async function* () {
-          yield* portableBudget(version, version === 5 ? { rolloverEnabled: false } : {});
+          yield* portableBudget(version, setting);
         })
       ).rejects.toThrow('scored catalog tripwire');
       expect(catalogReads).toBe(1);
@@ -184,7 +186,7 @@ for (const version of [4, 5])
   });
 
 for (const repeatedVersion of [4, 5, 6])
-  test(`a repeated format${repeatedVersion} header cannot change A restore validation or reach catalog writes`, async () => {
+  test(`a repeated format${repeatedVersion} header cannot change restore validation or reach catalog writes`, async () => {
     const rows = portableBudget(5, { rolloverEnabled: true });
     rows.splice(1, 0, {
       type: 'header',

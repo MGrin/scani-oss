@@ -33,8 +33,7 @@ export type RestoreRefusal =
   | 'not-empty'
   | 'unknown-catalog'
   | 'budgets-not-supported'
-  | 'invalid-budget'
-  | 'rollover-not-supported';
+  | 'invalid-budget';
 
 /** A file this restore will not load, or an account it will not load into. Nothing was written. */
 export class RestoreRefused extends Error {
@@ -317,11 +316,6 @@ export class BackupRestorer {
       throw new RestoreRefused(
         'invalid-budget',
         'A monthly limit has an invalid rollover setting for its backup format.'
-      );
-    if (version === 5 && row.rolloverEnabled === true)
-      throw new RestoreRefused(
-        'rollover-not-supported',
-        'This instance cannot restore enabled rollover settings.'
       );
     const month = String(row.month).slice(0, 7);
     const shape = categoryBudgetSetSchema.safeParse({

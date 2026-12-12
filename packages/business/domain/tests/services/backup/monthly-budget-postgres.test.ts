@@ -986,7 +986,7 @@ test('another creator does not make fiat private: second owner can insert/update
 });
 
 for (const version of [4, 5])
-  test(`A restores format${version} false/default budgets with remapped IDs, exact limits and generated roots`, async () => {
+  test(`B restores format${version} false/default budgets with remapped IDs, exact limits and generated roots`, async () => {
     const source = await fixture();
     const target = await fixture();
     try {
@@ -1395,7 +1395,7 @@ for (const first of ['restore', 'copy'] as const) {
   }, 15000);
 }
 
-test('format5 preserves existing true settings as base only and A refuses them without producing a target row', async () => {
+test('format5 restores true as base only with rewritten owner, root and native token links', async () => {
   const source = await fixture(),
     target = await fixture();
   try {
@@ -1411,10 +1411,16 @@ test('format5 preserves existing true settings as base only and A refuses them w
     if (saved?.type !== 'row') throw new Error('Missing saved budget');
     for (const key of ['carryIn', 'available', 'remaining', 'chainStartMonth', 'chainMonthCount'])
       expect(Object.hasOwn(saved.row, key)).toBe(false);
-    await expect(new BackupRestorer().restore(target.userId, open(out))).rejects.toMatchObject({
-      reason: 'rollover-not-supported',
-    });
-    expect(await count(target)).toHaveLength(0);
+    const result = await new BackupRestorer().restore(target.userId, open(out));
+    expect(await count(target)).toMatchObject([
+      {
+        userId: target.userId,
+        categoryId: result.ids.get(source.categoryId),
+        tokenId: result.ids.get(source.tokenId),
+        limit: exact,
+        rolloverEnabled: true,
+      },
+    ]);
     expect(await count(source)).toMatchObject([{ limit: exact, rolloverEnabled: true }]);
   } finally {
     await drop(target);
@@ -1422,36 +1428,37 @@ test('format5 preserves existing true settings as base only and A refuses them w
   }
 });
 
-test('A second-pass guard cannot write true after a false scan and rolls back target changes', async () => {
-  const source = await fixture(),
-    target = await fixture();
-  try {
-    await db.insert(t).values(budget(source));
-    await db
-      .delete(schema.transactionCategories)
-      .where(eq(schema.transactionCategories.userId, target.userId));
-    const out = await records(source.userId);
-    let passes = 0;
-    const changing = async function* () {
-      passes++;
-      yield* out.map((record) =>
-        passes === 2 && record.type === 'row' && record.table === 'monthly_category_budgets'
-          ? { ...record, row: { ...record.row, rolloverEnabled: true } }
-          : record
-      );
-    };
-    await expect(new BackupRestorer().restore(target.userId, changing)).rejects.toMatchObject({
-      reason: 'rollover-not-supported',
-    });
-    expect(await count(target)).toHaveLength(0);
-    expect(
+for (const mode of [undefined, 'true', 0, null])
+  test(`B second-pass invalid mode ${String(mode)} rolls back all target changes`, async () => {
+    const source = await fixture(),
+      target = await fixture();
+    try {
+      await db.insert(t).values(budget(source));
       await db
-        .select()
-        .from(schema.transactionCategories)
-        .where(eq(schema.transactionCategories.userId, target.userId))
-    ).toHaveLength(0);
-  } finally {
-    await drop(target);
-    await drop(source);
-  }
-});
+        .delete(schema.transactionCategories)
+        .where(eq(schema.transactionCategories.userId, target.userId));
+      const out = await records(source.userId);
+      let passes = 0;
+      const changing = async function* () {
+        passes++;
+        yield* out.map((record) =>
+          passes === 2 && record.type === 'row' && record.table === 'monthly_category_budgets'
+            ? { ...record, row: { ...record.row, rolloverEnabled: mode } }
+            : record
+        );
+      };
+      await expect(new BackupRestorer().restore(target.userId, changing)).rejects.toMatchObject({
+        reason: 'invalid-budget',
+      });
+      expect(await count(target)).toHaveLength(0);
+      expect(
+        await db
+          .select()
+          .from(schema.transactionCategories)
+          .where(eq(schema.transactionCategories.userId, target.userId))
+      ).toHaveLength(0);
+    } finally {
+      await drop(target);
+      await drop(source);
+    }
+  });
