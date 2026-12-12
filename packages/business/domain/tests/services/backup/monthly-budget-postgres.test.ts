@@ -1121,7 +1121,13 @@ for (const first of ['copy', 'setter', 'second-copy'] as const) {
     const setter = (tx: DatabaseTransaction) =>
       service.set(
         f.userId,
-        { month: '2026-02', categoryId: f.categoryId, tokenId: f.tokenId, limit: '0' },
+        {
+          month: '2026-02',
+          categoryId: f.categoryId,
+          tokenId: f.tokenId,
+          limit: '0',
+          rolloverEnabled: true,
+        },
         tx
       );
     let leader: Promise<unknown> | undefined, contender: Promise<{ error?: unknown }> | undefined;
@@ -1153,6 +1159,8 @@ for (const first of ['copy', 'setter', 'second-copy'] as const) {
         );
       await bounded(contenderReady.promise);
       await blocked(pid);
+      const [activity] = await db.execute(sql`select query from pg_stat_activity where pid=${pid}`);
+      expect(activity?.query).toContain('pg_advisory_xact_lock');
       release.resolve();
       await leader;
       const result = await contender;
@@ -1161,6 +1169,7 @@ for (const first of ['copy', 'setter', 'second-copy'] as const) {
       const rows = (await count(f)).filter((r) => r.month === '2026-02-01');
       expect(rows).toHaveLength(1);
       expect(rows[0]!.limit).toBe(first === 'second-copy' ? exact : '0');
+      expect(rows[0]!.rolloverEnabled).toBe(first !== 'second-copy');
     } finally {
       release.resolve();
       await Promise.allSettled([leader, contender]);
@@ -1240,7 +1249,17 @@ test('cleanup waits for concurrent budget edit and refuses the stale fingerprint
       await limits(tx);
       const [backend] = await tx.execute(sql`select pg_backend_pid() pid`);
       leaderPid = backend!.pid as number;
-      await save(tx, f);
+      await new CategoryBudgetService().set(
+        f.userId,
+        {
+          month: '2026-01',
+          categoryId: f.categoryId,
+          tokenId: f.tokenId,
+          limit: '1',
+          rolloverEnabled: true,
+        },
+        tx
+      );
       ready.resolve();
       await bounded(release.promise);
     });
@@ -1261,6 +1280,7 @@ test('cleanup waits for concurrent budget edit and refuses the stale fingerprint
         sql`select query from pg_stat_activity where datname=current_database() and ${leaderPid}=any(pg_blocking_pids(pid))`
       );
       if (rows.length) {
+        expect(rows[0]?.query).toContain('pg_advisory_xact_lock');
         waiting = true;
         break;
       }
@@ -1270,7 +1290,7 @@ test('cleanup waits for concurrent budget edit and refuses the stale fingerprint
     release.resolve();
     await leader;
     expect((await contender).error).toMatchObject({ code: 'CONFLICT' });
-    expect(await count(f)).toMatchObject([{ limit: exact }]);
+    expect(await count(f)).toMatchObject([{ limit: '1', rolloverEnabled: true }]);
     expect(
       await db
         .select()
