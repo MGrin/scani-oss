@@ -129,31 +129,54 @@ for (const mode of ['saved', 'copy-error'] as const) {
   });
 }
 
-for (const mode of ['base', 'disable', 'off', 'invalid'] as const)
+for (const mode of [
+  'base',
+  'disable',
+  'enable',
+  'cancel',
+  'remove-enabled',
+  'refusal',
+  'invalid',
+] as const)
   test(
     mode === 'base'
       ? 'blocked true base edit omits unchanged setting'
-      : `blocked editor ${mode} preserves A producer boundary`,
+      : `blocked editor ${mode} uses absolute B settings and refresh guards`,
     async () => {
       const original = globalThis.fetch;
       const submitted: Record<string, unknown>[] = [];
-      let intents = 0;
+      let intents = 0,
+        refreshes = 0;
+      const order: string[] = [];
       globalThis.fetch = (async (input, init) => {
         const url = new URL(String(input));
         const paths = decodeURIComponent(url.pathname.slice(6)).split(',');
         const body = init?.body ? JSON.parse(String(init.body)) : {};
         paths.forEach((path, index) => {
-          if (path === 'categories.budgets.set') submitted.push(body[index]?.json ?? body[index]);
+          if (path === 'categories.budgets.set') {
+            order.push('request');
+            submitted.push(body[index]?.json ?? body[index]);
+          }
         });
         return new Response(
           JSON.stringify(
-            paths.map((path) => ({ result: { data: path === 'categories.list' ? [] : null } }))
+            paths.map((path) =>
+              mode === 'refusal' && path === 'categories.budgets.set'
+                ? {
+                    error: {
+                      message: 'A requires a capable backend',
+                      code: -32012,
+                      data: { code: 'PRECONDITION_FAILED', httpStatus: 412 },
+                    },
+                  }
+                : { result: { data: path === 'categories.list' ? [] : null } }
+            )
           ),
           { headers: { 'Content-Type': 'application/json' } }
         );
       }) as typeof fetch;
       const cache = new QueryClient({
-        defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+        defaultOptions: { queries: { retry: false }, mutations: { retry: 1, retryDelay: 0 } },
       });
       const client = trpc.createClient({
         links: [httpBatchLink({ url: 'http://synthetic.test/trpc' })],
@@ -165,7 +188,7 @@ for (const mode of ['base', 'disable', 'off', 'invalid'] as const)
       const state = {
         status: 'work-limit' as const,
         workLimit: 10000,
-        bases: [{ ...base, rolloverEnabled: mode !== 'off' }],
+        bases: [{ ...base, rolloverEnabled: mode === 'base' || mode === 'disable' }],
       };
       try {
         await act(async () =>
@@ -181,8 +204,11 @@ for (const mode of ['base', 'disable', 'off', 'invalid'] as const)
                     baseReady={mode !== 'invalid'}
                     onMutationIntent={() => {
                       intents++;
+                      order.push('intent');
                     }}
-                    onRefresh={async () => {}}
+                    onRefresh={async () => {
+                      refreshes++;
+                    }}
                   />
                 </MemoryRouter>
               </QueryClientProvider>
@@ -199,7 +225,18 @@ for (const mode of ['base', 'disable', 'off', 'invalid'] as const)
         await act(async () => button('Edit monthly limit').click());
         const checkbox = document.querySelector<HTMLButtonElement>('[role="checkbox"]')!;
         expect(checkbox).not.toBeNull();
-        if (mode === 'off') expect(checkbox.disabled).toBe(true);
+        expect(checkbox.disabled).toBe(false);
+        if (['enable', 'cancel', 'remove-enabled', 'refusal'].includes(mode)) {
+          await act(async () => checkbox.click());
+          expect(checkbox.getAttribute('aria-checked')).toBe('true');
+        }
+        if (mode === 'cancel') {
+          await act(async () => button('Cancel').click());
+          await settle();
+          expect(submitted).toEqual([]);
+          expect(intents).toBe(0);
+          return;
+        }
         if (mode === 'disable') {
           expect(document.body.textContent).toContain('later months');
           await act(async () => checkbox.click());
@@ -212,14 +249,36 @@ for (const mode of ['base', 'disable', 'off', 'invalid'] as const)
           );
           field.dispatchEvent(new Event('input', { bubbles: true }));
         });
-        await act(async () => button('Save').click());
+        if (mode === 'remove-enabled')
+          await act(async () => button('Remove monthly limit').click());
+        await act(async () =>
+          button(mode === 'remove-enabled' ? 'Confirm removal' : 'Save').click()
+        );
         await settle();
         expect(intents).toBe(1);
         expect(submitted).toHaveLength(1);
-        expect(submitted[0]?.limit).toBe('125');
+        expect(order).toEqual(['intent', 'request']);
+        expect(submitted[0]?.limit).toBe(mode === 'remove-enabled' ? null : '125');
+        if (mode === 'refusal') {
+          expect(submitted[0]?.rolloverEnabled).toBe(true);
+          expect(document.querySelector('[role=dialog]')).toBeNull();
+          expect(button('Set monthly limit').disabled).toBe(true);
+          expect(refreshes).toBe(0);
+          await act(async () => button('Retry').click());
+          await settle();
+          expect(refreshes).toBe(1);
+          expect(button('Set monthly limit').disabled).toBe(false);
+          expect(submitted).toHaveLength(1);
+          return;
+        }
         if (mode === 'disable') expect(submitted[0]?.rolloverEnabled).toBe(false);
+        else if (mode === 'enable') expect(submitted[0]?.rolloverEnabled).toBe(true);
         else expect(Object.hasOwn(submitted[0]!, 'rolloverEnabled')).toBe(false);
-        expect(submitted.some((value) => value.rolloverEnabled === true)).toBe(false);
+        expect(refreshes).toBe(1);
+        console.info(
+          'rollover-B-editor-body',
+          JSON.stringify({ mode, submitted, order, refreshes })
+        );
       } finally {
         await act(async () => root.unmount());
         cache.clear();

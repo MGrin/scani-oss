@@ -4073,7 +4073,6 @@
       "base": "Base",
       "rollover": "Include previous month's unused amount",
       "rolloverNote": "This setting belongs to the receiving month. Earlier edits can change this month and later months.",
-      "rolloverHeld": "This version cannot enable incoming carry. Existing settings can be kept or disabled.",
       "resetWarning": "Turning this off removes this month's incoming carry and can reduce available amounts in later months. The saved base stays unchanged.",
       "blocked": "Derived amounts are unavailable. Base limits remain editable. Export requires a complete fresh report.",
       "enabled": "Enabled",

@@ -1,10 +1,14 @@
 import '../../i18n-preload';
 
 import { describe, expect, test } from 'bun:test';
+import * as dbSchema from '@scani/db/schema';
+import { CategoryBudgetService, CategorySpendingService } from '@scani/domain/services';
 import type { CategorySpendingReport } from '@scani/shared';
 import { addUiLocale, setUiLanguage, uiI18n } from '@scani/ui/i18n';
 import { toExportBlob } from '@scani/ui/v3/lib/export/format';
+import { eq } from 'drizzle-orm';
 import i18n, { createInstance } from 'i18next';
+import { withRolloverFixture } from '../../../../../../packages/business/domain/test/helpers/rollover';
 import shellar from '../../../src/i18n/locales/ar.json';
 import shellen from '../../../src/i18n/locales/en.json';
 import shelles from '../../../src/i18n/locales/es.json';
@@ -472,4 +476,163 @@ test('carry precision keeps CSV exact, refuses unhidden XLSX beyond its scale, a
   expect(xml).not.toContain('100.0000000000000000000000000000001');
   expect(hidden.sheets[0]!.headers).not.toContain('Incoming carry');
   expect(hidden.sheets[0]!.headers).not.toContain('Available');
+});
+
+test('public B settings feed exact captured exports and live history without collapsing native UUIDs', async () => {
+  await withRolloverFixture(async (f, db) =>
+    withRolloverFixture(async (other) => {
+      try {
+        const budgets = new CategoryBudgetService(),
+          spending = new CategorySpendingService();
+        await db
+          .update(dbSchema.tokens)
+          .set({ symbol: f.token.symbol, marketSegment: 'synthetic-export-other' })
+          .where(eq(dbSchema.tokens.id, other.token.id));
+        for (const month of ['2026-01', '2026-02', '2026-03'])
+          await budgets.set(f.user.id, {
+            month,
+            categoryId: f.food.id,
+            tokenId: f.token.id,
+            limit: '100',
+            rolloverEnabled: month !== '2026-01',
+          });
+        await budgets.set(f.user.id, {
+          month: '2026-02',
+          categoryId: f.food.id,
+          tokenId: other.token.id,
+          limit: '7',
+          rolloverEnabled: true,
+        });
+        const first = await f.row({ categoryId: f.child.id, quantity: '-80' });
+        await f.row({
+          categoryId: f.food.id,
+          quantity: '-80',
+          occurredAt: new Date('2026-02-15T00:00:00Z'),
+        });
+        await f.row({
+          categoryId: f.food.id,
+          quantity: '40',
+          kind: 'deposit',
+          ledgerKind: 'inflow',
+        });
+        const selected = { month: '2026-02', budgetContract: 'rollover-v1' as const };
+        const captured = await spending.read(f.user.id, selected);
+        const rows = categorySpendingExportRows(selected, captured);
+        expect(rows).toHaveLength(2);
+        expect(new Set(rows.map((row) => row.tokenId)).size).toBe(2);
+        expect(new Set(rows.map((row) => row.symbol)).size).toBe(1);
+        expect(rows.find((row) => row.tokenId === f.token.id)).toMatchObject({
+          limit: '100',
+          actual: '80',
+          carryIn: '20',
+          available: '120',
+          remaining: '40',
+          rolloverEnabled: true,
+          chainStartMonth: '2026-01',
+          chainMonthCount: 2,
+        });
+        expect(rows.find((row) => row.tokenId === other.token.id)).toMatchObject({
+          limit: '7',
+          actual: '0',
+          carryIn: '0',
+          available: '7',
+          remaining: '7',
+          chainMonthCount: 1,
+        });
+        expect(
+          (await spending.read(f.user.id, { month: '2026-03', budgetContract: 'rollover-v1' }))
+            .budgetState
+        ).toMatchObject({ status: 'ok', rows: [{ available: '140' }] });
+        await db
+          .update(dbSchema.holdingTransactions)
+          .set({ quantity: '-90' })
+          .where(eq(dbSchema.holdingTransactions.id, first.id));
+        expect((await spending.read(f.user.id, selected)).budgetState).toMatchObject({
+          status: 'ok',
+          rows: expect.arrayContaining([
+            expect.objectContaining({ tokenId: f.token.id, available: '110' }),
+          ]),
+        });
+        expect(
+          (await spending.read(f.user.id, { month: '2026-03', budgetContract: 'rollover-v1' }))
+            .budgetState
+        ).toMatchObject({ status: 'ok', rows: [{ available: '130' }] });
+        const artifacts: Record<string, unknown>[] = [];
+        for (const format of ['csv', 'xlsx'] as const) {
+          const book = categorySpendingExportWorkbook(selected, captured, t, {
+            format,
+            hideAmounts: false,
+          });
+          expect(book.provenance.generatedAt.toISOString()).toBe(
+            new Date(captured.generatedAt).toISOString()
+          );
+          const sheet = book.sheets[0]!,
+            record = sheet.rows.find(
+              (row) => row[6]?.kind === 'text' && row[6].value === f.token.id
+            )!;
+          for (const [header, value] of [
+            ['Recorded spending', '80'],
+            ['Monthly limit', '100'],
+            ['Remaining', '40'],
+            ['Incoming carry', '20'],
+            ['Available', '120'],
+          ])
+            expect(record[sheet.headers.indexOf(header!)]).toMatchObject({ kind: 'number', value });
+          const blob = await toExportBlob(book, format, ',');
+          const artifact =
+            format === 'csv' ? await blob.text() : [...(await xmlEntries(blob)).values()].join('');
+          expect(artifact).toContain(f.token.id);
+          expect(artifact).toContain(other.token.id);
+          const hidden = categorySpendingExportWorkbook(selected, captured, t, {
+            format,
+            hideAmounts: true,
+          });
+          expect(hidden.sheets[0]!.headers).not.toContain('Incoming carry');
+          expect(hidden.sheets[0]!.headers).not.toContain('Available');
+          artifacts.push({
+            format,
+            bytes: blob.size,
+            sha256: new Bun.CryptoHasher('sha256').update(await blob.arrayBuffer()).digest('hex'),
+          });
+        }
+        await budgets.set(f.user.id, {
+          month: '2026-03',
+          categoryId: f.food.id,
+          tokenId: f.token.id,
+          limit: '0',
+        });
+        expect(
+          (await spending.read(f.user.id, { month: '2026-03', budgetContract: 'rollover-v1' }))
+            .budgetState
+        ).toMatchObject({
+          status: 'ok',
+          rows: [{ limit: '0', available: '30', rolloverEnabled: true }],
+        });
+        await budgets.set(f.user.id, {
+          month: '2026-03',
+          categoryId: f.food.id,
+          tokenId: f.token.id,
+          limit: null,
+        });
+        expect(
+          (await spending.read(f.user.id, { month: '2026-03', budgetContract: 'rollover-v1' }))
+            .budgetState
+        ).toMatchObject({ status: 'ok', rows: [] });
+        console.info(
+          'rollover-B-public-export-evidence',
+          JSON.stringify({
+            capturedAt: captured.generatedAt,
+            rows,
+            artifacts,
+            fixtureOrigin:
+              'invented design100/80, historical90, separate UUID base7; zero versus absence',
+          })
+        );
+      } finally {
+        await db
+          .delete(dbSchema.monthlyCategoryBudgets)
+          .where(eq(dbSchema.monthlyCategoryBudgets.userId, f.user.id));
+      }
+    })
+  );
 });

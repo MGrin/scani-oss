@@ -4300,7 +4300,6 @@
       "base": "Base",
       "rollover": "Incluir o valor não utilizado do mês anterior",
       "rolloverNote": "Esta definição pertence ao mês recetor. Alterações anteriores podem afetar este mês e os seguintes.",
-      "rolloverHeld": "Esta versão não permite ativar o saldo transitado. As definições existentes podem ser mantidas ou desativadas.",
       "resetWarning": "Desativar remove o saldo transitado deste mês e pode reduzir o valor disponível nos meses seguintes. A base guardada não muda.",
       "blocked": "Os valores calculados estão indisponíveis. Os limites base continuam editáveis. A exportação exige um relatório completo e atualizado.",
       "enabled": "Ativado",

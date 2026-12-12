@@ -4300,7 +4300,6 @@
       "base": "Base",
       "rollover": "Incluir el importe no utilizado del mes anterior",
       "rolloverNote": "Este ajuste corresponde al mes receptor. Los cambios anteriores pueden afectar a este mes y a los posteriores.",
-      "rolloverHeld": "Esta versión no permite activar el remanente entrante. Puedes conservar o desactivar los ajustes existentes.",
       "resetWarning": "Desactivarlo elimina el remanente entrante de este mes y puede reducir el importe disponible en meses posteriores. La base guardada no cambia.",
       "blocked": "Los importes calculados no están disponibles. Puedes editar los límites base. La exportación requiere un informe completo y actualizado.",
       "enabled": "Activado",

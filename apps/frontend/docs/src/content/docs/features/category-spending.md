@@ -101,12 +101,12 @@ names both months and the copied count. After an error or lost response, refresh
 destination before trying again. Copies contain saved bases only, with incoming
 carry off on every copied row. Scani never creates a monthly limit automatically.
 
-### Incoming carry compatibility
+### Incoming carry
 
-This version can read incoming-carry settings and disable existing settings.
-It **cannot enable** incoming carry. Existing limits and newly created or copied
-limits start off. Editing an existing enabled row's base preserves its setting
-unless you deliberately switch it off.
+Use **Include previous month's unused amount** to enable incoming carry on the
+selected monthly limit. The setting belongs to that receiving month. Limits start
+off unless you explicitly enable them; copied limits always start off. Base-only
+edits preserve the existing setting. Removal deletes the base and its setting.
 
 The overview shows **Base**, **Incoming carry**, **Available**, recorded spending
 and signed remaining. Carry belongs to the receiving month and stays within one

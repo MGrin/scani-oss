@@ -71,9 +71,9 @@ availability and remaining are derived from recorded data and are not stored in
 the backup. An export owns one read-only snapshot and publishes file metadata
 after releasing it.
 
-The incoming-carry compatibility A build restores format5 only when every setting
-is false. It refuses a true-bearing file before catalog resolution or target
-writes. Format4 imports default all settings off and refuse any incoming-carry
+The rollover B build restores validated format5 files with either true or false
+settings. Compatibility A accepts only false settings and terminally refuses a
+true-bearing file before catalog resolution or target writes. Format4 imports default all settings off and refuse any incoming-carry
 setting key, even false, as a mis-versioned record. Formats1–3 retain their
 existing behavior and cannot carry monthly-budget rows. Missing or nonboolean
 format5 settings refuse. Restore still requires an entirely empty target account,
@@ -84,7 +84,7 @@ or strip settings to force an import. Retain refused files for a capable build.
 A restore refusal is terminal in the worker; automatic retry will not move it to
 a later consumer. Supported consumer replacement preserves queued jobs. Read the
 [incoming-carry upgrade boundary](/self-hosting/tier1/upgrades/#incoming-carry-compatibility-a)
-before admitting format5 producers or future enabled-setting producers.
+before admitting format5 producers or enabling incoming carry.
 
 A full Postgres backup still includes every budget row and BullMQ schema. A
 portable account backup is not a database downgrade or a replacement for the full

@@ -288,7 +288,9 @@ test('gross category report and bounded drilldown work with synthetic data on de
   }
 });
 
-test('A overview exports without offering rollover enable', async ({ page }, info) => {
+test('B overview enables incoming carry and exports the captured setting', async ({
+  page,
+}, info) => {
   await signIn({ page, testInfo: info });
   const currencies = await trpcGet<{ id: string; symbol: string }[]>(
     page,
@@ -298,7 +300,7 @@ test('A overview exports without offering rollover enable', async ({ page }, inf
   const usd = currencies.find((currency) => currency.symbol === 'USD');
   expect(usd).toBeDefined();
   const root = await trpcMutate<{ id: string }>(page, 'categories.create', {
-    name: 'Synthetic A base',
+    name: 'Synthetic B base',
   });
   await trpcMutate(page, 'categories.budgets.set', {
     month: '2026-01',
@@ -338,7 +340,7 @@ test('A overview exports without offering rollover enable', async ({ page }, inf
       submitted.push((value.json ?? value) as Record<string, unknown>);
   });
   await page.goto('/transactions/spending?month=2026-01');
-  await expect(page.getByText('Synthetic A base', { exact: true })).toBeVisible({
+  await expect(page.getByText('Synthetic B base', { exact: true })).toBeVisible({
     timeout: 20_000,
   });
   await page.getByRole('button', { name: 'Edit monthly limit', exact: true }).click();
@@ -347,7 +349,10 @@ test('A overview exports without offering rollover enable', async ({ page }, inf
   ).not.toBeChecked();
   await expect(
     page.getByRole('checkbox', { name: "Include previous month's unused amount", exact: true })
-  ).toBeDisabled();
+  ).toBeEnabled();
+  await page
+    .getByRole('checkbox', { name: "Include previous month's unused amount", exact: true })
+    .check();
   await page.getByLabel('Limit', { exact: true }).fill('125');
   const saved = page.waitForResponse(
     (response) => response.url().includes('categories.budgets.set') && response.ok()
@@ -370,19 +375,19 @@ test('A overview exports without offering rollover enable', async ({ page }, inf
     'Rollover enabled',
     'Chain starts',
     'Chain months',
-    'Disabled',
+    'Enabled',
     '125',
     root.id,
   ])
     expect(csv).toContain(text);
   expect(submitted).toHaveLength(1);
   expect(submitted[0]?.limit).toBe('125');
-  expect(submitted.some((payload) => payload.rolloverEnabled === true)).toBe(false);
+  expect(submitted[0]?.rolloverEnabled).toBe(true);
   await page.screenshot({
-    path: info.outputPath('rollover-A-compatible-overview.png'),
+    path: info.outputPath('rollover-B-enabled-overview.png'),
     fullPage: true,
   });
-  await info.attach('rollover-A-request-evidence', {
+  await info.attach('rollover-B-request-evidence', {
     body: JSON.stringify({
       submitted,
       offDefault: original.budgetState.rows[0],

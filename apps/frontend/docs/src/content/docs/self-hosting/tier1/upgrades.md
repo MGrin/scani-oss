@@ -283,9 +283,10 @@ replacement. A refused restore is terminal; retrying it is not a version transit
 Use the existing maintenance procedure when that process floor cannot be established.
 Retain the A-or-newer schema and migration rollback floor.
 
-### Future producer B and role-specific rollback
+### Producer B and role-specific rollback
 
-Producer B remains a separate source and rollout stage. Before allowing any true
+Producer B enables absolute settings and validated true-bearing format5 restores.
+Its rollout remains separate from source availability. Before allowing any true
 setter or restore input, replace or exclude **every A restore executor**: worker
 replicas, consumer hosts, approved direct runners, and their rollback, restart,
 scale-out and autostart sources. All admitted restore executors must have verified

@@ -51,6 +51,9 @@ test('monthly limits preserve exact zero, explicit copy, month navigation and st
     .last()
     .click();
   await page.getByLabel('Limit', { exact: true }).fill('0.000000000000000001');
+  await page
+    .getByRole('checkbox', { name: "Include previous month's unused amount", exact: true })
+    .check();
   await page.getByRole('button', { name: 'Save', exact: true }).click();
   await expect(page.getByText('0.000000000000000001', { exact: true }).first()).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
@@ -141,6 +144,9 @@ test('monthly limits preserve exact zero, explicit copy, month navigation and st
   });
   await page.goto(`/transactions/spending?month=${currentMonth}`);
   await page.getByRole('button', { name: 'Edit monthly limit', exact: true }).click();
+  await page
+    .getByRole('checkbox', { name: "Include previous month's unused amount", exact: true })
+    .check();
   await page.getByRole('button', { name: 'Remove monthly limit', exact: true }).click();
   const removed = page.waitForResponse(
     (response) =>
@@ -149,7 +155,8 @@ test('monthly limits preserve exact zero, explicit copy, month navigation and st
       response.ok()
   );
   await page.getByRole('button', { name: 'Confirm removal', exact: true }).click();
-  await removed;
+  const removal = await removed;
+  expect(removal.request().postData()).not.toContain('rolloverEnabled');
   await expect(page.getByRole('button', { name: 'Set monthly limit', exact: true })).toBeEnabled();
   await expect(page.getByRole('button', { name: 'Edit monthly limit', exact: true })).toHaveCount(
     0
