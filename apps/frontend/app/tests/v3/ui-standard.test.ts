@@ -5,8 +5,9 @@ import { ConfirmAction } from '@scani/ui/v3/components/ConfirmAction';
 import { PeekHeader } from '@scani/ui/v3/components/PeekSheet';
 import { createElement, Fragment, type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
+import ts from 'typescript';
 import { commentSkipper } from '../../../../../packages/frontend/ui/tests/helpers/source-scan';
-import { v3Sources } from './helpers/v3-sources';
+import { readV3Source, v3Sources } from './helpers/v3-sources';
 
 /**
  * The mechanical half of the UI standard (SC-1410,
@@ -84,6 +85,62 @@ function propValue(tag: string, prop: string): string | undefined {
 /** A text control: typing a value is what makes a component an editor. */
 const TEXT_CONTROL =
   /from '@scani\/ui\/ui\/(input|textarea)'|from '@scani\/ui\/v3\/components\/AmountInput'/;
+
+// A report period changes local query scope; a record-writing variant still needs a sheet.
+function isReadOnlyFundingPeriodSelector(text: string, name: string, hook: string): boolean {
+  if (name !== 'components/accounts/AccountCashFunding.tsx') return false;
+  const controls = ['Input', 'Textarea', 'AmountInput'].flatMap((tag) => openingTags(text, tag));
+  const control = controls[0]?.tag;
+  if (
+    controls.length !== 1 ||
+    !control ||
+    propValue(control, 'type') !== '"month"' ||
+    propValue(control, 'value') !== '{month}' ||
+    propValue(control, 'onChange') !== '{(event) => setMonth(event.target.value)}'
+  )
+    return false;
+
+  let localMonth = false;
+  let readsFunding = false;
+  let writesRecord = false;
+  for (const content of [text, hook]) {
+    const source = ts.createSourceFile(
+      name,
+      content,
+      ts.ScriptTarget.Latest,
+      true,
+      ts.ScriptKind.TSX
+    );
+    const visit = (node: ts.Node) => {
+      if (
+        content === text &&
+        ts.isVariableDeclaration(node) &&
+        ts.isArrayBindingPattern(node.name) &&
+        node.name.elements
+          .map((part) => (ts.isBindingElement(part) ? part.name.getText(source) : ''))
+          .join(',') === 'month,setMonth' &&
+        node.initializer &&
+        ts.isCallExpression(node.initializer) &&
+        node.initializer.expression.getText(source) === 'useState'
+      )
+        localMonth = true;
+      if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression)) {
+        if (
+          ['useMutation', 'mutation', 'mutate', 'mutateAsync'].includes(node.expression.name.text)
+        )
+          writesRecord = true;
+        if (
+          content === hook &&
+          node.expression.getText(source) === 'client.portfolio.getCashFunding.query'
+        )
+          readsFunding = true;
+      }
+      ts.forEachChild(node, visit);
+    };
+    visit(source);
+  }
+  return localMonth && readsFunding && !writesRecord;
+}
 
 /**
  * A `DataViewTable` column whose header names a figure but is not `numeric`:
@@ -343,8 +400,12 @@ describe('UI standard (SC-1410)', () => {
   });
 
   test('rule 13: a record is edited in a sheet, never in place', async () => {
+    const fundingHook = await readV3Source('hooks/useAccountCashFunding.ts');
     const found = await countBy((text, name) =>
-      name.startsWith('components/') && TEXT_CONTROL.test(text) && !text.includes('<FormSheet')
+      name.startsWith('components/') &&
+      TEXT_CONTROL.test(text) &&
+      !text.includes('<FormSheet') &&
+      !isReadOnlyFundingPeriodSelector(text, name, fundingHook)
         ? 1
         : 0
     );
@@ -375,6 +436,38 @@ describe('UI standard (SC-1410)', () => {
       // submits them once, as a capture page does.
       'components/jobs/ReviewHoldingsCard.tsx': 1,
     });
+  });
+
+  test('rule 13: a funding period chooses a read, never a record write', async () => {
+    const name = 'components/accounts/AccountCashFunding.tsx';
+    const component = await readV3Source(name);
+    const hook = await readV3Source('hooks/useAccountCashFunding.ts');
+    expect(isReadOnlyFundingPeriodSelector(component, name, hook)).toBe(true);
+    expect(
+      isReadOnlyFundingPeriodSelector(component, 'components/accounts/AccountEditor.tsx', hook)
+    ).toBe(false);
+    const writer = `import { trpc } from '@/lib/trpc';\n${component}`.replace(
+      'const query = useAccountCashFunding(',
+      'const edit = trpc.accounts.update.useMutation(); edit.mutate({ id: accountId, data: { name: month } });\n  const query = useAccountCashFunding('
+    );
+    expect(writer).not.toBe(component);
+    expect(isReadOnlyFundingPeriodSelector(writer, name, hook)).toBe(false);
+    const writingHook = hook.replace(
+      'const report = accountCashFundingReportSchema.parse(',
+      'await client.accounts.update.mutate({ id: input.accountId, data: { name: input.month } });\n      const report = accountCashFundingReportSchema.parse('
+    );
+    expect(writingHook).not.toBe(hook);
+    expect(isReadOnlyFundingPeriodSelector(component, name, writingHook)).toBe(false);
+    expect(
+      isReadOnlyFundingPeriodSelector(component.replace('type="month"', 'type="text"'), name, hook)
+    ).toBe(false);
+    expect(
+      isReadOnlyFundingPeriodSelector(
+        component.replace('setMonth(event.target.value)', 'saveRecord(event.target.value)'),
+        name,
+        hook
+      )
+    ).toBe(false);
   });
 
   test('rule 13: no icon-only pencil; the way in is the labelled Edit action', async () => {

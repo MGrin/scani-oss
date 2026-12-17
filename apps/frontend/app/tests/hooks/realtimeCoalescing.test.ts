@@ -45,6 +45,17 @@ function harness() {
   });
   clients.push(client);
   const server = { version: 0, fetches: 0 };
+  const funding = { fetches: 0, calls: [] as { input: unknown; refetchType: string }[] };
+  const fundingObserver = new QueryObserver(client, {
+    queryKey: [['portfolio', 'getCashFunding'], { type: 'query', input: { accountId: 'one' } }],
+    queryFn: async () => {
+      funding.fetches += 1;
+      const seen = server.version;
+      await sleep(30);
+      return seen;
+    },
+  });
+  unsubscribes.push(fundingObserver.subscribe(() => {}));
   const observer = new QueryObserver(client, {
     queryKey: ['dashboard'],
     queryFn: async () => {
@@ -59,8 +70,23 @@ function harness() {
     invalidate: (_input?: unknown, opts?: { refetchType?: 'all' | 'active' }) =>
       client.invalidateQueries({ queryKey: [name], refetchType: opts?.refetchType ?? 'active' }),
   });
-  const utils = Object.fromEntries(ROUTERS.map((n) => [n, router(n)])) as unknown as Utils;
-  return { client, server, utils, observer };
+  const utils = {
+    ...Object.fromEntries(ROUTERS.map((n) => [n, router(n)])),
+    portfolio: {
+      ...router('portfolio'),
+      getCashFunding: {
+        invalidate: (input: unknown, opts?: { refetchType?: 'all' | 'active' }) => {
+          const refetchType = opts?.refetchType ?? 'active';
+          funding.calls.push({ input, refetchType });
+          return client.invalidateQueries({
+            queryKey: [['portfolio', 'getCashFunding']],
+            refetchType,
+          });
+        },
+      },
+    },
+  } as unknown as Utils;
+  return { client, server, utils, observer, funding, fundingObserver };
 }
 
 async function settled(h: ReturnType<typeof harness>) {
@@ -73,6 +99,7 @@ describe('a burst of realtime events (SC-1754)', () => {
     const h = harness();
     await settled(h);
     const before = h.server.fetches;
+    const fundingBefore = h.funding.fetches;
     for (let i = 0; i < 5; i++) {
       h.server.version += 1;
       void invalidatePortfolioQueries(h.utils);
@@ -80,12 +107,17 @@ describe('a burst of realtime events (SC-1754)', () => {
     }
     await settled(h);
     expect(h.server.fetches - before).toBe(5);
+    expect(h.funding.fetches - fundingBefore).toBe(5);
+    expect(h.funding.calls).toEqual(
+      Array.from({ length: 5 }, () => ({ input: undefined, refetchType: 'active' }))
+    );
   });
 
   test('coalesced, the same burst costs one fetch, and it reads the last event', async () => {
     const h = harness();
     await settled(h);
     const before = h.server.fetches;
+    const fundingBefore = h.funding.fetches;
     // The quiet window is 15x the gap, so a loaded runner stretching each
     // sleep still cannot make the burst look like two.
     const inv = createRealtimeInvalidator(() => h.utils, { quietMs: 150, maxWaitMs: 5000 });
@@ -98,6 +130,9 @@ describe('a burst of realtime events (SC-1754)', () => {
     await settled(h);
     expect(h.server.fetches - before).toBe(1);
     expect(h.observer.getCurrentResult().data).toBe(5);
+    expect(h.funding.fetches - fundingBefore).toBe(1);
+    expect(h.fundingObserver.getCurrentResult().data).toBe(5);
+    expect(h.funding.calls).toEqual([{ input: undefined, refetchType: 'active' }]);
     inv.dispose();
   });
 
@@ -143,5 +178,36 @@ describe('a burst of realtime events (SC-1754)', () => {
     inv.dispose();
     await sleep(80);
     expect(h.server.fetches - before).toBe(0);
+    expect(h.funding.calls).toEqual([]);
+  });
+
+  test('funding refresh respects active/all scope without refetching history', async () => {
+    const h = harness();
+    await settled(h);
+    let dormantReads = 0;
+    let historyReads = 0;
+    await h.client.fetchQuery({
+      queryKey: [['portfolio', 'getCashFunding'], { type: 'query', input: { accountId: 'two' } }],
+      queryFn: async () => ++dormantReads,
+    });
+    await h.client.fetchQuery({
+      queryKey: [['portfolio', 'getValueHistory'], { type: 'query' }],
+      queryFn: async () => ++historyReads,
+    });
+    const before = h.funding.fetches;
+    h.server.version = 7;
+    await invalidatePortfolioQueries(h.utils);
+    expect(h.funding.fetches - before).toBe(1);
+    expect(h.fundingObserver.getCurrentResult().data).toBe(7);
+    expect(dormantReads).toBe(1);
+    expect(historyReads).toBe(1);
+    await invalidatePortfolioQueries(h.utils, { refetchType: 'all' });
+    expect(h.funding.fetches - before).toBe(2);
+    expect(dormantReads).toBe(2);
+    expect(historyReads).toBe(1);
+    expect(h.funding.calls).toEqual([
+      { input: undefined, refetchType: 'active' },
+      { input: undefined, refetchType: 'all' },
+    ]);
   });
 });

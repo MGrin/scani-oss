@@ -9,11 +9,13 @@ import { invalidateAfterCurrencyChange } from '../../src/hooks/invalidatePortfol
 
 type Utils = Parameters<typeof invalidateAfterCurrencyChange>[0];
 
-function recordingUtils(): { utils: Utils; calls: string[] } {
+function recordingUtils() {
   const calls: string[] = [];
+  const fundingCalls: { input: unknown; options: { refetchType?: string } | undefined }[] = [];
   const router = (name: string) => ({
-    invalidate: async (_input: unknown, opts?: { refetchType?: string }) => {
+    invalidate: async (input: unknown, opts?: { refetchType?: string }) => {
       calls.push(`${name}:${opts?.refetchType ?? 'active'}`);
+      if (name === 'portfolio.getCashFunding') fundingCalls.push({ input, options: opts });
     },
   });
   const names = [
@@ -27,15 +29,22 @@ function recordingUtils(): { utils: Utils; calls: string[] } {
     'transactions',
     'liabilities',
   ];
-  const utils = Object.fromEntries(names.map((n) => [n, router(n)])) as unknown as Utils;
-  return { utils, calls };
+  const utils = {
+    ...Object.fromEntries(names.map((n) => [n, router(n)])),
+    portfolio: {
+      ...router('portfolio'),
+      getCashFunding: router('portfolio.getCashFunding'),
+    },
+  } as unknown as Utils;
+  return { utils, calls, fundingCalls };
 }
 
 describe('invalidateAfterCurrencyChange (SC-1530)', () => {
   test('refetches the portfolio series the Home hero reads', async () => {
-    const { utils, calls } = recordingUtils();
+    const { utils, calls, fundingCalls } = recordingUtils();
     await invalidateAfterCurrencyChange(utils);
     expect(calls).toContain('portfolio:all');
+    expect(fundingCalls).toEqual([{ input: undefined, options: { refetchType: 'all' } }]);
   });
 
   test('still refetches the dashboard and holdings', async () => {
