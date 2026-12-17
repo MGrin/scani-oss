@@ -549,3 +549,64 @@ test('ambiguous counted owners of one cost invalidate every representation befor
     expect(r.known.incoming).toBe('0');
   });
 });
+
+test('an owned group UUID cannot authorize a foreign explicit settlement row UUID', async () => {
+  await withRolloverFixture(async (f) =>
+    withRolloverFixture(async (other) => {
+      const foreign = await other.row({ kind: 'buy', ledgerKind: 'trade_leg', quantity: '10' });
+      await f.row({
+        kind: 'buy',
+        ledgerKind: 'trade_leg',
+        quantity: '10',
+        settlesTransactionId: foreign.id,
+      });
+      await f.row({
+        kind: 'settle_out',
+        ledgerKind: 'trade_leg',
+        quantity: '-10',
+        groupId: foreign.id,
+        occurredAt: new Date('2025-12-15T00:00:00Z'),
+      });
+      await expect(
+        service().read(f.user.id, {
+          accountId: f.account.id,
+          currencyId: f.token.id,
+          month: '2026-01',
+        })
+      ).rejects.toThrow('Funding selection or link unavailable.');
+    })
+  );
+});
+
+test('recognized nullable legacy transfer evidence supplies its supported direction', async () => {
+  await withRolloverFixture(async (f, db) => {
+    const account = await makeAccount(db, {
+      userId: f.user.id,
+      institutionId: f.account.institutionId,
+      typeId: f.account.typeId,
+    });
+    const holding = await makeHolding(db, {
+      userId: f.user.id,
+      accountId: account.id,
+      tokenId: f.token.id,
+    });
+    const group = crypto.randomUUID();
+    await f.row({ kind: 'transfer_out', ledgerKind: null, quantity: '-5', transferGroupId: group });
+    await f.row({
+      holdingId: holding.id,
+      kind: 'transfer_in',
+      ledgerKind: null,
+      quantity: '5',
+      transferGroupId: group,
+      occurredAt: new Date('2025-12-15T00:00:00Z'),
+    });
+    const r = await service().read(f.user.id, {
+      accountId: f.account.id,
+      currencyId: f.token.id,
+      month: '2026-01',
+    });
+    expect(r.status).toBe('complete');
+    expect(r.known.outgoing).toBe('5');
+    expect(r.known.ownedTransferOutgoing).toBe('5');
+  });
+});

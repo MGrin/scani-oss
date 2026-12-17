@@ -144,13 +144,16 @@ export class AccountCashFundingService {
           let frontier = candidates;
           for (let round = 0; round < 2; round++) {
             const rowIds = new Set<string>();
+            const feeTargets = new Set<string>();
             const groupIds = new Set<string>();
             const naturalKeys: { source: string; accountId: string; externalId: string }[] = [];
             const ownedGroups = new Set([...all.values()].flatMap(groups));
             for (const r of frontier) {
               for (const id of refs(r))
-                if (!all.has(id) && (id === r.settlesTransactionId || !ownedGroups.has(id)))
-                  rowIds.add(id);
+                if (!all.has(id)) {
+                  if (id === r.settlesTransactionId) rowIds.add(id);
+                  else if (!ownedGroups.has(id)) feeTargets.add(id);
+                }
               for (const id of groups(r)) groupIds.add(id);
               if (
                 r.ledgerKind === 'trade_leg' ||
@@ -170,15 +173,22 @@ export class AccountCashFundingService {
                 for (const p of split)
                   if (p.matchTransactionId && !all.has(p.matchTransactionId))
                     rowIds.add(p.matchTransactionId);
-              if (rowIds.size + groupIds.size + naturalKeys.length > W * 5)
+              if (rowIds.size + feeTargets.size + groupIds.size + naturalKeys.length > W * 5)
                 throw new AccountCashFundingDataError();
             }
-            if (!rowIds.size && !groupIds.size && !naturalKeys.length) break;
-            for (const id of rowIds) groupIds.add(id);
+            if (!rowIds.size && !feeTargets.size && !groupIds.size && !naturalKeys.length) break;
+            for (const id of [...rowIds, ...feeTargets]) groupIds.add(id);
+            if (rowIds.size + feeTargets.size + groupIds.size + naturalKeys.length > W * 5)
+              throw new AccountCashFundingDataError();
             const evidence = await this.ledger.findCashFundingEvidence(
               {
                 userId,
-                keys: { rowIds: [...rowIds], groupIds: [...groupIds], naturalKeys },
+                keys: {
+                  rowIds: [...rowIds],
+                  feeTargets: [...feeTargets],
+                  groupIds: [...groupIds],
+                  naturalKeys,
+                },
                 seenIds: [...all.keys()],
                 at,
                 limit: W - all.size + 1,
@@ -499,13 +509,16 @@ export class AccountCashFundingService {
     ) {
       const peers = related.filter((v) => v.kind !== 'fee');
       if (
-        !peers.some(
-          (v) =>
+        !peers.some((v) => {
+          const mapped = legacyMapping(v);
+          const peerKind = v.ledgerKind ?? (mapped?.excluded === null ? mapped.ledgerKind : null);
+          return (
             v.quantity !== null &&
             v.quantity !== '0' &&
             v.quantity.startsWith('-') !== r.quantity!.startsWith('-') &&
-            ['transfer_in', 'transfer_out', 'inflow', 'outflow'].includes(v.ledgerKind ?? '')
-        )
+            ['transfer_in', 'transfer_out', 'inflow', 'outflow'].includes(peerKind ?? '')
+          );
+        })
       )
         return unresolved('missing-link');
       const other = peers.some((v) => v.accountId !== r.accountId);

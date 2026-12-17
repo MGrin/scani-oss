@@ -450,6 +450,7 @@ export interface CashFundingEvidenceRead {
   userId: string;
   keys: {
     rowIds: string[];
+    feeTargets?: string[];
     groupIds: string[];
     naturalKeys: { source: string; accountId: string; externalId: string }[];
   };
@@ -618,11 +619,15 @@ export class HoldingTransactionRepository extends BaseRepository<
     tx: DatabaseTransaction
   ): Promise<CashFundingEvidence[]> {
     const ids = [...new Set(input.keys.rowIds)].filter((id) => !input.seenIds.includes(id));
+    const feeTargets = [...new Set(input.keys.feeTargets ?? [])].filter(
+      (id) => !input.seenIds.includes(id)
+    );
+    const wanted = [...new Set([...ids, ...feeTargets])];
     const groups = [...new Set(input.keys.groupIds)];
     const natural = input.keys.naturalKeys;
-    if (!ids.length && !groups.length && !natural.length) return [];
+    if (!wanted.length && !groups.length && !natural.length) return [];
     if (
-      ids.length + groups.length + natural.length > 16384 * MAX_TRANSFER_REVIEW_PORTIONS ||
+      wanted.length + groups.length + natural.length > 16384 * MAX_TRANSFER_REVIEW_PORTIONS ||
       input.seenIds.length > 16384 ||
       !Number.isInteger(input.limit) ||
       input.limit < 1 ||
@@ -638,7 +643,7 @@ export class HoldingTransactionRepository extends BaseRepository<
     )
       throw new Error('Funding link unavailable.');
     const found =
-      (await tx.execute(sql`with wanted_ids as materialized (select value::uuid id from jsonb_array_elements_text(${JSON.stringify(ids)}::jsonb)),
+      (await tx.execute(sql`with wanted_ids as materialized (select value::uuid id from jsonb_array_elements_text(${JSON.stringify(wanted)}::jsonb)),
       wanted_groups as materialized (select value::uuid id from jsonb_array_elements_text(${JSON.stringify(groups)}::jsonb)),
       seen as materialized (select value::uuid id from jsonb_array_elements_text(${JSON.stringify(input.seenIds)}::jsonb)),
       natural_keys as materialized (select * from jsonb_to_recordset(${JSON.stringify(natural)}::jsonb) k(source text,"accountId" uuid,"externalId" text))
@@ -656,7 +661,8 @@ export class HoldingTransactionRepository extends BaseRepository<
       order by ${sql.join(ledgerOrderBy(), sql`, `)} limit ${input.limit}`)) as unknown as CashFundingEvidence[];
     if (found.length >= input.limit) return found;
     if (
-      ids.some(
+      ids.some((id) => !found.some((r) => r.id === id)) ||
+      feeTargets.some(
         (id) =>
           !found.some(
             (r) => r.id === id || [r.groupId, r.transferGroupId, r.swapGroupId].includes(id)
