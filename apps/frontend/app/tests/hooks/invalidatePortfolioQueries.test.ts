@@ -12,11 +12,18 @@ import { invalidatePortfolioQueries } from '../../src/hooks/invalidatePortfolioQ
 
 function recordingUtils() {
   const invalidated: string[] = [];
-  const router = (name: string) => ({
-    invalidate: async () => {
-      invalidated.push(name);
-    },
-  });
+  const router = (name: string): object =>
+    new Proxy(
+      {
+        invalidate: async () => {
+          invalidated.push(name);
+        },
+      },
+      {
+        get: (target, key) =>
+          key === 'invalidate' ? target.invalidate : router(`${name}.${String(key)}`),
+      }
+    );
   const utils = new Proxy(
     {},
     { get: (_target, name) => router(String(name)) }
@@ -25,6 +32,13 @@ function recordingUtils() {
 }
 
 describe('invalidatePortfolioQueries', () => {
+  test('refreshes funding without requesting whole history', async () => {
+    const { utils, invalidated } = recordingUtils();
+    await invalidatePortfolioQueries(utils);
+    expect(invalidated).toContain('portfolio.getCashFunding');
+    expect(invalidated).not.toContain('portfolio');
+  });
+
   test('refreshes the transaction list a recorded movement adds to', async () => {
     const { utils, invalidated } = recordingUtils();
     await invalidatePortfolioQueries(utils);

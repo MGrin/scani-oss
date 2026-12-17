@@ -115,9 +115,19 @@ const client = postgres(finalDatabaseUrl, connectionConfig);
  * timer. Its own client is ended instead, and it has no idle or lifetime
  * timer, either of which would close the session and free the lock unseen.
  */
-export function createSessionLockClient(onclose: () => void) {
+export function createSessionLockClient(
+  onclose: () => void,
+  lifetime: { connectTimeoutMs?: number; signal?: AbortSignal } = {}
+) {
   return postgres(finalDatabaseUrl, {
     ...connectionConfig,
+    ...postgresJsTls(
+      finalDatabaseUrl,
+      postgresJsSsl(finalDatabaseUrl),
+      lifetime.connectTimeoutMs ?? 10_000,
+      lifetime.signal
+    ),
+    connect_timeout: (lifetime.connectTimeoutMs ?? 10_000) / 1000,
     max: 1,
     idle_timeout: 0,
     max_lifetime: 0,

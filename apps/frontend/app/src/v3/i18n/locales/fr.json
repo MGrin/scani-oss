@@ -4312,6 +4312,32 @@
       "chain": "Chaîne depuis {{month}} · mois : {{count}}",
       "live": "Le report évolue selon les dépenses brutes enregistrées. Les remboursements ne le reconstituent pas.",
       "missing": "Aucun plafond mensuel précédent ne contribue au report entrant."
+    },
+    "accountCashFunding": {
+      "title": "Financement en espèces enregistré",
+      "scope": "Un compte d’actifs et une monnaie fiduciaire. Écritures actives uniquement ; les écritures masquées automatiquement restent incluses. Sans conversion ni estimation du solde.",
+      "month": "Mois UTC",
+      "currency": "Monnaie fiduciaire",
+      "invalidMonth": "Choisissez de janvier 1900 au mois UTC actuel.",
+      "chooseCurrency": "Choisissez une monnaie fiduciaire pour consulter son financement enregistré.",
+      "unavailable": "Le financement enregistré est indisponible. Réessayez.",
+      "retry": "Réessayer",
+      "loading": "Lecture du financement enregistré…",
+      "complete": "Financement enregistré — complet",
+      "partial": "Financement classé — incomplet",
+      "incomplete": "Certains mouvements restent non résolus. Ces montants classés ne sont ni des totaux ni une borne inférieure.",
+      "measure": "Mesure",
+      "amount": "Montant",
+      "incoming": "Entrées",
+      "outgoing": "Sorties",
+      "net": "Financement net",
+      "ownedTransferIncoming": "Virements depuis vos comptes (inclus)",
+      "ownedTransferOutgoing": "Virements vers vos comptes (inclus)",
+      "fees": "Frais enregistrés",
+      "hidden": "Montant masqué",
+      "feeNote": "Les frais sont séparés des sorties de financement. Les retenues sur revenus sont exclues. Les frais dans d’autres monnaies ne sont pas convertis.",
+      "coverage": "Mouvements non résolus : {{unresolved}}. Mouvements avec frais dans une autre monnaie : {{costs}}.",
+      "snapshot": "Instantané : {{at}}. Les mois précédents peuvent changer après modification du registre."
     }
   }
 }

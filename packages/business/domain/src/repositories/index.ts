@@ -33,6 +33,13 @@ export { HoldingApyConfigRepository } from './HoldingApyConfigRepository';
 export { HoldingBalanceObservationRepository } from './HoldingBalanceObservationRepository';
 export { HoldingExclusionRepository } from './HoldingExclusionRepository';
 export { HoldingRepository } from './HoldingRepository';
+export type {
+  CashFundingCandidate,
+  CashFundingEvidence,
+  CashFundingEvidenceRead,
+  CashFundingMonthRead,
+  CashFundingPart,
+} from './HoldingTransactionRepository';
 export {
   describeMergedRows,
   HoldingTransactionRepository,

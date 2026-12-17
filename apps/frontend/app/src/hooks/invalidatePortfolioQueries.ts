@@ -52,6 +52,7 @@ export async function invalidatePortfolioQueries(
 ): Promise<void> {
   const { refetchType = 'active' } = options;
   await Promise.all([
+    utils.portfolio.getCashFunding.invalidate(undefined, { refetchType }),
     utils.accounts.invalidate(undefined, { refetchType }),
     utils.holdings.invalidate(undefined, { refetchType }),
     utils.institutions.invalidate(undefined, { refetchType }),

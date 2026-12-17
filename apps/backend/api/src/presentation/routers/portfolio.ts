@@ -21,6 +21,9 @@ import { sampleDays } from '@scani/domain/lib/returns/sample-days';
 import { notScamFor } from '@scani/domain/lib/scam-verdict';
 import { PortfolioValueDailyRepository, UserJobRepository } from '@scani/domain/repositories';
 import {
+  AccountCashFundingDataError,
+  AccountCashFundingNotFoundError,
+  AccountCashFundingService,
   BenchmarkReturnService,
   GainsByWrapperService,
   IncomeService,
@@ -36,11 +39,13 @@ import { HIDE_CLOSED_HOLDINGS_STALE_DAYS } from '@scani/domain/use-cases';
 import { PORTFOLIO_HISTORY_BACKFILL, PORTFOLIO_HISTORY_LOOKBACK_DAYS } from '@scani/jobs';
 import { setSpanAttributes } from '@scani/logging/sentry';
 import { BullMqEnqueueService } from '@scani/queue';
+import { accountCashFundingInputSchema, accountCashFundingReportSchema } from '@scani/shared';
 import { TRPCError } from '@trpc/server';
 import Decimal from 'decimal.js';
 import { and, eq, sql } from 'drizzle-orm';
 import { Container } from 'typedi';
 import { z } from 'zod';
+import { isDemoMode } from '../../config/demo';
 import { lacksCoverage } from '../../lib/data-quality-flags';
 import { cachedUserNetWorthDaily } from '../../lib/net-worth-cache';
 import {
@@ -366,6 +371,31 @@ function latestReturns(requestCache: Map<string, unknown>, request: ReturnsReque
 }
 
 export const portfolioRouter = router({
+  getCashFunding: protectedProcedure
+    .input(strictInput(accountCashFundingInputSchema))
+    .query(async ({ ctx, input }) => {
+      if (isDemoMode())
+        throw new TRPCError({
+          code: 'FORBIDDEN',
+          message: 'Recorded cash funding is unavailable in demo mode.',
+        });
+      const { dbUser } = await requireAuth(ctx);
+      try {
+        return accountCashFundingReportSchema.parse(
+          await Container.get(AccountCashFundingService).read(dbUser.id, input)
+        );
+      } catch (error) {
+        if (error instanceof AccountCashFundingNotFoundError)
+          throw new TRPCError({ code: 'NOT_FOUND', message: error.message });
+        if (error instanceof AccountCashFundingDataError)
+          throw new TRPCError({ code: 'PRECONDITION_FAILED', message: error.message });
+        throw new TRPCError({
+          code: 'INTERNAL_SERVER_ERROR',
+          message: 'Recorded funding could not be loaded. Please try again.',
+        });
+      }
+    }),
+
   /**
    * Time- and money-weighted return over a window, from the SC-457 engine.
    * Deleted by SC-756 as a route with no screen; it returns with one, the

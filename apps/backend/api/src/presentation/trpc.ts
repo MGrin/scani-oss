@@ -333,7 +333,8 @@ const loggingMiddleware = t.middleware(async ({ ctx, path, type, input, next }) 
     path.startsWith('categories.rules.') ||
     path.startsWith('categories.budgets.') ||
     path === 'transactions.spending' ||
-    path === 'transactions.spendingComparison';
+    path === 'transactions.spendingComparison' ||
+    path === 'portfolio.getCashFunding';
   const logInput = logConfig.logRequestBodies && !privateFinancialData;
   const logOutput = logConfig.logResponseBodies && !privateFinancialData;
   const serializedInput = logInput && input !== undefined ? safeStringify(input) : undefined;

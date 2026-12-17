@@ -32,10 +32,11 @@ type DirectSocket = (o: { host: string[]; port: number[] }) => Promise<tls.TLSSo
 export function postgresJsTls(
   databaseUrl: string,
   ssl: false | 'verify-full',
-  connectTimeoutMs = 10_000
+  connectTimeoutMs = 10_000,
+  signal?: AbortSignal
 ): { ssl: false | 'verify-full'; socket?: DirectSocket } {
   if (ssl === false || !speaksDirectSsl(databaseUrl)) return { ssl };
-  return { ssl: false, socket: directSocket(connectTimeoutMs) };
+  return { ssl: false, socket: directSocket(connectTimeoutMs, signal) };
 }
 
 function speaksDirectSsl(databaseUrl: string): boolean {
@@ -51,9 +52,13 @@ function speaksDirectSsl(databaseUrl: string): boolean {
   return url.searchParams.get('sslnegotiation') === 'direct' || url.hostname.endsWith('.neon.tech');
 }
 
-function directSocket(connectTimeoutMs: number): DirectSocket {
+function directSocket(connectTimeoutMs: number, signal?: AbortSignal): DirectSocket {
   return ({ host, port }) =>
     new Promise((resolve, reject) => {
+      if (signal?.aborted) {
+        reject(new Error('PostgreSQL connection aborted.'));
+        return;
+      }
       const h = host[0] ?? 'localhost';
       const socket = tls.connect(
         {
@@ -64,7 +69,11 @@ function directSocket(connectTimeoutMs: number): DirectSocket {
         },
         () => {
           clearTimeout(timer);
-          resolve(socket);
+          signal?.removeEventListener('abort', abort);
+          if (signal?.aborted) {
+            socket.destroy();
+            reject(new Error('PostgreSQL connection aborted.'));
+          } else resolve(socket);
         }
       );
       const timer = setTimeout(
@@ -72,8 +81,11 @@ function directSocket(connectTimeoutMs: number): DirectSocket {
           socket.destroy(new Error(`TLS connect to ${h} timed out after ${connectTimeoutMs}ms`)),
         connectTimeoutMs
       );
+      const abort = () => socket.destroy(new Error('PostgreSQL connection aborted.'));
+      signal?.addEventListener('abort', abort, { once: true });
       socket.once('error', (e: Error) => {
         clearTimeout(timer);
+        signal?.removeEventListener('abort', abort);
         reject(e);
       });
     });

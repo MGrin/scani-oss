@@ -4082,6 +4082,32 @@
       "chain": "Chain from {{month}} · months: {{count}}",
       "live": "Carry updates from recorded gross spending. Refunds do not replenish it.",
       "missing": "No previous monthly limit contributes incoming carry."
+    },
+    "accountCashFunding": {
+      "title": "Recorded cash funding",
+      "scope": "One asset account and one fiat currency. Active ledger rows only; automatic hiding remains included. No conversion or balance estimate.",
+      "month": "UTC month",
+      "currency": "Fiat currency",
+      "invalidMonth": "Choose January 1900 through the current UTC month.",
+      "chooseCurrency": "Choose a fiat currency to read its recorded funding.",
+      "unavailable": "Recorded funding is unavailable. Please try again.",
+      "retry": "Retry",
+      "loading": "Reading recorded funding…",
+      "complete": "Recorded funding — complete",
+      "partial": "Classified recorded funding — incomplete",
+      "incomplete": "Some movements remain unresolved. These classified amounts are not totals or a lower bound.",
+      "measure": "Measure",
+      "amount": "Amount",
+      "incoming": "Incoming",
+      "outgoing": "Outgoing",
+      "net": "Net funding",
+      "ownedTransferIncoming": "Owned-account transfers in (included)",
+      "ownedTransferOutgoing": "Owned-account transfers out (included)",
+      "fees": "Recorded costs",
+      "hidden": "Amount hidden",
+      "feeNote": "Costs are separate from funding outflow. Income withholding is excluded. Other-currency costs are not converted.",
+      "coverage": "Unresolved movements: {{unresolved}}. Movements with other-currency costs: {{costs}}.",
+      "snapshot": "Snapshot: {{at}}. Earlier months can change after ledger edits."
     }
   }
 }

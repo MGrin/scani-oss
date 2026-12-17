@@ -1,4 +1,12 @@
 export * from './account';
+export {
+  type AccountCashFundingInput,
+  type AccountCashFundingReport,
+  accountCashFundingInputSchema,
+  accountCashFundingReportSchema,
+  type CashFundingAmounts,
+  parseAccountCashFundingInput,
+} from './account-cash-funding';
 export * from './balance-gap';
 export * from './batch';
 export * from './common';
