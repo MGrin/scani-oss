@@ -171,6 +171,7 @@ export class AccountCashFundingService {
                   externalId: r.metadataSettles,
                 });
               const split = this.split(r);
+              if (split?.some((part) => part.decision === 'fee')) groupIds.add(r.id);
               if (split)
                 for (const p of split)
                   if (p.matchTransactionId && !all.has(p.matchTransactionId))
@@ -203,10 +204,11 @@ export class AccountCashFundingService {
             if (!frontier.length) break;
           }
           await this.authorizeDestinations(userId, candidates, tx);
+          const pairedAccounts = await this.pairedSplitAccounts(candidates, all, tx, remaining);
           const assignments = new Map<string, Assignment>();
           for (const r of candidates) {
             remaining();
-            assignments.set(r.id, this.classify(r, all));
+            assignments.set(r.id, this.classify(r, all, pairedAccounts));
           }
           for (const row of candidates) {
             const cost = assignments.get(row.id)?.cost;
@@ -341,7 +343,7 @@ export class AccountCashFundingService {
     const result = transferReviewSplitSchema.safeParse(r.transferReviewSplit);
     return result.success ? result.data : null;
   }
-  private splitArrival(source: Row, target: Row): boolean {
+  private splitArrival(source: Row, target: Row, role: 'paired' | 'internal' = 'paired'): boolean {
     if (
       !target.kind ||
       !target.source ||
@@ -359,7 +361,9 @@ export class AccountCashFundingService {
       target.metadataSettles ||
       target.feeOf ||
       target.metadataFeeOf ||
-      target.source === TRANSFER_REVIEW_CREATED_SOURCE ||
+      (role === 'paired' && target.source === TRANSFER_REVIEW_CREATED_SOURCE) ||
+      (role === 'internal' &&
+        (target.source !== TRANSFER_REVIEW_CREATED_SOURCE || target.externalId !== source.id)) ||
       (target.source === SYNC_CAPTURE_SOURCE && target.sourceMetadataOrigin === BALANCE_COPY_ORIGIN)
     )
       return false;
@@ -379,6 +383,122 @@ export class AccountCashFundingService {
       (!sourceGroups.length && !targetGroups.length) ||
       sourceGroups.some((id) => targetGroups.includes(id))
     );
+  }
+  private async pairedSplitAccounts(
+    candidates: Row[],
+    all: Map<string, Row>,
+    tx: DatabaseTransaction,
+    remaining: () => number
+  ): Promise<Map<string, string>> {
+    const byGroup = new Map<string, Row[]>();
+    for (const row of all.values()) {
+      remaining();
+      for (const group of new Set(groups(row))) {
+        const members = byGroup.get(group) ?? [];
+        members.push(row);
+        byGroup.set(group, members);
+      }
+    }
+    const accounts = new Map<string, string>();
+    const checks: { id: string; expected: string; arrivals: string[] }[] = [];
+    const claimed = new Map<string, string>();
+    const ambiguous = new Set<string>();
+    let work = 0;
+    for (const source of candidates) {
+      remaining();
+      const split = this.split(source);
+      const paired = split?.find((part) => part.decision === 'paired');
+      if (!paired) continue;
+      const target = all.get(paired.matchTransactionId!);
+      const group = source.transferGroupId ?? source.groupId;
+      if (!target || !group || !this.splitArrival(source, target)) continue;
+      const arrivals: Row[] = [];
+      const internalParts = new Set<number>();
+      const identities = new Set<string>();
+      let valid = true;
+      for (const row of byGroup.get(group) ?? []) {
+        remaining();
+        if (row.id === source.id) continue;
+        if (row.kind === 'fee') {
+          const mapped = legacyMapping(row);
+          const parent = row.feeOf ?? row.metadataFeeOf ?? row.settlesTransactionId;
+          if (
+            mapped?.excluded === null &&
+            (row.ledgerKind ?? mapped.ledgerKind) === 'fee' &&
+            row.quantity?.startsWith('-') &&
+            !row.invalidFact &&
+            !row.invalidFeeQuantity &&
+            (parent === source.id || parent === group)
+          )
+            continue;
+          valid = false;
+          break;
+        }
+        if (row.source === TRANSFER_REVIEW_CREATED_SOURCE) {
+          const matches = split!.flatMap((part, index) =>
+            part.decision === 'internal' &&
+            part.destination?.accountId === row.accountId &&
+            (!part.destination.holdingId || part.destination.holdingId === row.holdingId) &&
+            part.quantity === row.quantity
+              ? [index]
+              : []
+          );
+          if (
+            matches.length !== 1 ||
+            internalParts.has(matches[0]!) ||
+            !this.splitArrival(source, row, 'internal')
+          ) {
+            valid = false;
+            break;
+          }
+          internalParts.add(matches[0]!);
+          continue;
+        }
+        if (!this.splitArrival(source, row)) {
+          valid = false;
+          break;
+        }
+        const key =
+          row.externalId === null
+            ? row.id
+            : JSON.stringify([row.source, row.accountId, row.externalId]);
+        if (identities.has(key)) {
+          valid = false;
+          break;
+        }
+        identities.add(key);
+        arrivals.push(row);
+      }
+      if (
+        !valid ||
+        !arrivals.some((row) => row.id === target.id) ||
+        new Set(arrivals.map((row) => row.accountId)).size !== 1
+      )
+        continue;
+      for (const row of arrivals) {
+        const owner = claimed.get(row.id);
+        if (owner && owner !== source.id) {
+          ambiguous.add(owner);
+          ambiguous.add(source.id);
+        }
+        claimed.set(row.id, source.id);
+      }
+      work += arrivals.length;
+      if (work > W) throw new AccountCashFundingDataError();
+      accounts.set(source.id, target.accountId);
+      checks.push({
+        id: source.id,
+        expected: paired.quantity,
+        arrivals: arrivals.map((row) => row.quantity!),
+      });
+    }
+    const supported = checks.filter((check) => !ambiguous.has(check.id));
+    if (!supported.length) return new Map();
+    const verified =
+      await tx.execute(sql`select p.id from jsonb_to_recordset(${JSON.stringify(supported)}::jsonb)
+      p(id uuid,expected numeric,arrivals jsonb)
+      where p.expected=(select sum(q.value::numeric) from jsonb_array_elements_text(p.arrivals) q(value))`);
+    return new Map(verified.map((row: { id: string }) => [row.id, accounts.get(row.id)!]));
   }
   private async authorizeDestinations(userId: string, rows: Row[], tx: DatabaseTransaction) {
     const targets = rows.flatMap((r) =>
@@ -401,7 +521,11 @@ export class AccountCashFundingService {
     )
       throw new AccountCashFundingNotFoundError();
   }
-  private classify(r: Row, all: Map<string, Row>): Assignment {
+  private classify(
+    r: Row,
+    all: Map<string, Row>,
+    pairedAccounts: ReadonlyMap<string, string>
+  ): Assignment {
     const unresolved = (reason: Reason): Assignment => ({ parts: [], reason });
     const excluded = (exclusion: Exclusion): Assignment => ({ parts: [], exclusion });
     if (r.quantity === null || r.invalidFeeQuantity) return unresolved('invalid-quantity');
@@ -519,13 +643,11 @@ export class AccountCashFundingService {
         if (p.decision === 'untracked' || p.decision === 'left_control')
           add(p.quantity, true, false, String(i));
         else {
-          const target = p.decision === 'paired' ? all.get(p.matchTransactionId!) : undefined;
-          if (p.decision === 'paired' && (!target || !this.splitArrival(r, target)))
-            return unresolved('invalid-split');
           if (p.decision === 'internal' && p.destination?.holdingId === r.holdingId)
             return unresolved('invalid-split');
-          const account = p.decision === 'internal' ? p.destination?.accountId : target?.accountId;
-          if (!account) return unresolved('missing-link');
+          const account =
+            p.decision === 'internal' ? p.destination?.accountId : pairedAccounts.get(r.id);
+          if (!account) return unresolved('invalid-split');
           if (account !== r.accountId) add(p.quantity, true, true, String(i));
         }
       }

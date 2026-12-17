@@ -826,52 +826,53 @@ for (const mode of ['paired', 'combined', 'internal', 'same-account-internal'] a
     });
   });
 
-test('late invalid paired portion discards earlier funding and fee assignments', async () => {
-  await withRolloverFixture(async (f, db) => {
-    const account = await makeAccount(db, {
-      userId: f.user.id,
-      institutionId: f.account.institutionId,
-      typeId: f.account.typeId,
+for (const targetQuantity of ['-70', '40'])
+  test(`late invalid paired ${targetQuantity} discards earlier funding and fee assignments`, async () => {
+    await withRolloverFixture(async (f, db) => {
+      const account = await makeAccount(db, {
+        userId: f.user.id,
+        institutionId: f.account.institutionId,
+        typeId: f.account.typeId,
+      });
+      const holding = await makeHolding(db, {
+        userId: f.user.id,
+        accountId: account.id,
+        tokenId: f.token.id,
+        isHidden: true,
+        hiddenBy: 'user',
+      });
+      const group = crypto.randomUUID();
+      const target = await f.row({
+        holdingId: holding.id,
+        kind: targetQuantity.startsWith('-') ? 'withdraw' : 'deposit',
+        ledgerKind: targetQuantity.startsWith('-') ? 'transfer_out' : 'transfer_in',
+        quantity: targetQuantity,
+        transferGroupId: group,
+      });
+      await f.row({
+        kind: 'withdraw',
+        ledgerKind: 'transfer_out',
+        quantity: '-100',
+        transferGroupId: group,
+        transferReview: 'split',
+        transferReviewSplit: [
+          { decision: 'left_control', quantity: '20' },
+          { decision: 'fee', quantity: '10' },
+          { decision: 'paired', quantity: '70', matchTransactionId: target.id },
+        ],
+      });
+      const r = await service().read(f.user.id, {
+        accountId: f.account.id,
+        currencyId: f.token.id,
+        month: '2026-01',
+      });
+      expect(r.status).toBe('partial');
+      expect(r.totals).toBeNull();
+      expect(r.known.outgoing).toBe('0');
+      expect(r.known.ownedTransferOutgoing).toBe('0');
+      expect(r.known.fees).toBe('0');
     });
-    const holding = await makeHolding(db, {
-      userId: f.user.id,
-      accountId: account.id,
-      tokenId: f.token.id,
-      isHidden: true,
-      hiddenBy: 'user',
-    });
-    const group = crypto.randomUUID();
-    const target = await f.row({
-      holdingId: holding.id,
-      kind: 'withdraw',
-      ledgerKind: 'transfer_out',
-      quantity: '-70',
-      transferGroupId: group,
-    });
-    await f.row({
-      kind: 'withdraw',
-      ledgerKind: 'transfer_out',
-      quantity: '-100',
-      transferGroupId: group,
-      transferReview: 'split',
-      transferReviewSplit: [
-        { decision: 'left_control', quantity: '20' },
-        { decision: 'fee', quantity: '10' },
-        { decision: 'paired', quantity: '70', matchTransactionId: target.id },
-      ],
-    });
-    const r = await service().read(f.user.id, {
-      accountId: f.account.id,
-      currencyId: f.token.id,
-      month: '2026-01',
-    });
-    expect(r.status).toBe('partial');
-    expect(r.totals).toBeNull();
-    expect(r.known.outgoing).toBe('0');
-    expect(r.known.ownedTransferOutgoing).toBe('0');
-    expect(r.known.fees).toBe('0');
   });
-});
 test('an internal split cannot name the holding the money left', async () => {
   await withRolloverFixture(async (f) => {
     await f.row({
@@ -947,3 +948,395 @@ test('a paired portion uses its exact arrival rather than an irrelevant destinat
     expect(r.known.fees).toBe('10');
   });
 });
+
+for (const failure of [
+  'lone40',
+  'under49',
+  'over51',
+  'missing-sibling',
+  'unsupported-sibling',
+  'wrong-token-sibling',
+  'duplicate-work',
+  'mixed-account',
+  'claimed-sibling',
+  'extra-outflow',
+] as const)
+  test(`paired arrival set refuses ${failure} instead of proving90`, async () => {
+    await withRolloverFixture(async (f, db) => {
+      const account = await makeAccount(db, {
+        userId: f.user.id,
+        institutionId: f.account.institutionId,
+        typeId: f.account.typeId,
+      });
+      const group = crypto.randomUUID();
+      const targetHolding = await makeHolding(db, {
+        userId: f.user.id,
+        accountId: failure === 'mixed-account' ? f.account.id : account.id,
+        tokenId: f.token.id,
+        isHidden: true,
+        hiddenBy: 'user',
+      });
+      const target = await f.row({
+        holdingId: targetHolding.id,
+        kind: 'deposit',
+        ledgerKind: 'transfer_in',
+        quantity: '40',
+        externalId: failure === 'duplicate-work' ? 'same-work' : crypto.randomUUID(),
+        transferGroupId: group,
+        groupId: group,
+      });
+      let sibling: string | undefined;
+      if (failure !== 'lone40') {
+        const token =
+          failure === 'wrong-token-sibling'
+            ? await makeToken(db, {
+                typeId: f.token.typeId,
+                symbol: f.token.symbol,
+                marketSegment: 'arrival-other',
+              })
+            : f.token;
+        const holding = await makeHolding(db, {
+          userId: f.user.id,
+          accountId: account.id,
+          tokenId: token.id,
+          isHidden: true,
+          hiddenBy: 'user',
+        });
+        const row = await f.row({
+          holdingId: holding.id,
+          tokenId: token.id,
+          kind:
+            failure === 'unsupported-sibling'
+              ? 'interest'
+              : failure === 'extra-outflow'
+                ? 'withdraw'
+                : 'deposit',
+          ledgerKind:
+            failure === 'unsupported-sibling'
+              ? 'income'
+              : failure === 'extra-outflow'
+                ? 'transfer_out'
+                : 'transfer_in',
+          quantity:
+            failure === 'under49'
+              ? '49'
+              : failure === 'over51'
+                ? '51'
+                : failure === 'extra-outflow'
+                  ? '-50'
+                  : '50',
+          externalId: failure === 'duplicate-work' ? 'same-work' : crypto.randomUUID(),
+          transferGroupId: failure === 'claimed-sibling' ? crypto.randomUUID() : group,
+          groupId: group,
+        });
+        sibling = row.id;
+      }
+      await f.row({
+        kind: 'withdraw',
+        ledgerKind: 'transfer_out',
+        quantity: '-100',
+        transferGroupId: group,
+        groupId: group,
+        transferReview: 'split',
+        transferReviewSplit: [
+          { decision: 'fee', quantity: '10' },
+          { decision: 'paired', quantity: '90', matchTransactionId: target.id },
+        ],
+      });
+      const input = { accountId: f.account.id, currencyId: f.token.id, month: '2026-01' };
+      if (failure === 'missing-sibling') {
+        expect((await service().read(f.user.id, input)).status).toBe('complete');
+        await db
+          .delete(schema.holdingTransactions)
+          .where(eq(schema.holdingTransactions.id, sibling!));
+      }
+      const r = await service().read(f.user.id, input);
+      expect(r.status).toBe('partial');
+      expect(r.totals).toBeNull();
+      expect(r.coverage.unresolvedCandidates).toBe(1);
+      expect(r.known).toEqual({
+        incoming: '0',
+        outgoing: '0',
+        net: '0',
+        ownedTransferIncoming: '0',
+        ownedTransferOutgoing: '0',
+        fees: '0',
+      });
+    });
+  });
+
+test('paired combined proof preserves a tiny coefficient beyond shared Decimal precision', async () => {
+  await withRolloverFixture(async (f, db) => {
+    const account = await makeAccount(db, {
+      userId: f.user.id,
+      institutionId: f.account.institutionId,
+      typeId: f.account.typeId,
+    });
+    const holding = await makeHolding(db, {
+      userId: f.user.id,
+      accountId: account.id,
+      tokenId: f.token.id,
+      isHidden: true,
+      hiddenBy: 'user',
+    });
+    const group = crypto.randomUUID();
+    const target = await f.row({
+      holdingId: holding.id,
+      kind: 'deposit',
+      ledgerKind: 'transfer_in',
+      quantity: '1000000000000000000000000000000',
+      transferGroupId: group,
+    });
+    const tiny = await f.row({
+      holdingId: holding.id,
+      kind: 'deposit',
+      ledgerKind: 'transfer_in',
+      quantity: '0.000000000000000001',
+      transferGroupId: group,
+    });
+    await f.row({
+      kind: 'withdraw',
+      ledgerKind: 'transfer_out',
+      quantity: '-1000000000000000000000000000001.000000000000000001',
+      transferGroupId: group,
+      transferReview: 'split',
+      transferReviewSplit: [
+        {
+          decision: 'paired',
+          quantity: '1000000000000000000000000000000.000000000000000001',
+          matchTransactionId: target.id,
+        },
+        { decision: 'fee', quantity: '1' },
+      ],
+    });
+    const input = { accountId: f.account.id, currencyId: f.token.id, month: '2026-01' };
+    const good = await service().read(f.user.id, input);
+    expect(good.status).toBe('complete');
+    expect(good.known.outgoing).toBe('1000000000000000000000000000000.000000000000000001');
+    expect(good.known.fees).toBe('1');
+    await db
+      .update(schema.holdingTransactions)
+      .set({ quantity: '0.000000000000000002' })
+      .where(eq(schema.holdingTransactions.id, tiny.id));
+    const bad = await service().read(f.user.id, input);
+    expect(bad.status).toBe('partial');
+    expect(bad.totals).toBeNull();
+    expect(bad.known.outgoing).toBe('0');
+    expect(bad.known.fees).toBe('0');
+  });
+});
+
+for (const broken of [false, true])
+  test(`paired set distinguishes its explicit internal synthetic sibling; broken=${broken}`, async () => {
+    await withRolloverFixture(async (f, db) => {
+      const account = await makeAccount(db, {
+        userId: f.user.id,
+        institutionId: f.account.institutionId,
+        typeId: f.account.typeId,
+      });
+      const holding = await makeHolding(db, {
+        userId: f.user.id,
+        accountId: account.id,
+        tokenId: f.token.id,
+        isHidden: true,
+        hiddenBy: 'user',
+      });
+      const internal = await makeHolding(db, {
+        userId: f.user.id,
+        accountId: account.id,
+        tokenId: f.token.id,
+        isHidden: true,
+        hiddenBy: 'user',
+      });
+      const group = crypto.randomUUID();
+      const target = await f.row({
+        holdingId: holding.id,
+        kind: 'deposit',
+        ledgerKind: 'transfer_in',
+        quantity: '40',
+        transferGroupId: group,
+      });
+      const source = await f.row({
+        kind: 'withdraw',
+        ledgerKind: 'transfer_out',
+        quantity: '-100',
+        transferGroupId: group,
+        transferReview: 'split',
+        transferReviewSplit: [
+          { decision: 'paired', quantity: '40', matchTransactionId: target.id },
+          {
+            decision: 'internal',
+            quantity: '50',
+            destination: { accountId: account.id, holdingId: internal.id },
+          },
+          { decision: 'fee', quantity: '10' },
+        ],
+      });
+      await f.row({
+        holdingId: internal.id,
+        kind: 'transfer_in',
+        ledgerKind: 'transfer_in',
+        quantity: broken ? '49' : '50',
+        transferGroupId: group,
+        source: 'transfer-review',
+        externalId: source.id,
+      });
+      const r = await service().read(f.user.id, {
+        accountId: f.account.id,
+        currencyId: f.token.id,
+        month: '2026-01',
+      });
+      expect(r.status).toBe(broken ? 'partial' : 'complete');
+      expect(r.known.outgoing).toBe(broken ? '0' : '90');
+      expect(r.known.ownedTransferOutgoing).toBe(broken ? '0' : '90');
+      expect(r.known.fees).toBe(broken ? '0' : '10');
+      if (broken) expect(r.totals).toBeNull();
+    });
+  });
+
+test('a groupless paired reference cannot prove a closed arrival set', async () => {
+  await withRolloverFixture(async (f, db) => {
+    const account = await makeAccount(db, {
+      userId: f.user.id,
+      institutionId: f.account.institutionId,
+      typeId: f.account.typeId,
+    });
+    const holding = await makeHolding(db, {
+      userId: f.user.id,
+      accountId: account.id,
+      tokenId: f.token.id,
+      isHidden: true,
+      hiddenBy: 'user',
+    });
+    const target = await f.row({
+      holdingId: holding.id,
+      kind: 'deposit',
+      ledgerKind: 'inflow',
+      quantity: '90',
+    });
+    await f.row({
+      kind: 'withdraw',
+      ledgerKind: 'outflow',
+      quantity: '-100',
+      transferReview: 'split',
+      transferReviewSplit: [
+        { decision: 'paired', quantity: '90', matchTransactionId: target.id },
+        { decision: 'fee', quantity: '10' },
+      ],
+    });
+    const r = await service().read(f.user.id, {
+      accountId: f.account.id,
+      currencyId: f.token.id,
+      month: '2026-01',
+    });
+    expect(r.status).toBe('partial');
+    expect(r.totals).toBeNull();
+    expect(r.known.outgoing).toBe('0');
+    expect(r.known.fees).toBe('0');
+  });
+});
+for (const fee of ['10', '9'])
+  for (const grouped of [false, true])
+    test(`paired carve-out checks excluded explicit fee=${fee}, grouped=${grouped} without promoting it`, async () => {
+      await withRolloverFixture(async (f, db) => {
+        const account = await makeAccount(db, {
+          userId: f.user.id,
+          institutionId: f.account.institutionId,
+          typeId: f.account.typeId,
+        });
+        const holding = await makeHolding(db, {
+          userId: f.user.id,
+          accountId: account.id,
+          tokenId: f.token.id,
+          isHidden: true,
+          hiddenBy: 'user',
+        });
+        const group = crypto.randomUUID();
+        const target = await f.row({
+          holdingId: holding.id,
+          kind: 'deposit',
+          ledgerKind: 'transfer_in',
+          quantity: '90',
+          transferGroupId: group,
+        });
+        const source = await f.row({
+          kind: 'withdraw',
+          ledgerKind: 'transfer_out',
+          quantity: '-100',
+          transferGroupId: group,
+          transferReview: 'split',
+          transferReviewSplit: [
+            { decision: 'paired', quantity: '90', matchTransactionId: target.id },
+            { decision: 'fee', quantity: '10' },
+          ],
+        });
+        await f.row({
+          holdingId: holding.id,
+          kind: 'fee',
+          ledgerKind: 'fee',
+          quantity: `-${fee}`,
+          feeOf: source.id,
+          transferGroupId: grouped ? group : null,
+          occurredAt: new Date('2025-12-15T00:00:00Z'),
+        });
+        const r = await service().read(f.user.id, {
+          accountId: f.account.id,
+          currencyId: f.token.id,
+          month: '2026-01',
+        });
+        expect(r.status).toBe(fee === '10' ? 'complete' : 'partial');
+        expect(r.known.outgoing).toBe(fee === '10' ? '90' : '0');
+        expect(r.known.fees).toBe(fee === '10' ? '10' : '0');
+        if (fee === '9') expect(r.totals).toBeNull();
+      });
+    });
+
+for (const oneInvalid of [false, true])
+  test(`independent paired groups preserve valid known amounts; oneInvalid=${oneInvalid}`, async () => {
+    await withRolloverFixture(async (f, db) => {
+      const account = await makeAccount(db, {
+        userId: f.user.id,
+        institutionId: f.account.institutionId,
+        typeId: f.account.typeId,
+      });
+      const holding = await makeHolding(db, {
+        userId: f.user.id,
+        accountId: account.id,
+        tokenId: f.token.id,
+        isHidden: true,
+        hiddenBy: 'user',
+      });
+      for (const index of [0, 1]) {
+        const group = crypto.randomUUID();
+        const target = await f.row({
+          holdingId: holding.id,
+          kind: 'deposit',
+          ledgerKind: 'transfer_in',
+          quantity: oneInvalid && index === 1 ? '89' : '90',
+          transferGroupId: group,
+        });
+        await f.row({
+          kind: 'withdraw',
+          ledgerKind: 'transfer_out',
+          quantity: '-100',
+          transferGroupId: group,
+          transferReview: 'split',
+          transferReviewSplit: [
+            { decision: 'paired', quantity: '90', matchTransactionId: target.id },
+            { decision: 'fee', quantity: '10' },
+          ],
+        });
+      }
+      const r = await service().read(f.user.id, {
+        accountId: f.account.id,
+        currencyId: f.token.id,
+        month: '2026-01',
+      });
+      expect(r.status).toBe(oneInvalid ? 'partial' : 'complete');
+      expect(r.known.outgoing).toBe(oneInvalid ? '90' : '180');
+      expect(r.known.ownedTransferOutgoing).toBe(oneInvalid ? '90' : '180');
+      expect(r.known.fees).toBe(oneInvalid ? '10' : '20');
+      expect(r.coverage.unresolvedCandidates).toBe(oneInvalid ? 1 : 0);
+      if (oneInvalid) expect(r.totals).toBeNull();
+    });
+  });

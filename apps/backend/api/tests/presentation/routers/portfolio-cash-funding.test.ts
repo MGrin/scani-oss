@@ -152,11 +152,13 @@ for (const instrumented of [false, true])
  import { AccountCashFundingService } from '@scani/domain/services';
  import { HoldingTransactionRepository } from '@scani/domain/repositories';
  import { spendingFixture } from './packages/business/domain/test/helpers/category-spending';
+ import { makeHolding } from './packages/business/domain/test/helpers/factories-extra';
  import { makeAuthedCaller } from './apps/backend/api/tests/helpers/test-caller';
  import { appRouter } from './apps/backend/api/src/presentation/router';
  const privateWriter=drizzle(client,{logger:false});
  const f=await spendingFixture(privateWriter);
  const sentinel='987654321.000000000000000001';await f.row({kind:'deposit',ledgerKind:'inflow',quantity:sentinel});
+ const group=crypto.randomUUID();const hidden=await makeHolding(privateWriter,{userId:f.user.id,accountId:f.account.id,tokenId:f.token.id,isHidden:true,hiddenBy:'user'});const arrival=await f.row({holdingId:hidden.id,kind:'deposit',ledgerKind:'transfer_in',quantity:sentinel,transferGroupId:group});await f.row({kind:'withdraw',ledgerKind:'transfer_out',quantity:'-987654322.000000000000000001',transferGroupId:group,transferReview:'split',transferReviewSplit:[{decision:'paired',quantity:sentinel,matchTransactionId:arrival.id},{decision:'fee',quantity:'1'}]});
  const service=new AccountCashFundingService();const nativeRead=service.read.bind(service);let calls=0;
  const repo=Container.get(HoldingTransactionRepository);const originalSum=repo.sumCashFundingParts.bind(repo);
  repo.sumCashFundingParts=async(parts,tx)=>{if(calls===3)await tx.execute(sql\`select \${sentinel}::numeric/0\`);return await originalSum(parts,tx);};
