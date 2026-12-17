@@ -55,3 +55,56 @@ describe('SC-1440 — postgres.js opens TLS directly where the server allows it'
     expect(seen?.rejectUnauthorized).not.toBe(false);
   });
 });
+
+test('owned read abort destroys an in-flight direct TLS socket before the default handshake timeout', async () => {
+  let opened!: () => void;
+  const accepted = new Promise<void>((r) => {
+    opened = r;
+  });
+  let active = 0;
+  let closed!: () => void;
+  const disconnected = new Promise<void>((r) => {
+    closed = r;
+  });
+  const server = Bun.listen({
+    hostname: '127.0.0.1',
+    port: 0,
+    socket: {
+      open() {
+        active++;
+        opened();
+      },
+      data() {},
+      close() {
+        active--;
+        closed();
+      },
+      error() {},
+    },
+  });
+  const abort = new AbortController();
+  try {
+    const config = tlsFor(
+      `postgres://synthetic:synthetic@127.0.0.1:${server.port}/synthetic?sslmode=verify-full&sslnegotiation=direct`,
+      'verify-full',
+      1500,
+      abort.signal
+    );
+    const pending = config.socket!({ host: ['127.0.0.1'], port: [server.port] }).then(
+      (s) => {
+        s.destroy();
+        return 'unexpected success';
+      },
+      (e) => e.message
+    );
+    await accepted;
+    const started = performance.now();
+    abort.abort();
+    expect(await pending).toBe('PostgreSQL connection aborted.');
+    await disconnected;
+    expect(active).toBe(0);
+    expect(performance.now() - started).toBeLessThan(500);
+  } finally {
+    server.stop(true);
+  }
+});

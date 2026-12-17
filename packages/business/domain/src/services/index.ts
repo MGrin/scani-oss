@@ -190,6 +190,11 @@ export {
   getPlanResolver,
   registerPlanResolver,
 } from './plan/plan-resolver';
+export {
+  AccountCashFundingDataError,
+  AccountCashFundingNotFoundError,
+  AccountCashFundingService,
+} from './portfolio/AccountCashFundingService';
 // portfolio/
 export { AssetAllocationService } from './portfolio/AssetAllocationService';
 export { DashboardService } from './portfolio/DashboardService';

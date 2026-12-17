@@ -28,6 +28,7 @@ import {
   namedAllocation,
 } from '../../lib/accounts';
 import { accountHoldingsPath, V3_ROUTES } from '../../lib/routes';
+import { AccountCashFunding } from '../accounts/AccountCashFunding';
 import { EditAccountSheet } from '../accounts/EditAccountSheet';
 import { StatementsBlock } from '../accounts/StatementsBlock';
 import { useOpenCapture } from '../capture/CaptureSheetContext';
@@ -64,7 +65,7 @@ export interface AccountsListProps {
   accounts: AccountRow[];
   currency: string;
   institutions: readonly Named[] | undefined;
-  accountTypes: readonly Named[] | undefined;
+  accountTypes: readonly (Named & { class?: 'asset' | 'liability' | null })[] | undefined;
   groups: readonly Named[] | undefined;
   /** Seeded from the URL — see `accountFiltersFromParams`. */
   defaultFilters: Record<string, string>;
@@ -406,6 +407,9 @@ export function AccountsList({
           content: (
             <>
               <ReturnsBlock scope={{ kind: 'account', id: account.id }} />
+              {accountTypes?.find((type) => type.id === account.typeId)?.class === 'asset' ? (
+                <AccountCashFunding key={account.id} accountId={account.id} />
+              ) : null}
               <StatementsBlock accountId={account.id} />
             </>
           ),

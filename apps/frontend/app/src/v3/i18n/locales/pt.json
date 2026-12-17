@@ -4309,6 +4309,32 @@
       "chain": "Sequência desde {{month}} · meses: {{count}}",
       "live": "O saldo é recalculado a partir da despesa bruta registada. Os reembolsos não o repõem.",
       "missing": "Nenhum limite mensal anterior contribui para o saldo transitado."
+    },
+    "accountCashFunding": {
+      "title": "Financiamento de caixa registrado",
+      "scope": "Uma conta de ativos e uma moeda fiduciária. Apenas registros ativos; os ocultos automaticamente continuam incluídos. Sem conversão ou estimativa de saldo.",
+      "month": "Mês UTC",
+      "currency": "Moeda fiduciária",
+      "invalidMonth": "Escolha de janeiro de 1900 até o mês UTC atual.",
+      "chooseCurrency": "Escolha uma moeda fiduciária para consultar o financiamento registrado.",
+      "unavailable": "O financiamento registrado está indisponível. Tente novamente.",
+      "retry": "Tentar novamente",
+      "loading": "Lendo o financiamento registrado…",
+      "complete": "Financiamento registrado — completo",
+      "partial": "Financiamento classificado — incompleto",
+      "incomplete": "Alguns movimentos continuam sem resolução. Estes valores classificados não são totais nem um limite inferior.",
+      "measure": "Medida",
+      "amount": "Valor",
+      "incoming": "Entradas",
+      "outgoing": "Saídas",
+      "net": "Financiamento líquido",
+      "ownedTransferIncoming": "Transferências de contas próprias (incluídas)",
+      "ownedTransferOutgoing": "Transferências para contas próprias (incluídas)",
+      "fees": "Custos registrados",
+      "hidden": "Valor oculto",
+      "feeNote": "Os custos são separados das saídas de financiamento. Retenções sobre rendimentos são excluídas. Custos em outras moedas não são convertidos.",
+      "coverage": "Movimentos sem resolução: {{unresolved}}. Movimentos com custos em outra moeda: {{costs}}.",
+      "snapshot": "Retrato: {{at}}. Meses anteriores podem mudar após edições no registro."
     }
   }
 }

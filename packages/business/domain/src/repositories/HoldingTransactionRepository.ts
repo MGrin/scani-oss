@@ -5,6 +5,7 @@ import {
   AUTO_CATEGORY_SOURCES,
   Decimal,
   KINDS_OUTSIDE_CATEGORIES,
+  MAX_TRANSFER_REVIEW_PORTIONS,
   TRANSFER_REVIEW_CREATED_SOURCE,
   TRANSFER_REVIEW_SPLIT,
   type TransferReviewSplit,
@@ -31,6 +32,7 @@ import {
 import { alias, type PgColumn } from 'drizzle-orm/pg-core';
 import { Container, Service } from 'typedi';
 import type { LedgerKind } from '../engine/types';
+import { customTokenVisibleTo } from '../lib/custom-token-visibility';
 import { includedInTotalSql } from '../lib/holding-inclusion';
 import { ledgerOrderBy } from '../lib/ledger-order';
 import { PERSON_AUTHORED_SOURCES } from '../lib/person-authored-sources';
@@ -432,6 +434,160 @@ export function describeMergedRows(merges: readonly BulkUpsertMerge[]): string |
   );
 }
 
+export interface CashFundingMonthRead {
+  userId: string;
+  accountId: string;
+  currencyId: string;
+  window: {
+    fromInclusive: string;
+    monthEndExclusive: string;
+    effectiveTo: string;
+    effectiveToInclusive: boolean;
+  };
+  limit: number;
+}
+export interface CashFundingEvidenceRead {
+  userId: string;
+  keys: {
+    rowIds: string[];
+    groupIds: string[];
+    naturalKeys: { source: string; accountId: string; externalId: string }[];
+  };
+  seenIds: string[];
+  at: Date;
+  limit: number;
+}
+export interface CashFundingCandidate {
+  id: string;
+  holdingId: string;
+  accountId: string;
+  tokenId: string;
+  occurredAt: Date | string;
+  kind: string | null;
+  ledgerKind: string | null;
+  kindSubtype: string | null;
+  kindOrigin: string | null;
+  quantity: string | null;
+  source: string | null;
+  externalId: string | null;
+  groupId: string | null;
+  transferGroupId: string | null;
+  swapGroupId: string | null;
+  settlesTransactionId: string | null;
+  feeOf: string | null;
+  feeQuantity: string | null;
+  feeTokenId: string | null;
+  priceNative: string | null;
+  priceNativeTokenId: string | null;
+  transferReview: string | null;
+  transferReviewSource: string | null;
+  transferReviewSplit: unknown;
+  splitSumMatches: boolean;
+  invalidSplit: boolean;
+  invalidFact: boolean;
+  invalidFeeQuantity: boolean;
+  metadataIncome: string | null;
+  metadataFeeOf: string | null;
+  metadataSettles: string | null;
+  sourceMetadataOrigin: string | null;
+  included: boolean;
+}
+export type CashFundingEvidence = CashFundingCandidate;
+export interface CashFundingPart {
+  candidateId: string;
+  portion: string;
+  incoming: string;
+  outgoing: string;
+  ownedTransferIncoming: string;
+  ownedTransferOutgoing: string;
+  fees: string;
+}
+
+const cashColumn = (key: string) =>
+  sql`${sql.identifier('holding_transactions')}.${sql.identifier(key)}`;
+const cashText = (value: SQL) => sql`case when octet_length(${value})<=4096 then ${value} end`;
+const cashNumericValid = (value: SQL) =>
+  sql`case when octet_length(${value})<=4096 then ${value} ~ '^[+-]?([0-9]+([.][0-9]*)?|[.][0-9]+)([eE][+-]?[0-9]{1,3})?$' else false end`;
+const cashNumeric = (value: SQL) =>
+  sql`case when ${cashNumericValid(value)} then (${value})::numeric end`;
+function cashFundingProjection(): SQL {
+  const textFields = {
+    kind: 'kind',
+    ledgerKind: 'ledger_kind',
+    kindSubtype: 'kind_subtype',
+    kindOrigin: 'kind_origin',
+    source: 'source',
+    externalId: 'external_id',
+    transferReview: 'transfer_review',
+    transferReviewSource: 'transfer_review_source',
+    priceNative: 'price_native',
+  };
+  const idFields = {
+    id: 'id',
+    holdingId: 'holding_id',
+    tokenId: 'token_id',
+    groupId: 'group_id',
+    transferGroupId: 'transfer_group_id',
+    swapGroupId: 'swap_group_id',
+    settlesTransactionId: 'settles_transaction_id',
+    feeOf: 'fee_of',
+    feeTokenId: 'fee_token_id',
+    priceNativeTokenId: 'price_native_token_id',
+  };
+  const facts = {
+    ...LEDGER_METADATA_FACTS,
+    metadataSettles: sql`case when jsonb_typeof(holding_transactions.source_metadata->'settles')='string' then holding_transactions.source_metadata->>'settles' end`,
+    sourceMetadataOrigin: sql`case when jsonb_typeof(holding_transactions.source_metadata->'origin')='string' then holding_transactions.source_metadata->>'origin' end`,
+  };
+  const split = cashColumn('transfer_review_split');
+  const boundedSplit = sql`case when jsonb_typeof(${split})='array' then jsonb_array_length(${split}) between 2 and ${MAX_TRANSFER_REVIEW_PORTIONS} else false end`;
+  const pq = sql`p->>'quantity'`;
+  const normalized = sql`case when ${cashNumericValid(pq)} then trim_scale((${pq})::numeric)::text else ${cashText(pq)} end`;
+  const shape = sql`jsonb_build_object('decision',${cashText(sql`p->>'decision'`)},'quantity',${normalized})
+    ||case when p ? 'matchTransactionId' then jsonb_build_object('matchTransactionId',${cashText(sql`p->>'matchTransactionId'`)}) else '{}'::jsonb end
+    ||case when p ? 'destination' then jsonb_build_object('destination',jsonb_build_object('accountId',${cashText(sql`p->'destination'->>'accountId'`)},'holdingId',${cashText(sql`p->'destination'->>'holdingId'`)})) else '{}'::jsonb end`;
+  const splitSafe = sql`case when ${boundedSplit} then (select jsonb_agg(${shape}) from jsonb_array_elements(${split}) p) end`;
+  const splitSum = sql`case when ${boundedSplit} then coalesce((select bool_and(coalesce(${cashNumeric(pq)}>0,false)) and sum(${cashNumeric(pq)})=abs(${cashNumeric(cashColumn('quantity'))}) from jsonb_array_elements(${split}) p),false) else false end`;
+  const texts = [
+    ...Object.values(textFields).map(cashColumn),
+    cashColumn('quantity'),
+    cashColumn('fee_quantity'),
+    ...Object.values(facts),
+  ];
+  return sql`${sql.join(
+    [
+      ...Object.entries(textFields).map(
+        ([name, col]) => sql`${cashText(cashColumn(col))} as ${sql.identifier(name)}`
+      ),
+      ...Object.entries(idFields).map(
+        ([name, col]) => sql`${cashColumn(col)} as ${sql.identifier(name)}`
+      ),
+      ...Object.entries(facts).map(
+        ([name, value]) => sql`${cashText(value)} as ${sql.identifier(name)}`
+      ),
+      sql`holdings.account_id as "accountId"`,
+      sql`holding_transactions.occurred_at as "occurredAt"`,
+      sql`trim_scale(${cashNumeric(cashColumn('quantity'))})::text as quantity`,
+      sql`trim_scale(${cashNumeric(cashColumn('fee_quantity'))})::text as "feeQuantity"`,
+      sql`${splitSafe} as "transferReviewSplit"`,
+      sql`(holding_transactions.fee_quantity is not null and not coalesce(${cashNumericValid(cashColumn('fee_quantity'))},false)) as "invalidFeeQuantity"`,
+      sql`${splitSum} as "splitSumMatches"`,
+      sql`(${split} is not null and not ${boundedSplit}) as "invalidSplit"`,
+      sql`(${sql.join(
+        texts.map((v) => sql`coalesce(octet_length(${v})>4096,false)`),
+        sql` or `
+      )}) as "invalidFact"`,
+      sql`(${includedInTotalSql()} and not accounts.is_hidden and account_types.class='asset') as included`,
+    ],
+    sql`, `
+  )}`;
+}
+const cashFundingJoins = sql`from holding_transactions join holdings on holdings.id=holding_transactions.holding_id
+ join accounts on accounts.id=holdings.account_id join account_types on account_types.id=accounts.type_id
+ join tokens on tokens.id=holdings.token_id join token_types on token_types.id=tokens.type_id`;
+const cashFundingOwned = (userId: string) =>
+  sql`holding_transactions.user_id=${userId}::uuid and holdings.user_id=${userId}::uuid and accounts.user_id=${userId}::uuid and holding_transactions.token_id=holdings.token_id and ${customTokenVisibleTo(userId)}`;
+
 @Service()
 export class HoldingTransactionRepository extends BaseRepository<
   HoldingTransaction,
@@ -440,6 +596,93 @@ export class HoldingTransactionRepository extends BaseRepository<
   protected readonly table = schema.holdingTransactions;
   protected readonly tableName = 'holding_transactions';
   private readonly coverageRepository = Container.get(HoldingCoverageRepository);
+
+  async findCashFundingCandidates(
+    input: CashFundingMonthRead,
+    tx: DatabaseTransaction
+  ): Promise<CashFundingCandidate[]> {
+    if (!Number.isInteger(input.limit) || input.limit < 1 || input.limit > 16385)
+      throw new Error('Funding work limit exceeded.');
+    const w = input.window;
+    return (await tx.execute(sql`select ${cashFundingProjection()} ${cashFundingJoins}
+      where ${cashFundingOwned(input.userId)} and accounts.id=${input.accountId}::uuid and tokens.id=${input.currencyId}::uuid
+      and not accounts.is_hidden and account_types.class='asset' and token_types.code='fiat' and ${includedInTotalSql()}
+      and holding_transactions.occurred_at>=${w.fromInclusive}::timestamptz
+      and holding_transactions.occurred_at<${w.monthEndExclusive}::timestamptz
+      and (${w.effectiveToInclusive} and holding_transactions.occurred_at<=${w.effectiveTo}::timestamptz or not ${w.effectiveToInclusive} and holding_transactions.occurred_at<${w.effectiveTo}::timestamptz)
+      order by ${sql.join(ledgerOrderBy(), sql`, `)} limit ${input.limit}`)) as unknown as CashFundingCandidate[];
+  }
+
+  async findCashFundingEvidence(
+    input: CashFundingEvidenceRead,
+    tx: DatabaseTransaction
+  ): Promise<CashFundingEvidence[]> {
+    const ids = [...new Set(input.keys.rowIds)].filter((id) => !input.seenIds.includes(id));
+    const groups = [...new Set(input.keys.groupIds)];
+    const natural = input.keys.naturalKeys;
+    if (!ids.length && !groups.length && !natural.length) return [];
+    if (
+      ids.length + groups.length + natural.length > 16384 * MAX_TRANSFER_REVIEW_PORTIONS ||
+      input.seenIds.length > 16384 ||
+      !Number.isInteger(input.limit) ||
+      input.limit < 1 ||
+      input.limit > 16385
+    )
+      throw new Error('Funding work limit exceeded.');
+    if (
+      natural.some(
+        (k) =>
+          new TextEncoder().encode(k.source).length > 4096 ||
+          new TextEncoder().encode(k.externalId).length > 4096
+      )
+    )
+      throw new Error('Funding link unavailable.');
+    const found =
+      (await tx.execute(sql`with wanted_ids as materialized (select value::uuid id from jsonb_array_elements_text(${JSON.stringify(ids)}::jsonb)),
+      wanted_groups as materialized (select value::uuid id from jsonb_array_elements_text(${JSON.stringify(groups)}::jsonb)),
+      seen as materialized (select value::uuid id from jsonb_array_elements_text(${JSON.stringify(input.seenIds)}::jsonb)),
+      natural_keys as materialized (select * from jsonb_to_recordset(${JSON.stringify(natural)}::jsonb) k(source text,"accountId" uuid,"externalId" text))
+      select ${cashFundingProjection()} ${cashFundingJoins} where ${cashFundingOwned(input.userId)}
+      and holding_transactions.occurred_at<=${input.at.toISOString()}::timestamptz
+      and holding_transactions.id not in (select id from seen)
+      and (holding_transactions.id in (select id from wanted_ids)
+       or holding_transactions.group_id in (select id from wanted_groups)
+       or holding_transactions.transfer_group_id in (select id from wanted_groups)
+       or holding_transactions.swap_group_id in (select id from wanted_groups)
+       or holding_transactions.fee_of in (select id from wanted_groups)
+       or holding_transactions.settles_transaction_id in (select id from wanted_groups)
+       or ${cashText(sql`case when jsonb_typeof(holding_transactions.source_metadata->'feeOf')='string' then holding_transactions.source_metadata->>'feeOf' end`)} in (select id::text from wanted_groups)
+       or exists(select 1 from natural_keys k where k.source=holding_transactions.source and k."accountId"=accounts.id and k."externalId"=holding_transactions.external_id))
+      order by ${sql.join(ledgerOrderBy(), sql`, `)} limit ${input.limit}`)) as unknown as CashFundingEvidence[];
+    if (found.length >= input.limit) return found;
+    if (
+      ids.some(
+        (id) =>
+          !found.some(
+            (r) => r.id === id || [r.groupId, r.transferGroupId, r.swapGroupId].includes(id)
+          )
+      )
+    )
+      throw new Error('Funding link unavailable.');
+    return found;
+  }
+
+  async sumCashFundingParts(
+    parts: readonly CashFundingPart[],
+    tx: DatabaseTransaction
+  ): Promise<import('@scani/shared').CashFundingAmounts> {
+    if (
+      parts.length > 16384 * MAX_TRANSFER_REVIEW_PORTIONS ||
+      new Set(parts.map((p) => JSON.stringify([p.candidateId, p.portion]))).size !== parts.length
+    )
+      throw new Error('Invalid funding assignments.');
+    const [row] =
+      await tx.execute(sql`with parts as (select * from jsonb_to_recordset(${JSON.stringify(parts)}::jsonb) p(incoming numeric,outgoing numeric,"ownedTransferIncoming" numeric,"ownedTransferOutgoing" numeric,fees numeric))
+      select trim_scale(coalesce(sum(incoming),0))::text incoming, trim_scale(coalesce(sum(outgoing),0))::text outgoing,
+      trim_scale(coalesce(sum(incoming-outgoing),0))::text net, trim_scale(coalesce(sum("ownedTransferIncoming"),0))::text "ownedTransferIncoming",
+      trim_scale(coalesce(sum("ownedTransferOutgoing"),0))::text "ownedTransferOutgoing",trim_scale(coalesce(sum(fees),0))::text fees from parts`);
+    return row as unknown as import('@scani/shared').CashFundingAmounts;
+  }
 
   /** The rows already stored under `rows`' keys: what an upsert of each overwrites. */
   private async storedUnderKeys(

@@ -3851,6 +3851,32 @@
       "chain": "Rangkaian dari {{month}} · bulan: {{count}}",
       "live": "Sisa dihitung ulang dari pengeluaran bruto tercatat. Pengembalian dana tidak menambahkannya.",
       "missing": "Tidak ada batas bulanan sebelumnya yang menyumbang sisa masuk."
+    },
+    "accountCashFunding": {
+      "title": "Pendanaan tunai tercatat",
+      "scope": "Satu rekening aset dan satu mata uang fiat. Hanya catatan aktif; yang disembunyikan otomatis tetap disertakan. Tanpa konversi atau perkiraan saldo.",
+      "month": "Bulan UTC",
+      "currency": "Mata uang fiat",
+      "invalidMonth": "Pilih Januari 1900 hingga bulan UTC saat ini.",
+      "chooseCurrency": "Pilih mata uang fiat untuk membaca pendanaan tercatatnya.",
+      "unavailable": "Pendanaan tercatat tidak tersedia. Coba lagi.",
+      "retry": "Coba lagi",
+      "loading": "Membaca pendanaan tercatat…",
+      "complete": "Pendanaan tercatat — lengkap",
+      "partial": "Pendanaan terklasifikasi — belum lengkap",
+      "incomplete": "Sebagian pergerakan belum terselesaikan. Jumlah terklasifikasi ini bukan total atau batas bawah.",
+      "measure": "Ukuran",
+      "amount": "Jumlah",
+      "incoming": "Masuk",
+      "outgoing": "Keluar",
+      "net": "Pendanaan bersih",
+      "ownedTransferIncoming": "Transfer dari rekening sendiri (disertakan)",
+      "ownedTransferOutgoing": "Transfer ke rekening sendiri (disertakan)",
+      "fees": "Biaya tercatat",
+      "hidden": "Jumlah disembunyikan",
+      "feeNote": "Biaya terpisah dari pendanaan keluar. Potongan pendapatan tidak disertakan. Biaya dalam mata uang lain tidak dikonversi.",
+      "coverage": "Pergerakan belum terselesaikan: {{unresolved}}. Pergerakan dengan biaya mata uang lain: {{costs}}.",
+      "snapshot": "Cuplikan: {{at}}. Bulan sebelumnya dapat berubah setelah catatan diedit."
     }
   }
 }

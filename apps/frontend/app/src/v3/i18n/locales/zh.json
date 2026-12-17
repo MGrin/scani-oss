@@ -3851,6 +3851,32 @@
       "chain": "连续期间始于 {{month}} · 月数：{{count}}",
       "live": "转入金额根据已记录的总支出重新计算。退款不会补充此金额。",
       "missing": "没有上月额度提供转入金额。"
+    },
+    "accountCashFunding": {
+      "title": "已记录的现金资金流",
+      "scope": "一个资产账户和一种法定货币。仅计入有效记录；自动隐藏的记录仍计入。不换算，也不估算余额。",
+      "month": "UTC月份",
+      "currency": "法定货币",
+      "invalidMonth": "请选择1900年1月至当前UTC月份。",
+      "chooseCurrency": "选择法定货币以查看已记录的资金流。",
+      "unavailable": "无法读取已记录的资金流。请重试。",
+      "retry": "重试",
+      "loading": "正在读取已记录的资金流…",
+      "complete": "已记录的资金流 — 完整",
+      "partial": "已分类的资金流 — 不完整",
+      "incomplete": "部分变动尚未确定。这些已分类金额不是总额，也不是下限。",
+      "measure": "项目",
+      "amount": "金额",
+      "incoming": "流入",
+      "outgoing": "流出",
+      "net": "净资金流",
+      "ownedTransferIncoming": "自有账户转入（已包含）",
+      "ownedTransferOutgoing": "自有账户转出（已包含）",
+      "fees": "已记录的费用",
+      "hidden": "金额已隐藏",
+      "feeNote": "费用与资金流出分开显示。不包括收入代扣费用。其他货币的费用不换算。",
+      "coverage": "未确定的变动：{{unresolved}}。含其他货币费用的变动：{{costs}}。",
+      "snapshot": "快照时间：{{at}}。修改记录后，历史月份也可能变化。"
     }
   }
 }
