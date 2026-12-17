@@ -4,6 +4,7 @@ import {
   type AccountCashFundingInput,
   type AccountCashFundingReport,
   accountCashFundingReportSchema,
+  answerIsOwedFor,
   parseAccountCashFundingInput,
   TRANSFER_REVIEW_CREATED_SOURCE,
   type TransferReviewSplit,
@@ -14,6 +15,7 @@ import { drizzle } from 'drizzle-orm/postgres-js';
 import { Container, Service } from 'typedi';
 import { DRIFT_GROWTH_KIND } from '../../lib/balances/drift-rows';
 import { customTokenVisibleTo } from '../../lib/custom-token-visibility';
+import { INFLOW_KINDS } from '../../lib/transfer-matching';
 import {
   type CashFundingCandidate,
   type CashFundingPart,
@@ -339,6 +341,45 @@ export class AccountCashFundingService {
     const result = transferReviewSplitSchema.safeParse(r.transferReviewSplit);
     return result.success ? result.data : null;
   }
+  private splitArrival(source: Row, target: Row): boolean {
+    if (
+      !target.kind ||
+      !target.source ||
+      !(INFLOW_KINDS as readonly string[]).includes(target.kind) ||
+      target.quantity === null ||
+      target.quantity === '0' ||
+      target.quantity.startsWith('-') ||
+      target.tokenId !== source.tokenId ||
+      target.invalidFact ||
+      target.invalidSplit ||
+      target.invalidFeeQuantity ||
+      target.transferReview !== null ||
+      target.swapGroupId ||
+      target.settlesTransactionId ||
+      target.metadataSettles ||
+      target.feeOf ||
+      target.metadataFeeOf ||
+      target.source === TRANSFER_REVIEW_CREATED_SOURCE ||
+      (target.source === SYNC_CAPTURE_SOURCE && target.sourceMetadataOrigin === BALANCE_COPY_ORIGIN)
+    )
+      return false;
+    const mapped = legacyMapping(target)!;
+    if (mapped.excluded !== null) return false;
+    if (
+      (mapped.ledgerKind && target.ledgerKind && mapped.ledgerKind !== target.ledgerKind) ||
+      (mapped.kindSubtype && target.kindSubtype && mapped.kindSubtype !== target.kindSubtype) ||
+      (mapped.groupId && target.groupId && mapped.groupId !== target.groupId)
+    )
+      return false;
+    const kind = target.ledgerKind ?? mapped.ledgerKind;
+    if (kind !== 'inflow' && kind !== 'transfer_in') return false;
+    const sourceGroups = groups(source),
+      targetGroups = groups(target);
+    return (
+      (!sourceGroups.length && !targetGroups.length) ||
+      sourceGroups.some((id) => targetGroups.includes(id))
+    );
+  }
   private async authorizeDestinations(userId: string, rows: Row[], tx: DatabaseTransaction) {
     const targets = rows.flatMap((r) =>
       (this.split(r) ?? []).flatMap((p) => (p.destination ? [p.destination] : []))
@@ -387,6 +428,18 @@ export class AccountCashFundingService {
     )
       return unresolved('conflicting-facts');
     const kind = r.ledgerKind ?? (legacy.excluded === null ? legacy.ledgerKind : null);
+    if (
+      r.transferReview === 'split' &&
+      (!answerIsOwedFor(r.kind) ||
+        !r.quantity.startsWith('-') ||
+        (kind !== 'outflow' && kind !== 'transfer_out') ||
+        r.swapGroupId ||
+        r.settlesTransactionId ||
+        r.metadataSettles ||
+        r.feeOf ||
+        r.metadataFeeOf)
+    )
+      return unresolved('invalid-split');
     if (r.source === SYNC_CAPTURE_SOURCE && r.sourceMetadataOrigin === BALANCE_COPY_ORIGIN)
       return unresolved('imputed-movement');
     if (r.kind === 'opening_balance') return excluded('opening');
@@ -466,7 +519,12 @@ export class AccountCashFundingService {
         if (p.decision === 'untracked' || p.decision === 'left_control')
           add(p.quantity, true, false, String(i));
         else {
-          const account = p.destination?.accountId ?? all.get(p.matchTransactionId!)?.accountId;
+          const target = p.decision === 'paired' ? all.get(p.matchTransactionId!) : undefined;
+          if (p.decision === 'paired' && (!target || !this.splitArrival(r, target)))
+            return unresolved('invalid-split');
+          if (p.decision === 'internal' && p.destination?.holdingId === r.holdingId)
+            return unresolved('invalid-split');
+          const account = p.decision === 'internal' ? p.destination?.accountId : target?.accountId;
           if (!account) return unresolved('missing-link');
           if (account !== r.accountId) add(p.quantity, true, true, String(i));
         }
