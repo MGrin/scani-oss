@@ -14,7 +14,7 @@ const logger = createComponentLogger('processor:refresh-account-balance');
 // generation) has time to settle inside the window without the lock
 // expiring; short enough that a crashed worker's lock unblocks within a
 // reasonable retry budget.
-const REFRESH_LOCK_TTL_MS = 5 * 60 * 1000;
+const REFRESH_LOCK_TTL_MS = 10 * 60 * 1000;
 
 // Per-account balance refresh, queued by the user clicking "Refresh
 // balance" on a holding row. The shape mirrors HoldingPriceUpdate's:

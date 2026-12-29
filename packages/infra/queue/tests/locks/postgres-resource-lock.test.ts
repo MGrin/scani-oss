@@ -87,6 +87,25 @@ describe('PostgresResourceLock', () => {
     expect(taken.ok).toBe(true);
   });
 
+  test('a holder that outran its TTL does not free the next holder', async () => {
+    const key = `test:late-release:${crypto.randomUUID()}`;
+    const late = trackedLock();
+    const next = trackedLock();
+    const third = trackedLock();
+
+    const first = await late.acquire(key, 1);
+    if (!first.ok) throw new Error('expected to acquire a fresh key');
+    await Bun.sleep(50);
+    const second = await next.acquire(key, 30_000);
+    if (!second.ok) throw new Error('expected to take an expired key');
+
+    await first.release();
+    expect((await third.acquire(key, 30_000)).ok).toBe(false);
+
+    await second.release();
+    expect((await third.acquire(key, 30_000)).ok).toBe(true);
+  });
+
   test('throws when used before configure', async () => {
     const lock = new PostgresResourceLock();
     await expect(lock.acquire('key', 100)).rejects.toThrow(/not configured/);

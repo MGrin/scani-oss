@@ -293,6 +293,14 @@ export interface BalanceProvider extends ProviderBase {
   readonly absentFiatConfirmations?: number;
 
   /**
+   * How long the hourly sync waits for one `fetchBalances`, in milliseconds.
+   * Unset means its default of 30 seconds, which suits an API that answers at
+   * once. Set it for a source that builds a report before it can answer. The
+   * sync may allow less when earlier accounts in the same run were slow.
+   */
+  readonly balanceFetchTimeoutMs?: number;
+
+  /**
    * The current balance of assets the caller ALREADY KNOWS ABOUT, asked one by
    * one (SC-852).
    *

@@ -477,6 +477,64 @@ describe('SyncExchangeBalancesUseCase — the hourly exchange sync', () => {
   });
 });
 
+describe('a slow provider in the hourly exchange sync', () => {
+  test('is held to its own time limit', async () => {
+    const exchange = await institution();
+    const owner = await exchangeOwner(exchange);
+    Container.set(InstitutionRepository, {
+      findSyncableInstitutions: async () => [exchange],
+    } as unknown as InstitutionRepository);
+    stubInstitutionCode('zz-exchange');
+    stubCredentials({ apiKey: 'key' });
+    stubRegistry({
+      balanceFetchTimeoutMs: 20,
+      fetchBalances: async () => {
+        await Bun.sleep(300);
+        return [];
+      },
+    });
+
+    const result = await new SyncExchangeBalancesUseCase().execute();
+
+    expect(result.errors).toEqual([
+      expect.objectContaining({
+        accountId: owner.accountId,
+        error: `API timeout fetching ${exchange.name} holdings`,
+      }),
+    ]);
+  });
+
+  test("does not hold back the write of another institution's answer", async () => {
+    const quick = await institution();
+    const slow = await institution();
+    const quickOwner = await exchangeOwner(quick);
+    const slowOwner = await exchangeOwner(slow);
+    const coin = await token(fresh('QUICK'));
+    const held = await holding(quickOwner, {
+      tokenId: coin.id,
+      balance: '1',
+      source: EXCHANGE_TAG,
+    });
+    Container.set(InstitutionRepository, {
+      findSyncableInstitutions: async () => [quick, slow],
+    } as unknown as InstitutionRepository);
+    stubInstitutionCode('zz-exchange');
+    stubCredentials({ apiKey: 'key' });
+    let balanceWhileSlowIsRead: string | undefined;
+    stubRegistry({
+      fetchBalances: async (ctx: { userId?: string }) => {
+        if (ctx.userId !== slowOwner.userId) return [snapshot('Q', coin.symbol, '2')];
+        balanceWhileSlowIsRead = (await holdingRow(held.id)).balance;
+        return [];
+      },
+    });
+
+    await new SyncExchangeBalancesUseCase().execute();
+
+    expect(balanceWhileSlowIsRead).toBe('2');
+  });
+});
+
 describe('a key the exchange refuses (SC-1686)', () => {
   test('the refusal is recorded with the kind the provider gave it', async () => {
     const exchange = await institution();

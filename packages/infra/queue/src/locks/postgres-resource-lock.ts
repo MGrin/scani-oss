@@ -61,23 +61,32 @@ export class PostgresResourceLock extends ResourceLock {
     // lock: an upsert without it would let a second caller steal a live lock,
     // and `DO NOTHING` would return no row on the expired-but-present case and
     // report busy forever.
-    const { rows } = await pool.query<{ resource_key: string }>(
+    const { rows } = await pool.query<{ held_until: string }>(
       `INSERT INTO queue_resource_locks (resource_key, expires_at)
             VALUES ($1, now() + make_interval(secs => $2::double precision))
        ON CONFLICT (resource_key) DO UPDATE
               SET expires_at = EXCLUDED.expires_at
             WHERE queue_resource_locks.expires_at <= now()
-        RETURNING resource_key`,
+        RETURNING expires_at::text AS held_until`,
       [key, ttlMs / 1000]
     );
 
-    if (rows.length === 0) return { ok: false };
+    const [held] = rows;
+    if (!held) return { ok: false };
 
     return {
       ok: true,
       release: async () => {
         try {
-          await pool.query('DELETE FROM queue_resource_locks WHERE resource_key = $1', [key]);
+          // Only this holder's row. One that outran its TTL would otherwise
+          // free the lock of whoever took the key after it. The expiry names
+          // the holder, since a later one is always later; it stays text
+          // because a JS Date drops the microseconds.
+          await pool.query(
+            `DELETE FROM queue_resource_locks
+                   WHERE resource_key = $1 AND expires_at = $2::timestamptz`,
+            [key, held.held_until]
+          );
         } catch (err) {
           // Best-effort, exactly as the Redis version was: the row expires on
           // its own, so a failed release costs at most `ttlMs` of contention.

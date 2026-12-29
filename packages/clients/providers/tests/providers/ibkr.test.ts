@@ -573,7 +573,11 @@ describe('IbkrProvider — poll exhaustion', () => {
       }) as unknown as typeof fetch;
 
       try {
-        const error = await new IbkrProvider(passthroughLimiter(), noSleep)
+        let waitedMs = 0;
+        const provider = new IbkrProvider(passthroughLimiter(), async (ms) => {
+          waitedMs += ms;
+        });
+        const error = await provider
           .fetchBalances(ctx as never)
           .then(() => null)
           .catch((err: unknown) => err as ProviderError);
@@ -585,6 +589,10 @@ describe('IbkrProvider — poll exhaustion', () => {
           `IBKR report still generating after 24 retries (last: code ${code}: Statement generation in progress)`
         );
         expect(getStatementCalls).toBe(24);
+        // The hourly sync must outwait the poll, or it gives up on a report
+        // that is still being built.
+        expect(provider.balanceFetchTimeoutMs).toBeGreaterThan(waitedMs);
+        expect(waitedMs).toBe(24 * 12_000);
       } finally {
         globalThis.fetch = originalFetch;
       }

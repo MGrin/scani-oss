@@ -20,6 +20,7 @@
 import { db } from '@scani/db/connection';
 import * as schema from '@scani/db/schema';
 import { withTransaction } from '@scani/db/transaction';
+import { withDeadline } from '@scani/deadline';
 import { createComponentLogger } from '@scani/logging';
 import { ProviderError } from '@scani/providers/core/errors';
 import { ProviderRegistry } from '@scani/providers/core/registry';
@@ -45,6 +46,7 @@ import {
 } from '../services/transactions/AccountLedgerSync';
 import { ledgerSourceOf } from '../services/transactions/transaction-source';
 import { IdleUserSyncPolicy } from '../services/users/IdleUserSyncPolicy';
+import { BalanceFetchBudget } from './balance-fetch-budget';
 import { syncRefusalKind } from './sync-refusal-kind';
 
 const logger = createComponentLogger('use-case:sync-exchange-balances');
@@ -145,7 +147,7 @@ export class SyncExchangeBalancesUseCase {
     let holdingsRemoved = 0;
 
     try {
-      // STEP 1: Fetch ALL external data first (no DB connections held during API calls)
+      // STEP 1: Fetch an institution's data first (no transaction held during API calls)
 
       // Get token types (crypto for exchanges, fiat/stock for brokers like IBKR)
       const cryptoTokenType = await this.tokenTypeRepository.findByCode('crypto');
@@ -203,10 +205,13 @@ export class SyncExchangeBalancesUseCase {
         ledgerRead: LedgerRead;
       }
 
-      const allAccountHoldingsData: AccountHoldingsData[] = [];
+      const ledgerWrites: LedgerWrite[] = [];
+      const changedUsers = new ChangedHoldingUsers();
+      const fetchBudget = new BalanceFetchBudget();
 
       // Fetch data for all institutions and accounts
       for (const institution of exchangeInstitutions) {
+        const fetched: AccountHoldingsData[] = [];
         try {
           const institutionId = institution.id;
           const institutionName = institution.name;
@@ -379,22 +384,19 @@ export class SyncExchangeBalancesUseCase {
                 );
 
                 // Fetch current holdings from exchange (EXTERNAL API CALL)
-                // Timeout after 30 seconds to prevent hanging on unresponsive APIs.
+                // Bounded, so an unresponsive API cannot hang the run.
                 const ctx = makeProviderCtx({
                   institutionCode,
                   userId: userCredential.userId,
                   institutionId,
                   decryptedCredentials,
                 });
-                const snapshots = await Promise.race([
+                const fetchStartedAt = Date.now();
+                const snapshots = await withDeadline(
                   provider.fetchBalances(ctx),
-                  new Promise<HoldingSnapshot[]>((_, reject) =>
-                    setTimeout(
-                      () => reject(new Error(`API timeout fetching ${institutionName} holdings`)),
-                      30_000
-                    )
-                  ),
-                ]);
+                  fetchBudget.limitFor(provider.balanceFetchTimeoutMs),
+                  () => new Error(`API timeout fetching ${institutionName} holdings`)
+                ).finally(() => fetchBudget.spend(Date.now() - fetchStartedAt));
 
                 const fetchedAt = new Date();
                 // Balance first, then the ledger (SC-1665, Q-1).
@@ -403,7 +405,7 @@ export class SyncExchangeBalancesUseCase {
                   accountId: account.id,
                   source: ledgerSourceOf(institutionName, account.metadata),
                 });
-                allAccountHoldingsData.push({
+                fetched.push({
                   account,
                   userId: userCredential.userId,
                   institutionId,
@@ -492,96 +494,99 @@ export class SyncExchangeBalancesUseCase {
             'Failed to process institution'
           );
         }
-      }
 
-      const ledgerWrites: LedgerWrite[] = [];
-      // STEP 2: each account in its own transaction (A2 Task 16), so one that
-      // fails costs itself; in one transaction for all of them, a SQL error
-      // aborted every account after it (25P02).
-      const changedUsers = new ChangedHoldingUsers();
-      for (const accountData of allAccountHoldingsData) {
-        const { account, snapshots, ledgerRead } = accountData;
-        try {
-          const { result, ingested } = await withTransaction(
-            async (tx) => ({
-              ingested:
-                ledgerRead.kind === 'read'
-                  ? await this.ledgerSync.write(ledgerRead.fetched, tx)
-                  : null,
-              result: await this.holdingsSyncHelper.processSnapshotsForAccount({
-                userId: account.userId,
-                accountId: account.id,
-                inputSource: providerInputSource(accountData.institutionName),
-                snapshots,
-                exits: [],
-                fetchedAt: accountData.fetchedAt,
-                typeCodes,
-                holdingMatch: 'token-id',
-                staleStrategy: 'zero',
-                absentFiatConfirmations: accountData.absentFiatConfirmations,
-                sourceTag: EXCHANGE_BALANCE_SYNC_SOURCE,
-                respectHiddenForCounts: false,
-                unchangedCheckpoint: 'skip',
-                // Exchange sync auto-creates new tokens (a deposit on
-                // the exchange should appear in the user's portfolio).
-                // Only the wallet recurring sync is locked down.
-                updateOnly: false,
-                arrival: 'auto_discovered',
-                tx,
+        // STEP 2: each account in its own transaction (A2 Task 16), so one that
+        // fails costs itself; in one transaction for all of them, a SQL error
+        // aborted every account after it (25P02). Per institution, so a slow
+        // one does not leave the others' answers ageing unwritten.
+        for (const accountData of fetched) {
+          const { account, snapshots, ledgerRead } = accountData;
+          try {
+            const { result, ingested } = await withTransaction(
+              async (tx) => ({
+                ingested:
+                  ledgerRead.kind === 'read'
+                    ? await this.ledgerSync.write(ledgerRead.fetched, tx)
+                    : null,
+                result: await this.holdingsSyncHelper.processSnapshotsForAccount({
+                  userId: account.userId,
+                  accountId: account.id,
+                  inputSource: providerInputSource(accountData.institutionName),
+                  snapshots,
+                  exits: [],
+                  fetchedAt: accountData.fetchedAt,
+                  typeCodes,
+                  holdingMatch: 'token-id',
+                  staleStrategy: 'zero',
+                  absentFiatConfirmations: accountData.absentFiatConfirmations,
+                  sourceTag: EXCHANGE_BALANCE_SYNC_SOURCE,
+                  respectHiddenForCounts: false,
+                  unchangedCheckpoint: 'skip',
+                  // Exchange sync auto-creates new tokens (a deposit on
+                  // the exchange should appear in the user's portfolio).
+                  // Only the wallet recurring sync is locked down.
+                  updateOnly: false,
+                  arrival: 'auto_discovered',
+                  tx,
+                }),
               }),
-            }),
-            { name: 'syncExchangeBalances', timeout: 120000 }
-          );
-          if (ledgerRead.kind === 'read' && ingested) {
-            const ledger = await this.ledgerSync.finish(ledgerRead.fetched, ingested);
-            if (ledger.transactions > 0) {
-              ledgerWrites.push({ userId: account.userId, accountId: account.id, result: ledger });
+              { name: 'syncExchangeBalances', timeout: 120000 }
+            );
+            if (ledgerRead.kind === 'read' && ingested) {
+              const ledger = await this.ledgerSync.finish(ledgerRead.fetched, ingested);
+              if (ledger.transactions > 0) {
+                ledgerWrites.push({
+                  userId: account.userId,
+                  accountId: account.id,
+                  result: ledger,
+                });
+              }
             }
-          }
-          holdingsUpdated += result.updated;
-          holdingsCreated += result.created;
-          holdingsRemoved += result.removed;
-          changedUsers.record(account.userId, result);
+            holdingsUpdated += result.updated;
+            holdingsCreated += result.created;
+            holdingsRemoved += result.removed;
+            changedUsers.record(account.userId, result);
 
-          // Two claims, deliberately separate (SC-384). `lastSync` is when
-          // we reached the source; `balancesAsOf` is the moment the
-          // source's answer describes, and exists only when a provider
-          // told us they differ. For every live-balance venue that is
-          // never, and `withBalancesAsOf` clears the key rather than
-          // leaving yesterday's explanation attached to today's figures.
-          // Written once the balances have committed and outside their
-          // transaction, so the account row is never locked after the
-          // input an import locks after it (R68).
-          const updatedMetadata = {
-            ...withBalancesAsOf(account.metadata, deriveBalancesAsOf(snapshots)),
-            lastSync: new Date().toISOString(),
-          };
+            // Two claims, deliberately separate (SC-384). `lastSync` is when
+            // we reached the source; `balancesAsOf` is the moment the
+            // source's answer describes, and exists only when a provider
+            // told us they differ. For every live-balance venue that is
+            // never, and `withBalancesAsOf` clears the key rather than
+            // leaving yesterday's explanation attached to today's figures.
+            // Written once the balances have committed and outside their
+            // transaction, so the account row is never locked after the
+            // input an import locks after it (R68).
+            const updatedMetadata = {
+              ...withBalancesAsOf(account.metadata, deriveBalancesAsOf(snapshots)),
+              lastSync: new Date().toISOString(),
+            };
 
-          await db
-            .update(schema.accounts)
-            .set({
-              metadata: updatedMetadata,
-              updatedAt: new Date(),
-            })
-            .where(eq(schema.accounts.id, account.id));
+            await db
+              .update(schema.accounts)
+              .set({
+                metadata: updatedMetadata,
+                updatedAt: new Date(),
+              })
+              .where(eq(schema.accounts.id, account.id));
 
-          accountsSynced++;
-          logger.debug({ accountId: account.id }, 'Successfully synced account');
-        } catch (error) {
-          accountsFailed++;
-          logger.error(
-            {
+            accountsSynced++;
+            logger.debug({ accountId: account.id }, 'Successfully synced account');
+          } catch (error) {
+            accountsFailed++;
+            logger.error(
+              {
+                accountId: account.id,
+                error: error instanceof Error ? error.message : String(error),
+              },
+              'Failed to sync account'
+            );
+            errors.push({
               accountId: account.id,
+              accountName: account.name || 'Unknown',
+              institutionId: accountData.institutionId,
               error: error instanceof Error ? error.message : String(error),
-            },
-            'Failed to sync account'
-          );
-          errors.push({
-            accountId: account.id,
-            accountName: account.name || 'Unknown',
-            institutionId: accountData.institutionId,
-            error: error instanceof Error ? error.message : String(error),
-          });
+            });
+          }
         }
       }
 
