@@ -95,6 +95,10 @@ const STATEMENT_REUSE_MS = 10 * 60 * 1000;
 // server-side. 60s gives the call time to ride out the slow path
 // without timing out from our side.
 const FLEX_REQUEST_TIMEOUT_MS = 60_000;
+// Every wait above plus one slow request, about 6.6 minutes, so a report that
+// never comes fails with IBKR's own reason and not with the caller's limit.
+const BALANCE_FETCH_TIMEOUT_MS =
+  MAX_SEND_RETRIES * SEND_DELAY_MS + MAX_FETCH_RETRIES * FETCH_DELAY_MS + FLEX_REQUEST_TIMEOUT_MS;
 const logger = createComponentLogger('provider:ibkr');
 // IBKR returns these "report not ready yet" error codes during the
 // generation window. Both want the same retry-with-delay treatment;
@@ -874,6 +878,8 @@ export class IbkrProvider
    *  held. A present-at-zero row is reported as 0 (`parseCashBalances`); an
    *  absence zeroes only after three consecutive statements. */
   readonly absentFiatConfirmations = 3;
+
+  readonly balanceFetchTimeoutMs = BALANCE_FETCH_TIMEOUT_MS;
 
   canFetchBalances(c: string): boolean {
     return c === IBKR_INSTITUTION_CODE;
