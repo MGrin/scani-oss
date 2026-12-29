@@ -36,14 +36,21 @@ interface LedgerRowsWritten {
  */
 export async function afterLedgerRows(
   job: { userId: string; accountId: string; source: string },
-  result: LedgerRowsWritten
+  result: LedgerRowsWritten,
+  readBy: 'import' | 'balance-sync' = 'import'
 ): Promise<void> {
   // If the ingester actually produced rows, enqueue a per-user history
   // backfill under one stable id. A trigger while a rebuild is waiting joins
   // it and widens it; one while a rebuild runs queues a single follow-up. A
   // 5-minute bucket id made every hourly sync during a ~18-minute run a new
   // job, so rebuilds ran back to back (SC-1725).
-  if (result.transactions > 0) {
+  //
+  // A balance sync re-reads an overlap of rows already stored, and counts them
+  // in `transactions`. Unchanged, they leave every past day as it was, so they
+  // queue nothing: IBKR's 48-hour overlap rebuilt a history every hour. An
+  // import still rebuilds, since a retry finds its first attempt's rows stored.
+  const historyChanged = readBy === 'import' || result.earliestWrittenAt !== null;
+  if (result.transactions > 0 && historyChanged) {
     const snapshotWindow = await computeLookbackDays(job.userId);
     const lookbackDays = widenToEarliestWrite(snapshotWindow, result.earliestWrittenAt);
     try {
@@ -76,7 +83,9 @@ export async function afterLedgerRows(
       });
       noteOnResult(result, `Backfill enqueue failed: ${message}`);
     }
+  }
 
+  if (result.transactions > 0) {
     emitEntityChange({
       entityType: 'holding',
       operationType: 'sync',

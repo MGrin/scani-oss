@@ -20,7 +20,9 @@ class TestableProcessor extends ExchangeBalancesProcessor {
   }
 }
 
-function syncWriting(ledgerWrites: Array<{ userId: string; accountId: string }>) {
+function syncWriting(
+  ledgerWrites: Array<{ userId: string; accountId: string; earliestWrittenAt?: null }>
+) {
   const queued: string[] = [];
   const reconciled: string[] = [];
   Container.set(SyncExchangeBalancesUseCase, {
@@ -31,12 +33,12 @@ function syncWriting(ledgerWrites: Array<{ userId: string; accountId: string }>)
       holdingsUpdated: 0,
       holdingsRemoved: 0,
       errors: [],
-      ledgerWrites: ledgerWrites.map((w) => ({
+      ledgerWrites: ledgerWrites.map(({ earliestWrittenAt, ...w }) => ({
         ...w,
         result: {
           source: 'kraken-api',
           transactions: 2,
-          earliestWrittenAt: new Date().toISOString(),
+          earliestWrittenAt: earliestWrittenAt === null ? null : new Date().toISOString(),
           warnings: [],
           warningDetails: [],
         },
@@ -78,6 +80,16 @@ describe('ExchangeBalancesProcessor follows each ledger write', () => {
     ]);
     await run();
     expect(queued.sort()).toEqual(['user-1', 'user-2']);
+    expect(reconciled.sort()).toEqual(['user-1', 'user-2']);
+  });
+
+  test('rows re-read as already stored queue no rebuild, and still match bills', async () => {
+    const { run, queued, reconciled } = syncWriting([
+      { userId: 'user-1', accountId: 'acct-1', earliestWrittenAt: null },
+      { userId: 'user-2', accountId: 'acct-2' },
+    ]);
+    await run();
+    expect(queued).toEqual(['user-2']);
     expect(reconciled.sort()).toEqual(['user-1', 'user-2']);
   });
 
