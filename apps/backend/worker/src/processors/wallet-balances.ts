@@ -35,7 +35,8 @@ export class WalletBalancesProcessor extends ScheduledJobProcessor {
       for (const write of result.ledgerWrites) {
         await afterLedgerRows(
           { userId: write.userId, accountId: write.accountId, source: write.result.source },
-          write.result
+          write.result,
+          'balance-sync'
         );
       }
       if (result.errors.length > 0) {

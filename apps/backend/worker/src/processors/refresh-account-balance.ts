@@ -53,7 +53,8 @@ export class RefreshAccountBalanceProcessor extends UserJobProcessor<
       if (result.ledger) {
         await afterLedgerRows(
           { userId: data.userId, accountId: result.accountId, source: result.ledger.source },
-          result.ledger
+          result.ledger,
+          'balance-sync'
         );
       }
 
