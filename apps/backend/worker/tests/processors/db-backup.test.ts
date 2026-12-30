@@ -81,15 +81,17 @@ function harness(opts: { bucket?: string; corruptOnRead?: boolean } = {}) {
   const written: Written[] = [];
 
   Container.set(StorageService, {
-    write: async (key: string, bytes: Uint8Array, contentType: string, o?: { bucket?: string }) => {
-      written.push({ key, bytes, contentType, bucket: o?.bucket });
+    writeFile: async (key: string, path: string, contentType: string, o?: { bucket?: string }) => {
+      written.push({ key, bytes: readFileSync(path), contentType, bucket: o?.bucket });
     },
-    read: async (key: string) => {
+    digest: async (key: string) => {
       const found = written.find((w) => w.key === key);
       if (!found) throw new Error(`stub storage: no object at ${key}`);
-      return opts.corruptOnRead
-        ? Buffer.from('not what was written at all')
-        : Buffer.from(found.bytes);
+      const bytes = opts.corruptOnRead ? Buffer.from('not what was written at all') : found.bytes;
+      return {
+        bytes: bytes.byteLength,
+        sha256: createHash('sha256').update(bytes).digest('hex'),
+      };
     },
   } as unknown as StorageService);
 

@@ -23,15 +23,6 @@ function dumpKey(now: Date): string {
     .replace(/\.\d{3}/, '')}.dump`;
 }
 
-// The dump is buffered in memory to hand to the uploader, on a 1024 MB
-// machine that is also running every other job. A dump larger than this would
-// OOM the worker — taking pricing, imports and the reconcilers down with it —
-// so it refuses instead. The bucket held ~85 MB across 18 dumps and grows
-// ~0.3 MB per dump (scripts/backup-db.sh, measured 2026-08-15), so this is
-// years away; when it arrives the fix is to stream `Bun.file(path)` straight
-// into the S3 client rather than to raise the number.
-const MAX_BUFFERED_BYTES = 128 * 1024 * 1024;
-
 // pg_dump writes the archive here first rather than through a pipe: a custom-
 // format archive has to be re-read to be verified, and `pg_restore --list` on
 // a file is the cheapest proof there is that the bytes are restorable.
@@ -83,13 +74,13 @@ export class DbBackupProcessor extends ScheduledJobProcessor {
       const bytes = await this.dump(databaseUrl, path);
       const entries = await this.countTableData(path);
       const uploadedAt = Date.now();
-      const sha256 = await this.upload(bucket, key, bytes);
+      const sha256 = await this.upload(bucket, key, path);
 
       logger.info(
         {
           key,
           bucket,
-          bytes: bytes.byteLength,
+          bytes,
           tableDataEntries: entries,
           sha256,
           dumpMs: uploadedAt - startedAt,
@@ -104,8 +95,8 @@ export class DbBackupProcessor extends ScheduledJobProcessor {
     }
   }
 
-  /** `pg_dump` to `path`, returning the archive bytes. */
-  private async dump(databaseUrl: string, path: string): Promise<Uint8Array> {
+  /** `pg_dump` to `path`, returning the archive's size. */
+  private async dump(databaseUrl: string, path: string): Promise<number> {
     // Same flags as `.github/workflows/backup-db.yaml` and
     // `scripts/backup-db.sh`, so the three producers' artefacts stay
     // interchangeable — a restore drill run against one has to mean something
@@ -146,19 +137,11 @@ export class DbBackupProcessor extends ScheduledJobProcessor {
       throw new Error(`db-backup: pg_dump exited ${code}: ${stderr.trim() || '(no stderr)'}`);
     }
 
-    const file = Bun.file(path);
-    const size = file.size;
+    const size = Bun.file(path).size;
     if (size === 0) {
       throw new Error('db-backup: pg_dump exited 0 and wrote an empty archive');
     }
-    if (size > MAX_BUFFERED_BYTES) {
-      throw new Error(
-        `db-backup: archive is ${size} bytes, over the ${MAX_BUFFERED_BYTES}-byte ceiling this ` +
-          'job buffers in memory. Stream it instead of raising the ceiling — the worker has 1024 MB ' +
-          'and every other job shares it.'
-      );
-    }
-    return new Uint8Array(await file.arrayBuffer());
+    return size;
   }
 
   /**
@@ -200,20 +183,32 @@ export class DbBackupProcessor extends ScheduledJobProcessor {
    * does not say the object is in the bucket, and it is the object that has to
    * be there on the day somebody needs it. Comparing the digest rather than
    * the size, because two dumps of a growing database can share a length.
+   *
+   * Neither side is held in memory: the worker has 1024 MB and every other
+   * job shares it, while the dump grows with the database.
    */
-  private async upload(bucket: string, key: string, bytes: Uint8Array): Promise<string> {
+  private async upload(bucket: string, key: string, path: string): Promise<string> {
     const storage = Container.get(StorageService);
-    await storage.write(key, bytes, 'application/octet-stream', { bucket });
+    await storage.writeFile(key, path, 'application/octet-stream', { bucket });
 
-    const back = await storage.read(key, { bucket });
-    const local = createHash('sha256').update(bytes).digest('hex');
-    const remote = createHash('sha256').update(back).digest('hex');
-    if (back.byteLength !== bytes.byteLength || local !== remote) {
+    const local = await fileDigest(path);
+    const remote = await storage.digest(key, { bucket });
+    if (remote.bytes !== local.bytes || remote.sha256 !== local.sha256) {
       throw new Error(
         `db-backup: read-back of ${key} does not match the dump — ` +
-          `${back.byteLength} bytes/${remote} in the bucket, ${bytes.byteLength}/${local} locally`
+          `${remote.bytes} bytes/${remote.sha256} in the bucket, ${local.bytes}/${local.sha256} locally`
       );
     }
-    return local;
+    return local.sha256;
   }
+}
+
+async function fileDigest(path: string): Promise<{ bytes: number; sha256: string }> {
+  const hash = createHash('sha256');
+  let bytes = 0;
+  for await (const chunk of Bun.file(path).stream()) {
+    hash.update(chunk);
+    bytes += chunk.byteLength;
+  }
+  return { bytes, sha256: hash.digest('hex') };
 }
