@@ -25,7 +25,7 @@ afterEach(() => {
 });
 
 describe('CoinGecko 429s are counted (SC-1602)', () => {
-  test('every 429 attempt is reported, by tier and endpoint, retried ones included', async () => {
+  test('a final public refusal is reported once, by tier and endpoint', async () => {
     const capture = spyOn(sentry, 'captureWarning').mockImplementation(() => {});
     answer(429, 429, 429);
     try {
@@ -33,7 +33,7 @@ describe('CoinGecko 429s are counted (SC-1602)', () => {
         baseCurrency: usd,
       });
       expect(quote).toBeNull();
-      expect(capture).toHaveBeenCalledTimes(3);
+      expect(capture).toHaveBeenCalledTimes(1);
       expect(capture).toHaveBeenCalledWith(
         'CoinGecko 429',
         { provider: 'coingecko', endpoint: 'simple_price', tier: 'public' },
@@ -57,7 +57,19 @@ describe('CoinGecko 429s are counted (SC-1602)', () => {
       capture.mockRestore();
     }
   });
-  test('a 429 a retry cleared is counted once, returns the price, and records no refusal', async () => {
+  test('a keyed refusal is reported even if the retry succeeds', async () => {
+    const capture = spyOn(sentry, 'captureWarning').mockImplementation(() => {});
+    answer(429, 200);
+    try {
+      const provider = new CoinGeckoProvider(limiter, { apiKey: 'k', penaltyMs: 10 });
+      await provider.fetchCurrentPrice(btc, { baseCurrency: usd });
+      expect(capture).toHaveBeenCalledTimes(1);
+    } finally {
+      capture.mockRestore();
+    }
+  });
+
+  test('a recovered public 429 returns the price without a warning or refusal', async () => {
     const capture = spyOn(sentry, 'captureWarning').mockImplementation(() => {});
     const before = lastRefusal('coingecko');
     answer(429, 200);
@@ -66,7 +78,7 @@ describe('CoinGecko 429s are counted (SC-1602)', () => {
         baseCurrency: usd,
       });
       expect(quote?.price).toBe('1');
-      expect(capture).toHaveBeenCalledTimes(1);
+      expect(capture).not.toHaveBeenCalled();
       expect(lastRefusal('coingecko')).toBe(before);
     } finally {
       capture.mockRestore();
@@ -118,7 +130,7 @@ describe('CoinGecko is left alone after a 429 (SC-1706)', () => {
       await Bun.sleep(20);
       const second = p.fetchCurrentPrice(btc, { baseCurrency: usd });
       await Promise.all([first, second]);
-      expect(capture).toHaveBeenCalledTimes(1);
+      expect(capture).not.toHaveBeenCalled();
       for (const t of at.slice(1)) expect(t - (at[0] ?? 0)).toBeGreaterThanOrEqual(PENALTY_MS - 20);
     } finally {
       capture.mockRestore();
@@ -148,7 +160,7 @@ describe('CoinGecko is left alone after a 429 (SC-1706)', () => {
         p.fetchCurrentPrice(btc, { baseCurrency: usd }),
         p.fetchCurrentPrice(btc, { baseCurrency: usd }),
       ]);
-      expect(capture).toHaveBeenCalledTimes(1);
+      expect(capture).not.toHaveBeenCalled();
       for (const t of at.slice(1)) expect(t - (at[0] ?? 0)).toBeGreaterThanOrEqual(PENALTY_MS - 20);
     } finally {
       capture.mockRestore();
