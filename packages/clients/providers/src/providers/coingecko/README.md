@@ -47,9 +47,12 @@ map of the ~50 most-traded symbols → CoinGecko ids).
 ## Error taxonomy
 
 The provider doesn't extend `BaseHmacCexProvider`, so it owns its own
-error mapping. A 429, a 5xx or a network error is retried twice, 1 s and
-2 s apart, and every attempt takes its own limiter slot (SC-1706). After
-retries:
+error mapping. Background requests retry twice. A 429 pauses requests for
+`Retry-After` (default one minute); 5xx and network errors wait 1 s then 2 s.
+Every attempt takes its own limiter slot (SC-1706). The shared public quota
+can temporarily refuse a request that succeeds after the pause. Those retries
+stay in debug logs: only a final 429 goes to Sentry. With a key, every 429
+still goes to Sentry. After retries:
 
 - 401/403 → bubbles up as `Error` (treat as misconfigured `COINGECKO_API_KEY`).
 - 404 on `/coins/{id}/history` → returns `null` (no quote at that date).

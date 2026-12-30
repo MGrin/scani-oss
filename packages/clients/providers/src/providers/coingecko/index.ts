@@ -525,10 +525,7 @@ export class CoinGeckoProvider implements HistoricalPriceProvider, TokenIdentity
   }
 
   /**
-   * Every CoinGecko request, through the shared limiter. Each 429 CoinGecko
-   * sends is counted in Sentry, one issue per tier, retried attempts included,
-   * because production runs keyless on the public tier, the one place a
-   * per-minute cap bites, and nothing else saw it (SC-1602).
+   * Every CoinGecko request, through the shared limiter.
    *
    * Every attempt takes its own slot (SC-1706). Retried inside one slot, a
    * refused request went out again 1 s and 3 s later, which no per-minute cap
@@ -547,8 +544,12 @@ export class CoinGeckoProvider implements HistoricalPriceProvider, TokenIdentity
     lane: 'background' | 'interactive' = 'background'
   ): Promise<Response> {
     const tier = this.opts.apiKey ? 'pro' : 'public';
-    const onResponse = (attempt: Response) => {
-      if (attempt.status !== 429) return;
+    const onResponse = (response: Response, last: boolean) => {
+      if (response.status !== 429) return;
+      if (tier === 'public' && !last) {
+        this.logger.debug({ endpoint, tier }, 'CoinGecko rate limited; waiting to retry');
+        return;
+      }
       this.logger.warn({ endpoint, tier }, 'CoinGecko 429');
       captureWarning('CoinGecko 429', { provider: 'coingecko', endpoint, tier }, [
         'coingecko-429',
@@ -569,7 +570,9 @@ export class CoinGeckoProvider implements HistoricalPriceProvider, TokenIdentity
         response = await this.slot(lane, () =>
           this.pausedUntil > Date.now()
             ? Promise.resolve(null)
-            : fetchWithTimeout(url, { headers: this.headers() }, timeoutMs, 0, onResponse)
+            : fetchWithTimeout(url, { headers: this.headers() }, timeoutMs, 0, (result) =>
+                onResponse(result, last)
+              )
         );
       } catch (error) {
         if (last || !(error instanceof Error) || !isRetryableError(error)) throw error;
@@ -585,7 +588,7 @@ export class CoinGeckoProvider implements HistoricalPriceProvider, TokenIdentity
       const retryable = response.status === 429 || response.status >= 500;
       if (!retryable || last) {
         // Only a 429 no retry cleared: that is a price not fetched, and what
-        // the quarter-hour run backs off for. Sentry above counts every attempt.
+        // the quarter-hour run backs off for.
         if (response.status === 429) recordRefusal('coingecko');
         return response;
       }
