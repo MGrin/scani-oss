@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { urlSchema } from '@scani/config';
 import { AwsV4Signer } from 'aws4fetch';
 import { S3Client } from 'bun';
@@ -44,6 +45,7 @@ function bucketOpt(opts?: BucketOverride): { bucket: string } | undefined {
 }
 
 const TEMP_PREFIX = 'temp/';
+const UPLOAD_PART_BYTES = 8 * 1024 * 1024;
 const DEFAULT_REGION = 'auto';
 const DEFAULT_UPLOAD_TTL_SECONDS = 15 * 60;
 const DEFAULT_DOWNLOAD_TTL_SECONDS = 5 * 60;
@@ -285,6 +287,49 @@ export class StorageService {
   ): Promise<void> {
     assertSafeKey(key, 'write key');
     await this.serverClient().file(key, bucketOpt(opts)).write(bytes, { type: contentType });
+  }
+
+  /**
+   * Store a local file without holding it in memory, for objects that grow
+   * without a bound such as the database dump.
+   *
+   * One part is read and flushed at a time. `S3File.write(Bun.file(path))`
+   * reads ahead of the network: measured on Bun 1.4.2, a 160 MB file took
+   * 251 MB of extra memory that way and 58 MB this way.
+   */
+  async writeFile(
+    key: string,
+    path: string,
+    contentType: string,
+    opts?: BucketOverride
+  ): Promise<void> {
+    assertSafeKey(key, 'write key');
+    const source = Bun.file(path);
+    const writer = this.serverClient()
+      .file(key, bucketOpt(opts))
+      .writer({ type: contentType, partSize: UPLOAD_PART_BYTES, queueSize: 1, retry: 3 });
+    try {
+      for (let offset = 0; offset < source.size; offset += UPLOAD_PART_BYTES) {
+        writer.write(await source.slice(offset, offset + UPLOAD_PART_BYTES).arrayBuffer());
+        await writer.flush();
+      }
+    } catch (err) {
+      const failure = err instanceof Error ? err : new Error(String(err));
+      await Promise.resolve(writer.end(failure)).catch(() => undefined);
+      throw failure;
+    }
+    await writer.end();
+  }
+
+  /** Size and sha256 of a stored object, read through without holding it in memory. */
+  async digest(key: string, opts?: BucketOverride): Promise<{ bytes: number; sha256: string }> {
+    const hash = createHash('sha256');
+    let bytes = 0;
+    for await (const chunk of this.serverClient().file(key, bucketOpt(opts)).stream()) {
+      hash.update(chunk);
+      bytes += chunk.byteLength;
+    }
+    return { bytes, sha256: hash.digest('hex') };
   }
 
   /**
