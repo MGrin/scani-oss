@@ -297,6 +297,29 @@ describe('IDOR — payments router', () => {
   });
 });
 
+describe('payments router — an ended payment', () => {
+  for (const action of ['pause', 'resume'] as const) {
+    test(`${action} answers CONFLICT with the next step, and writes nothing`, async () => {
+      let updateCalled = false;
+      Container.set(PaymentRepository, {
+        findByIdAndUser: async () => ({ id: PAYMENT_ID, status: 'ended' }),
+        update: async () => {
+          updateCalled = true;
+          return undefined;
+        },
+      } as unknown as PaymentRepository);
+      Container.set(PaymentService, new PaymentService());
+
+      const caller = makeAuthedCaller(fakeUser(ATTACKER_ID));
+      await expect(caller.payments[action]({ paymentId: PAYMENT_ID })).rejects.toMatchObject({
+        code: 'CONFLICT',
+        message: 'This payment has ended. Bring it back first.',
+      });
+      expect(updateCalled).toBe(false);
+    });
+  }
+});
+
 describe('IDOR — vendors router', () => {
   test('create derives the owner from ctx.userId, never from a client-supplied field', async () => {
     const receivedUserIds: Array<string | null> = [];

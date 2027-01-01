@@ -24,6 +24,7 @@ import type { Payment, PaymentOccurrence } from '@scani/db/schema';
 import { withTransaction } from '@scani/db/transaction';
 import { PaymentOccurrenceRepository, PaymentRepository } from '@scani/domain/repositories';
 import {
+  PaymentEndedError,
   PaymentForecastService,
   PaymentHasSettledOccurrencesError,
   PaymentService,
@@ -155,6 +156,21 @@ function horizonDateString(days: number): string {
  * returning `Date` because that is what it means; the conversion belongs at the
  * wire, once.
  */
+
+/** Without this the refusal reaches the client as an internal error. */
+async function refuseEnded<T>(action: () => Promise<T>): Promise<T> {
+  try {
+    return await action();
+  } catch (error) {
+    if (error instanceof PaymentEndedError) {
+      throw new TRPCError({
+        code: 'CONFLICT',
+        message: 'This payment has ended. Bring it back first.',
+      });
+    }
+    throw error;
+  }
+}
 
 export const paymentsRouter = router({
   groupAssignments: protectedProcedure.query(({ ctx }) =>
@@ -317,7 +333,9 @@ export const paymentsRouter = router({
   pause: protectedProcedure
     .input(strictInput(z.object({ paymentId: z.string().uuid() })))
     .mutation(async ({ ctx, input }) => {
-      const updated = await Container.get(PaymentService).pause(ctx.userId, input.paymentId);
+      const updated = await refuseEnded(() =>
+        Container.get(PaymentService).pause(ctx.userId, input.paymentId)
+      );
       return serializePayment(updated);
     }),
 
@@ -326,12 +344,26 @@ export const paymentsRouter = router({
    * schedule — the short version is that the anchor never moves, the due
    * dates the pause covered are recorded as `skipped`, and nothing lands
    * overdue. Resuming an active payment is a no-op; an `ended` one is
-   * refused, since reviving it is a different operation.
+   * refused, since that is what `bringBack` is for.
    */
   resume: protectedProcedure
     .input(strictInput(z.object({ paymentId: z.string().uuid() })))
     .mutation(async ({ ctx, input }) => {
-      const updated = await Container.get(PaymentService).resume(ctx.userId, input.paymentId);
+      const updated = await refuseEnded(() =>
+        Container.get(PaymentService).resume(ctx.userId, input.paymentId)
+      );
+      return serializePayment(updated);
+    }),
+
+  /**
+   * Undo an end. The end date goes, future due dates return, and the dates
+   * that passed meanwhile are recorded as `skipped` — see
+   * `PaymentService.bringBack`. A payment that has not ended is a no-op.
+   */
+  bringBack: protectedProcedure
+    .input(strictInput(z.object({ paymentId: z.string().uuid() })))
+    .mutation(async ({ ctx, input }) => {
+      const updated = await Container.get(PaymentService).bringBack(ctx.userId, input.paymentId);
       return serializePayment(updated);
     }),
 

@@ -2179,6 +2179,14 @@
         "searchLabel": "Buscar el beneficiario duplicado",
         "searchPlaceholder": "Buscar beneficiarios"
       },
+      "bringBack": {
+        "trigger": "Reactivar",
+        "confirm": "Reactivar este pago",
+        "done": "Pago reactivado",
+        "pending": "Reactivando el pago",
+        "consequence": "El calendario original vuelve a estar en marcha, sin fecha de fin. Los vencimientos que pasaron mientras estaba finalizado se registran como omitidos, no como en retraso.",
+        "consequenceSince": "El calendario original vuelve a estar en marcha, sin fecha de fin. Los vencimientos posteriores al {{date}} que ya han pasado se registran como omitidos, no como en retraso. Lo que quedó pendiente hasta el {{date}} vuelve a estar pendiente."
+      },
       "endPayment": {
         "base": "Finaliza {{vendor}} el {{date}}. Deja de aparecer en Próximos, y su historial de liquidaciones y omisiones se conserva.",
         "checking": "Comprobando cuántos vencimientos planificados elimina esto…",
@@ -2186,9 +2194,9 @@
         "ended": "Pago finalizado",
         "ending": "Finalizando el pago",
         "noneRemoved": "No hay ningún vencimiento planificado posterior a esa fecha que eliminar.",
-        "removed_many": "Se eliminan {{count}} vencimientos planificados posteriores a esa fecha. Esta acción no se puede deshacer — Scani no sabe reactivar un pago finalizado.",
-        "removed_one": "Se elimina {{count}} vencimiento planificado posterior a esa fecha. Esta acción no se puede deshacer — Scani no sabe reactivar un pago finalizado.",
-        "removed_other": "Se eliminan {{count}} vencimientos planificados posteriores a esa fecha. Esta acción no se puede deshacer — Scani no sabe reactivar un pago finalizado.",
+        "removed_many": "Se eliminan {{count}} vencimientos planificados posteriores a esa fecha. Puedes reactivar el pago más adelante, pero sin los cambios que hayas hecho en un vencimiento concreto.",
+        "removed_one": "Se elimina {{count}} vencimiento planificado posterior a esa fecha. Puedes reactivar el pago más adelante, pero sin los cambios que hayas hecho en un vencimiento concreto.",
+        "removed_other": "Se eliminan {{count}} vencimientos planificados posteriores a esa fecha. Puedes reactivar el pago más adelante, pero sin los cambios que hayas hecho en un vencimiento concreto.",
         "trigger": "Finalizar"
       },
       "expectedIncome": {

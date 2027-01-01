@@ -123,6 +123,21 @@ export class PaymentHasSettledOccurrencesError extends Error {
   }
 }
 
+/**
+ * Raised when an ended payment is paused or resumed.
+ *
+ * Both act on a schedule that is still running or merely interrupted. An
+ * ended one has an end date and has lost its later due dates, so flipping its
+ * status alone would leave it active with no future; `bringBack` is the
+ * operation that restores all three.
+ */
+export class PaymentEndedError extends Error {
+  constructor(paymentId: string, action: 'paused' | 'resumed') {
+    super(`Payment ${paymentId} has ended and cannot be ${action}`);
+    this.name = 'PaymentEndedError';
+  }
+}
+
 export interface UpdatePaymentInput {
   groupIds?: string[];
   vendorId?: string;
@@ -453,6 +468,7 @@ export class PaymentService {
     // Re-pausing must not move the window: the first pause is still the
     // one the elapsed due dates fell inside.
     if (existing.status === 'paused') return existing;
+    if (existing.status === 'ended') throw new PaymentEndedError(paymentId, 'paused');
 
     const updated = await this.paymentRepository.update(
       paymentId,
@@ -494,9 +510,8 @@ export class PaymentService {
    * outside the window and were never part of the pause decision.
    *
    * Resuming an already-active payment is a no-op rather than an error;
-   * reviving an `ended` one is a different, larger operation (it would
-   * have to unpick `endDate` and the occurrences `end` deleted) and is
-   * refused here rather than half-done.
+   * an `ended` one is refused, because undoing an end also has to unpick
+   * `endDate` and the occurrences `end` deleted — see `bringBack`.
    */
   async resume(
     userId: string,
@@ -506,7 +521,7 @@ export class PaymentService {
     const existing = await this.requireOwned(userId, paymentId, transaction);
     if (existing.status === 'active') return existing;
     if (existing.status === 'ended') {
-      throw new Error(`Payment ${paymentId} has ended and cannot be resumed`);
+      throw new PaymentEndedError(paymentId, 'resumed');
     }
 
     const updated = await this.paymentRepository.update(
@@ -546,7 +561,8 @@ export class PaymentService {
     endDate?: string,
     transaction?: DatabaseTransaction
   ): Promise<Payment> {
-    await this.requireOwned(userId, paymentId, transaction);
+    if (!transaction) return getDb().transaction((tx) => this.end(userId, paymentId, endDate, tx));
+    const existing = await this.requireOwned(userId, paymentId, transaction);
     const resolvedEndDate = endDate ?? toDateString(startOfUtcToday());
 
     // `pausedAt` describes a pause that can still be resumed; ending
@@ -565,6 +581,84 @@ export class PaymentService {
     // never should have been.
     const afterEnd = toDateString(addUtcDays(parseUtcDateString(resolvedEndDate), 1));
     await this.occurrenceRepository.deleteScheduledOnOrAfter(paymentId, afterEnd, transaction);
+
+    // The pause promised that dates it covered are skipped, not owed, and
+    // `resume` keeps that promise by reading `pausedAt`. Ending erases
+    // `pausedAt`, so it has to be kept here or `bringBack` would surface
+    // those dates as debts.
+    if (existing.pausedAt) {
+      await this.occurrenceRepository.markScheduledSkippedInRange(
+        paymentId,
+        toDateString(existing.pausedAt),
+        toDateString(startOfUtcToday()),
+        transaction
+      );
+    }
+    return updated;
+  }
+
+  /**
+   * The inverse of `end`: the payment runs again, with no end date.
+   *
+   * What happens to each due date follows `resume`, with the end date in the
+   * place of the pause:
+   *
+   * - Up to and including the end date, nothing changes. Settled rows keep
+   *   their decision, and a row still open then was owed before the payment
+   *   ended, so it is owed again.
+   * - After the end date and before today, the dates are recorded as
+   *   `skipped`. The reader had said the bill was over, so they are not
+   *   debts; leaving them out would make a gap nothing explains.
+   * - From today on, the dates the rule names are scheduled again.
+   *
+   * The anchor never moves. Two things `end` destroyed cannot be restored:
+   * an earlier end date it overwrote, and amounts or groups set by hand on
+   * single future dates.
+   *
+   * A payment that has not ended is returned unchanged, so a second tap
+   * is harmless.
+   */
+  async bringBack(
+    userId: string,
+    paymentId: string,
+    transaction?: DatabaseTransaction
+  ): Promise<Payment> {
+    if (!transaction) return getDb().transaction((tx) => this.bringBack(userId, paymentId, tx));
+    const existing = await this.requireOwned(userId, paymentId, transaction);
+    if (existing.status !== 'ended') return existing;
+
+    const updated = await this.paymentRepository.update(
+      paymentId,
+      { status: 'active', endDate: null, pausedAt: null },
+      transaction
+    );
+    if (!updated) {
+      throw new Error(`Payment ${paymentId} disappeared while being brought back`);
+    }
+
+    const today = toDateString(startOfUtcToday());
+    const restored = await this.materialiseSchedule(updated, transaction);
+    // Every past date this call had to write, rather than a window computed
+    // from the end date: a row that was already there keeps its state, and a
+    // date missing for any other reason must not appear as a new debt either.
+    await this.occurrenceRepository.markScheduledSkipped(
+      restored.filter((occurrence) => occurrence.dueDate < today).map(({ id }) => id),
+      transaction
+    );
+
+    // An edit that cleared or moved the end date of an ended payment wrote
+    // rows from the day of the edit on, while nothing was being paid.
+    const stoppedFrom = existing.endDate
+      ? toDateString(addUtcDays(parseUtcDateString(existing.endDate), 1))
+      : existing.scheduleEffectiveFrom;
+    if (stoppedFrom) {
+      await this.occurrenceRepository.markScheduledSkippedInRange(
+        paymentId,
+        stoppedFrom,
+        today,
+        transaction
+      );
+    }
     return updated;
   }
 

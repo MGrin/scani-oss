@@ -263,6 +263,33 @@ export class PaymentOccurrenceRepository extends BaseRepository<
     }
   }
 
+  /** The same transition for named rows, with the same `scheduled`-only guard. */
+  async markScheduledSkipped(
+    occurrenceIds: readonly string[],
+    transaction?: DatabaseTransaction
+  ): Promise<PaymentOccurrence[]> {
+    if (occurrenceIds.length === 0) return [];
+    try {
+      const database = this.getDb(transaction);
+      return await database
+        .update(schema.paymentOccurrences)
+        .set({ status: 'skipped', updatedAt: new Date() })
+        .where(
+          and(
+            inArray(schema.paymentOccurrences.id, [...occurrenceIds]),
+            eq(schema.paymentOccurrences.status, 'scheduled')
+          )
+        )
+        .returning();
+    } catch (error) {
+      this.logger.error(
+        { count: occurrenceIds.length, error },
+        'Failed to mark payment occurrences skipped'
+      );
+      throw error;
+    }
+  }
+
   /**
    * Remove not-yet-happened, untouched occurrences from `fromDate`
    * onward. Used when a payment's schedule shape changes (interval,
