@@ -1723,7 +1723,7 @@ export class TransferReviewService {
 
       await updateHolding.execute(
         leg.holdingId,
-        { balance: movedBalance(now, new Decimal(leg.quantity).neg()) },
+        { balance: movedBalance(now, new Decimal(leg.quantity).neg()), movedByTransfer: true },
         userId,
         tx
       );

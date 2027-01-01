@@ -2648,6 +2648,51 @@ describe('TransferReviewService — reopening an answer that had to create its d
     }
   );
 
+  /** 50 declared into the holding from another one, and taken back. */
+  async function declaredAndTakenBack(f: Fixture, holdingId: string) {
+    await setBalance(f.outHoldingId, '4000');
+    const before = await balanceIn(f);
+    await new RecordHoldingMovementUseCase().execute(
+      {
+        holdingId: f.outHoldingId,
+        direction: 'transfer',
+        amount: '50',
+        occurredAt: anchor().toISOString(),
+        destinationAccountId: f.emptyAccountId,
+        destinationHoldingId: holdingId,
+      },
+      f.userId
+    );
+    expect(await balanceIn(f)).toEqual([new Decimal(before[0]!).add(50).toString()]);
+    const [leg] = await db
+      .select({ id: schema.holdingTransactions.id })
+      .from(schema.holdingTransactions)
+      .where(
+        and(
+          eq(schema.holdingTransactions.holdingId, f.outHoldingId),
+          eq(schema.holdingTransactions.source, 'user-balance-edit')
+        )
+      );
+    expect(await service().reopen(f.userId, leg!.id)).toBe(true);
+    expect(await balanceIn(f)).toEqual(before);
+  }
+
+  test('a declared transfer taken back is no typed balance: an amount left in is not added again', async () => {
+    const f = fixture!;
+    const { outId, holdingId } = await undoneAfterTyping(f, 'declared-in');
+    await declaredAndTakenBack(f, holdingId);
+    await answerInto(f, outId);
+    expect(await balanceIn(f)).toEqual(['1000']);
+  });
+
+  test('a declared transfer taken back is no typed balance: an amount taken out goes back in', async () => {
+    const f = fixture!;
+    const { outId, holdingId } = await undoneBesideAnother(f, 'declared-out');
+    await declaredAndTakenBack(f, holdingId);
+    await answerInto(f, outId, true);
+    expect(await balanceIn(f)).toEqual(['230']);
+  });
+
   test('an undo from a version that noted nothing is answered again as it always was', async () => {
     const f = fixture!;
     const { outId, holdingId } = await undoneAfterTyping(f, 'no-note');
