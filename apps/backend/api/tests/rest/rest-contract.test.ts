@@ -9,13 +9,16 @@ import { db } from '@scani/db/connection';
 import * as schema from '@scani/db/schema';
 import { eq, inArray } from 'drizzle-orm';
 import { ALL_TOOLS } from '../../src/agent-access/pipeline';
+import { PersonalAccessTokenService } from '../../src/auth/personal-access-tokens';
 import { outputJsonSchema, TOOL_OUTPUTS } from '../../src/mcp/outputs';
 import { createMcpDeps, handleMcpRequest } from '../../src/mcp/server';
 import { REST_ROUTES } from '../../src/rest/routes';
 import {
   baseCurrencyId,
+  removeBills,
   removeTenants,
   seedBaseCurrency,
+  seedBill,
   seedTenant,
   type Tenant,
   tokenIds,
@@ -135,6 +138,13 @@ beforeAll(async () => {
   answers.get_data_quality = await read('/portfolio/data-quality');
   answers.list_accounts = await read('/accounts');
   answers.list_holdings = await read('/holdings');
+  await seedBill(alice, { dueDate: '2026-02-05', status: 'matched', actualAmount: '42.50' });
+  const bills = await new PersonalAccessTokenService().create(alice.userId, 'bills', {
+    billsOnly: true,
+  });
+  const listed = await rest(bills.token, 'GET', '/bills');
+  expect(listed.status).toBe(200);
+  answers.list_bills = listed.body;
   answers.get_open_lots = await read('/lots');
   answers.list_transactions = await read('/transactions');
   answers.search_tokens = await read('/tokens?query=WALICE');
@@ -162,6 +172,7 @@ afterAll(async () => {
   await db
     .delete(schema.portfolioValueDaily)
     .where(eq(schema.portfolioValueDaily.userId, alice.userId));
+  await removeBills([alice]);
   await removeTenants();
 });
 
@@ -221,7 +232,10 @@ describe('the answer each route gives is the one its tool declares (SC-1648)', (
     const { result } = (await res.json()) as {
       result: { tools: { name: string; outputSchema?: { type: string } }[] };
     };
-    expect(result.tools.length).toBe(ALL_TOOLS.length);
+    // The write token is offered every tool but the one that needs a bills token.
+    expect(result.tools.map((t) => t.name)).toEqual(
+      ALL_TOOLS.map((t) => t.name).filter((name) => name !== 'list_bills')
+    );
     for (const tool of result.tools) {
       expect({ name: tool.name, schema: tool.outputSchema }).toEqual({
         name: tool.name,
@@ -251,6 +265,7 @@ describe('the answer each route gives is the one its tool declares (SC-1648)', (
       topHoldings: a.get_portfolio_summary.topHoldings.length,
       allocation: a.get_allocation.items.length,
       realizedRows: a.get_realized_gains.rows.length,
+      bills: a.list_bills.bills.length,
       accounts: a.list_accounts.accounts.length,
       holdings: a.list_holdings.holdings.length,
       pricedHoldings: a.list_holdings.holdings.filter((h: { value?: string }) => h.value).length,

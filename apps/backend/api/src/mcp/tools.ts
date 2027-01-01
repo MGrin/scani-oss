@@ -23,6 +23,8 @@ export interface McpTool {
   run: (caller: Caller, input: Record<string, unknown>) => Promise<unknown>;
   /** The mutations a write tool calls (SC-1617); absent on every read. */
   writes?: readonly string[];
+  /** The scope a read needs when it is not the portfolio's. */
+  scope?: string;
   /** What the tool answers, after `compact`. Every tool `/api/v1` routes has one (SC-1648). */
   output?: z.ZodTypeAny;
   /** A write that is bookkeeping on the log itself, so is not logged. */

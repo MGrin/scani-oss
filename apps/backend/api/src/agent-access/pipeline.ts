@@ -11,7 +11,9 @@ import {
   AgentWriteKeyReuseError,
   AgentWriteKeyUnfinishedError,
 } from '../agent-writes/journal';
-import { AGENT_WRITE_SCOPE, type VerifiedPersonalToken } from '../auth/personal-access-tokens';
+import { AGENT_READ_SCOPE, AGENT_WRITE_SCOPE } from '../auth/agent-scopes';
+import type { VerifiedPersonalToken } from '../auth/personal-access-tokens';
+import { MCP_BILL_TOOLS } from '../mcp/bill-tools';
 import { AgentCallLog } from '../mcp/call-log';
 import { TOOL_OUTPUTS } from '../mcp/outputs';
 import { compact, MCP_TOOLS, type McpTool } from '../mcp/tools';
@@ -21,8 +23,8 @@ import { type Context, createAgentContext } from '../presentation/trpc';
 
 /**
  * What every agent request goes through, whichever transport carried it
- * (SC-1648): the token, its rate budget, the access gate, the write scope, the
- * journal and the call log. `/mcp` and `/api/v1` both call this and add only
+ * (SC-1648): the token, its rate budget, the access gate, the scope each tool
+ * needs, the journal and the call log. `/mcp` and `/api/v1` both call this and add only
  * their own framing, so there is one auth path and one set of tenancy checks.
  */
 
@@ -30,13 +32,30 @@ const log = createComponentLogger('agent-access');
 
 const declared = (tool: McpTool): McpTool => ({ ...tool, output: TOOL_OUTPUTS[tool.name] });
 
-export const READ_TOOLS: readonly McpTool[] = [...MCP_TOOLS, ...MCP_WRITE_SUPPORT_TOOLS].map(
-  declared
-);
-export const ALL_TOOLS: readonly McpTool[] = [...READ_TOOLS, ...MCP_WRITE_TOOLS.map(declared)];
+export const ALL_TOOLS: readonly McpTool[] = [
+  ...MCP_TOOLS,
+  ...MCP_WRITE_SUPPORT_TOOLS,
+  ...MCP_BILL_TOOLS,
+  ...MCP_WRITE_TOOLS,
+].map(declared);
 
 export function canWrite(verified: VerifiedPersonalToken): boolean {
   return verified.scopes.includes(AGENT_WRITE_SCOPE);
+}
+
+export function canReadPortfolio(verified: VerifiedPersonalToken): boolean {
+  return verified.scopes.includes(AGENT_READ_SCOPE);
+}
+
+/** A read that names no scope of its own is the portfolio's, so a new tool is closed to a narrower token. */
+function mayUse(verified: VerifiedPersonalToken, tool: McpTool): boolean {
+  return tool.writes
+    ? canWrite(verified)
+    : verified.scopes.includes(tool.scope ?? AGENT_READ_SCOPE);
+}
+
+export function toolsFor(verified: VerifiedPersonalToken): readonly McpTool[] {
+  return ALL_TOOLS.filter((tool) => mayUse(verified, tool));
 }
 
 type AgentUser = typeof schema.users.$inferSelect;
@@ -167,7 +186,7 @@ export type ToolOutcome =
   | { kind: 'ok'; value: Record<string, unknown>; agentWriteId?: string }
   | {
       kind: 'refused';
-      code: 'unknown_tool' | 'read_only_token' | 'invalid_input';
+      code: 'unknown_tool' | 'read_only_token' | 'missing_scope' | 'invalid_input';
       message: string;
       issues?: string[];
     }
@@ -292,12 +311,21 @@ async function run(
   const tokenId = who.verified.tokenId;
   const tool = ALL_TOOLS.find((t) => t.name === name);
   if (!tool) return { kind: 'refused', code: 'unknown_tool', message: `Unknown tool: ${name}` };
-  if (tool.writes && !canWrite(who.verified)) {
+  if (!mayUse(who.verified, tool)) {
+    if (tool.writes) {
+      return {
+        kind: 'refused',
+        code: 'read_only_token',
+        message:
+          'This token is read-only. Create a token that allows changes in Scani Settings to use write tools.',
+      };
+    }
     return {
       kind: 'refused',
-      code: 'read_only_token',
-      message:
-        'This token is read-only. Create a token that allows changes in Scani Settings to use write tools.',
+      code: 'missing_scope',
+      message: tool.scope
+        ? 'This token does not read bills. Create a token for bills only in Scani Settings.'
+        : 'This token reads bills only. Create a token without "Bills only" in Scani Settings to read the portfolio.',
     };
   }
 
