@@ -1,8 +1,13 @@
-import { expect, test } from 'bun:test';
+import { expect, spyOn, test } from 'bun:test';
 import { sql } from 'drizzle-orm';
+import { PgDialect } from 'drizzle-orm/pg-core';
 import { CategorySpendingService } from '../../../src/services/categories/CategorySpendingService';
 import { seedRolloverChain, withRolloverFixture } from '../../../test/helpers/rollover';
-import { metadataWork, observeRollover } from '../../../test/helpers/rollover-queries';
+import {
+  metadataWork,
+  observeRollover,
+  relationLoops,
+} from '../../../test/helpers/rollover-queries';
 
 for (const work of [9999, 10000, 10001])
   for (const dense of [false, true])
@@ -186,5 +191,45 @@ test('10001 absent predecessors stop at 10000 real probes without an overflow lo
         plan: cursor.plan,
       })
     );
+  });
+});
+
+test('the budgets of a month read the categories once, whatever plan the statistics suggest', async () => {
+  await withRolloverFixture(async (f, db) => {
+    await seedRolloverChain(
+      f,
+      Array.from({ length: 20 }, () => 0)
+    );
+    const loops = await db.transaction(
+      async (tx) => {
+        // Statistics taken before the rows arrived make a nested loop look cheapest. Taking the
+        // other joins away forces that choice here instead of waiting for an unlucky autovacuum.
+        await tx.execute(
+          sql`select set_config('enable_hashjoin','off',true),set_config('enable_mergejoin','off',true)`
+        );
+        const execute = tx.execute.bind(tx);
+        const spy = spyOn(tx, 'execute');
+        const report = await new CategorySpendingService().read(
+          f.user.id,
+          { month: '2026-03', budgetContract: 'rollover-v1' },
+          tx
+        );
+        expect(report.budgetState).toMatchObject({ status: 'ok' });
+        expect(report.budgetState?.status === 'ok' && report.budgetState.rows).toHaveLength(20);
+        const read = spy.mock.calls
+          .map(([query]) => (typeof query === 'string' ? sql.raw(query) : query.getSQL()))
+          .find((query) => new PgDialect().sqlToQuery(query).sql.includes('"categoryColor"'))!;
+        spy.mockRestore();
+        const explained = await execute(
+          sql`explain(analyze,timing off,summary off,format json) ${read}`
+        );
+        const { Plan } = (
+          explained[0]!['QUERY PLAN'] as { Plan: Parameters<typeof relationLoops>[0] }[]
+        )[0]!;
+        return relationLoops(Plan, 'transaction_categories');
+      },
+      { isolationLevel: 'repeatable read', accessMode: 'read only' }
+    );
+    expect(loops).toEqual([1]);
   });
 });
