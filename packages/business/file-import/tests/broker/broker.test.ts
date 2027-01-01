@@ -86,6 +86,32 @@ describe('Trade Republic', () => {
     expect(result.trades?.[0]?.cash).toBeUndefined();
     expect(result.warnings).toEqual([expect.stringContaining("'SPLIT' moved shares")]);
   });
+
+  const move = async (type: string, shares: string, amount: string, fee = '') => {
+    const [header] = (await fixture('trade-republic.csv')).split('\n');
+    return parse(
+      `${header}\n"2026-06-01T00:00:00Z","2026-06-01","DEFAULT","CORPORATE_ACTION","${type}","STOCK","Example Corp","XX0000000019","${shares}","","${amount}","${fee}","","EUR","","","","${type}","m-1","","","",""`
+    );
+  };
+
+  test('shares a corporate action takes for money are sold for that money', async () => {
+    const result = await move('REDEMPTION', '-10.00', '300.00', '-1.00');
+    expect(result.trades).toMatchObject([
+      { kind: 'sell', quantity: '-10', cash: { amount: '300', currency: 'EUR' } },
+    ]);
+    expect(totals(result)).toEqual({ EUR: '299', XX0000000019: '-10' });
+    expect(result.warnings).toEqual([]);
+  });
+
+  test('money that arrives beside new shares is kept, and so is a fee', async () => {
+    const result = await move('SPINOFF', '2.00', '5.00', '-1.00');
+    expect(result.trades).toMatchObject([{ kind: 'transfer_in', quantity: '2' }]);
+    expect(result.transactions.map((tx) => [tx.id, tx.kind, tx.amount])).toEqual([
+      ['trade-republic:m-1:cash', 'reward', 5],
+      ['trade-republic:m-1:charge', 'fee', -1],
+    ]);
+    expect(result.warnings).toEqual([expect.stringContaining("'SPINOFF' moved shares")]);
+  });
 });
 
 describe('Trading 212', () => {

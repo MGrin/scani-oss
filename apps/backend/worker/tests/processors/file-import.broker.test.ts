@@ -14,6 +14,7 @@ import { UserJobRepository } from '@scani/domain/repositories';
 import {
   DocumentRetentionService,
   LearnedCategoryRules,
+  TransferReviewService,
   UploadedFileService,
 } from '@scani/domain/services';
 import {
@@ -201,40 +202,261 @@ describe('FileImportProcessor: a broker export', () => {
     }
   );
 
-  // Up to 0.57 the file was read as a bank's CSV, by these columns.
-  test.each([
-    ['with the charge', { fee: 'fee' }],
-    ['without the charge', {}],
-  ])('a Trade Republic file once read as plain cash, %s, is not counted twice', async (_, fee) => {
-    const csvFor = async (isin: string) =>
-      (await Bun.file(join(FIXTURES, 'trade-republic.csv')).text()).replaceAll(FIXTURE_ISIN, isin);
-    const fresh = await seed('EUR');
-    await upload(fresh, await csvFor(fresh.isin));
-    const said = (rows: Awaited<ReturnType<typeof ledgerOf>>) =>
-      rows.map(({ externalId, kind, quantity }) => ({ externalId, kind, quantity }));
-    const expected = said(await ledgerOf(fresh.userId));
+  const said = (rows: Awaited<ReturnType<typeof ledgerOf>>) =>
+    rows.map(({ externalId, kind, quantity }) => ({ externalId, kind, quantity }));
 
+  /** The columns a Trade Republic file was read by as a bank's CSV, before 0.57. */
+  const PLAIN = {
+    date: 'date',
+    description: 'description',
+    amount: 'amount',
+    currency: 'currency',
+    fee: 'fee',
+  };
+  /** The columns a person could choose for a Trading 212 file. */
+  const PLAIN_212 = {
+    date: 'Time (UTC)',
+    description: 'Action',
+    amount: 'Total',
+    currency: 'Currency (Total)',
+  };
+
+  const fixtureFor = (file: string) => async (isin: string) =>
+    (await Bun.file(join(FIXTURES, file)).text()).replaceAll(FIXTURE_ISIN, isin);
+
+  /** A Trade Republic export of made-up rows, each naming only the cells it needs. */
+  const tradeRepublic = async (
+    isin: string,
+    rows: ReadonlyArray<Record<string, string>>
+  ): Promise<string> => {
+    const [header = ''] = (await Bun.file(join(FIXTURES, 'trade-republic.csv')).text()).split('\n');
+    const columns = header.split(',').map((name) => name.replaceAll('"', ''));
+    return [
+      header,
+      ...rows.map((row, i) => {
+        const date = `2026-03-${String(i + 2).padStart(2, '0')}`;
+        const cells: Record<string, string> = {
+          datetime: `${date}T09:00:00Z`,
+          date,
+          account_type: 'DEFAULT',
+          category: 'CASH',
+          currency: 'EUR',
+          transaction_id: `row-${i}`,
+          ...(row.shares ? { asset_class: 'STOCK', name: 'Example Corp', symbol: isin } : {}),
+          ...row,
+        };
+        return columns.map((name) => `"${cells[name] ?? ''}"`).join(',');
+      }),
+    ].join('\n');
+  };
+
+  const DEPOSIT = { type: 'CUSTOMER_INBOUND', amount: '1000.00', description: 'Deposit' };
+  const BUY = {
+    category: 'TRADING',
+    type: 'BUY',
+    shares: '10.00',
+    amount: '-200.00',
+    fee: '-1.00',
+    description: 'Example order',
+  };
+  const PAID_OUT = {
+    type: 'CUSTOMER_OUTBOUND_REQUEST',
+    amount: '-30.00',
+    description: 'To my savings',
+  };
+
+  const REREAD: Array<{
+    what: string;
+    csvFor: (isin: string) => Promise<string>;
+    currency: string;
+    mapping: NonNullable<FileImportJob['customMapping']>;
+    cash: string;
+    shares: string;
+  }> = [
+    {
+      what: 'a Trade Republic file, with the charge',
+      csvFor: fixtureFor('trade-republic.csv'),
+      currency: 'EUR',
+      mapping: PLAIN,
+      cash: '900',
+      shares: '6',
+    },
+    {
+      what: 'a Trade Republic file, without the charge',
+      csvFor: fixtureFor('trade-republic.csv'),
+      currency: 'EUR',
+      mapping: { ...PLAIN, fee: undefined },
+      cash: '900',
+      shares: '6',
+    },
+    {
+      what: 'a Trading 212 file, whose buys were read as money in',
+      csvFor: fixtureFor('trading212.csv'),
+      currency: 'GBP',
+      mapping: PLAIN_212,
+      cash: '903',
+      shares: '6',
+    },
+    {
+      what: 'a corporate action with shares and an amount',
+      csvFor: (isin) =>
+        tradeRepublic(isin, [
+          DEPOSIT,
+          BUY,
+          { category: 'CORPORATE_ACTION', type: 'REDEMPTION', shares: '-4.00', amount: '300.00' },
+          { category: 'CORPORATE_ACTION', type: 'SPINOFF', shares: '2.00', amount: '5.00' },
+        ]),
+      currency: 'EUR',
+      mapping: PLAIN,
+      cash: '1104',
+      shares: '8',
+    },
+    {
+      what: 'two rows with one id, only the second with a charge',
+      csvFor: (isin) =>
+        tradeRepublic(isin, [
+          DEPOSIT,
+          BUY,
+          { type: 'CARD_TRANSACTION', amount: '-10.00', transaction_id: 'twice' },
+          { type: 'CARD_TRANSACTION', amount: '-20.00', fee: '-1.00', transaction_id: 'twice' },
+        ]),
+      currency: 'EUR',
+      mapping: PLAIN,
+      cash: '768',
+      shares: '10',
+    },
+  ];
+
+  // The reading before 0.57 knew a broker's file only as money, by these columns.
+  test.each(REREAD)(
+    '$what, once read as plain cash, is not counted twice',
+    async ({ csvFor, currency, mapping, cash, shares }) => {
+      const fresh = await seed(currency);
+      await upload(fresh, await csvFor(fresh.isin));
+      const expected = said(await ledgerOf(fresh.userId));
+      expect(await balancesOf(fresh.accountId)).toEqual({ [currency]: cash, [fresh.isin]: shares });
+
+      const owner = await seed(currency);
+      const csv = await csvFor(owner.isin);
+      await upload(owner, csv, mapping);
+      const before = await ledgerOf(owner.userId);
+      expect(before.length).toBeGreaterThan(0);
+      expect(before.every((row) => row.externalId.startsWith('synthetic:'))).toBe(true);
+
+      const { warnings } = await upload(owner, `${csv}\n`);
+      expect(warnings.filter((warning) => warning.includes('counted twice'))).toEqual([]);
+      const after = await ledgerOf(owner.userId);
+      expect(said(after)).toEqual(expected);
+      const kept = new Set(after.map((row) => row.id));
+      expect(before.filter((row) => !kept.has(row.id))).toEqual([]);
+      expect(await balancesOf(owner.accountId)).toEqual({ [currency]: cash, [owner.isin]: shares });
+
+      await upload(owner, `${csv}\n\n`);
+      expect(await ledgerOf(owner.userId)).toEqual(after);
+    }
+  );
+
+  test('a row read twice as plain cash is matched once, and the one left over is named', async () => {
     const owner = await seed('EUR');
-    const csv = await csvFor(owner.isin);
-    await upload(owner, csv, {
-      date: 'date',
-      description: 'description',
-      amount: 'amount',
-      currency: 'currency',
-      ...fee,
-    });
+    const csv = await fixtureFor('trade-republic.csv')(owner.isin);
+    const [header, , ...later] = csv.trimEnd().split('\n');
+    await upload(owner, csv, { ...PLAIN, fee: undefined });
+    await upload(owner, [header, ...later].join('\n'), { ...PLAIN, fee: undefined });
     const before = await ledgerOf(owner.userId);
-    expect(before.every((row) => row.externalId.startsWith('synthetic:'))).toBe(true);
 
-    await upload(owner, `${csv}\n`);
+    const { warnings } = await upload(owner, `${csv}\n`);
+    expect(warnings).toEqual([expect.stringMatching(/^3 entries .* may be counted twice/)]);
     const after = await ledgerOf(owner.userId);
-    expect(said(after)).toEqual(expected);
+    expect(after.filter((row) => row.externalId.startsWith('synthetic:'))).toHaveLength(3);
     const kept = new Set(after.map((row) => row.id));
     expect(before.filter((row) => !kept.has(row.id))).toEqual([]);
-    expect(await balancesOf(owner.accountId)).toEqual({ EUR: '900', [owner.isin]: '6' });
+  });
 
-    await upload(owner, `${csv}\n\n`);
-    expect(await ledgerOf(owner.userId)).toEqual(after);
+  describe('where the old reading had been told where the money went', () => {
+    async function readAsPlainCash() {
+      const owner = await seed('EUR');
+      const savings = await getDb().transaction((tx) =>
+        makeAccount(tx, { userId: owner.userId, institutionId: owner.institutionId })
+      );
+      const csv = await tradeRepublic(owner.isin, [DEPOSIT, PAID_OUT, BUY]);
+      await upload(owner, csv, PLAIN);
+      const rowOf = async (quantity: string) => {
+        const rows = await getDb()
+          .select()
+          .from(schema.holdingTransactions)
+          .where(eq(schema.holdingTransactions.userId, owner.userId));
+        const row = rows.find((r) => Number(r.quantity) === Number(quantity));
+        if (!row) throw new Error(`no row of ${quantity}`);
+        return row;
+      };
+      return { owner, savings, csv, rowOf };
+    }
+
+    test('a payment for shares takes its arrival back, and a real transfer keeps its own', async () => {
+      const { owner, savings, csv, rowOf } = await readAsPlainCash();
+      for (const quantity of ['-30', '-200']) {
+        const { id } = await rowOf(quantity);
+        expect(
+          await Container.get(TransferReviewService).resolve(owner.userId, id, 'internal', {
+            destination: { accountId: savings.id },
+          })
+        ).toEqual({ ok: true });
+      }
+      expect(await balancesOf(savings.id)).toEqual({ EUR: '230' });
+
+      await upload(owner, `${csv}\n`);
+      expect(await balancesOf(savings.id)).toEqual({ EUR: '30' });
+      expect(await balancesOf(owner.accountId)).toEqual({ EUR: '769', [owner.isin]: '10' });
+      expect(await rowOf('-30')).toMatchObject({ transferReview: 'internal' });
+      expect(await rowOf('-200')).toMatchObject({
+        kind: 'settle_out',
+        transferReview: null,
+        transferGroupId: null,
+      });
+    });
+
+    test('the arrival a feed rule wrote goes, with the holding it opened', async () => {
+      const { owner, savings, csv, rowOf } = await readAsPlainCash();
+      const { inputId, counterparty } = await rowOf('-200');
+      if (!inputId || !counterparty) throw new Error('the row has no input or no counterparty');
+      await getDb().insert(schema.feedMatchRules).values({
+        userId: owner.userId,
+        inputId,
+        matchField: 'counterparty',
+        pattern: counterparty,
+        destinationAccountId: savings.id,
+        createdBy: 'person',
+      });
+      await upload(owner, `${csv}\n`, PLAIN);
+      expect(await balancesOf(savings.id)).toEqual({ EUR: '200' });
+
+      await upload(owner, `${csv}\n\n`);
+      expect(await balancesOf(savings.id)).toEqual({});
+      expect(await balancesOf(owner.accountId)).toEqual({ EUR: '769', [owner.isin]: '10' });
+    });
+
+    test('the label a feed rule gave the payment does not stay on it', async () => {
+      const { owner, csv, rowOf } = await readAsPlainCash();
+      const { inputId, counterparty } = await rowOf('-200');
+      if (!inputId || !counterparty) throw new Error('the row has no input or no counterparty');
+      await getDb().insert(schema.feedMatchRules).values({
+        userId: owner.userId,
+        inputId,
+        matchField: 'counterparty',
+        pattern: counterparty,
+        ledgerKind: 'transfer_out',
+        createdBy: 'person',
+      });
+      await upload(owner, `${csv}\n`, PLAIN);
+      expect(await rowOf('-200')).toMatchObject({ ledgerKind: 'transfer_out', kindOrigin: 'rule' });
+
+      await upload(owner, `${csv}\n\n`);
+      expect(await rowOf('-200')).toMatchObject({
+        kind: 'settle_out',
+        ledgerKind: 'trade_leg',
+        kindOrigin: 'source',
+      });
+    });
   });
 
   test.each(BROKERS)(
