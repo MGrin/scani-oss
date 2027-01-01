@@ -3,10 +3,11 @@
  * real Yahoo and listing providers with only `fetch` stubbed.
  */
 
-import { afterEach, beforeAll, describe, expect, test } from 'bun:test';
+import { afterEach, beforeAll, describe, expect, setSystemTime, test } from 'bun:test';
 import { getDb } from '@scani/db';
 import type { Token, TokenMetadata } from '@scani/db/schema';
 import * as schema from '@scani/db/schema';
+import type { CurrentPriceProvider } from '@scani/providers/core/capabilities';
 import { ProviderRegistry } from '@scani/providers/core/registry';
 import { YahooFinanceProvider } from '@scani/providers/providers/yahoo-finance';
 import { IsinListingProvider } from '@scani/providers/providers/yahoo-finance/isin-listing';
@@ -14,6 +15,7 @@ import type { OutflowRateLimiter } from '@scani/rate-limiter';
 import { eq } from 'drizzle-orm';
 import { Container } from 'typedi';
 import { HistoricalPriceBackfillService } from '../../../src/services/pricing/HistoricalPriceBackfillService';
+import { IsinListingService } from '../../../src/services/pricing/IsinListingService';
 import { PricingProviderRouter } from '../../../src/services/pricing/PricingProviderRouter';
 import { committedRows, dropPricesOf } from '../../../test/helpers/committed-rows';
 import { restoreContainerAfterAll } from '../../../test/helpers/container';
@@ -45,6 +47,7 @@ beforeAll(async () => {
 });
 
 afterEach(async () => {
+  setSystemTime();
   globalThis.fetch = originalFetch;
   asked = [];
   sourcesAnswer = true;
@@ -194,5 +197,81 @@ describe('a share known by its ISIN', () => {
     expect((await stored(recent)).prices).toHaveLength(1);
     expect((await stored(old)).metadata.listing?.symbol).toBeNull();
     expect((await stored(old)).prices).toEqual([]);
+  });
+
+  test('is looked up after every other token has its price', async () => {
+    sources();
+    const coingecko: CurrentPriceProvider = {
+      providerKey: 'coingecko',
+      capabilities: ['current-price'],
+      canPrice: () => true,
+      fetchCurrentPrice: async (token, { baseCurrency }) => {
+        asked.push('coin');
+        return {
+          barDay: null,
+          tokenId: token.id,
+          baseTokenId: baseCurrency.id,
+          price: '100',
+          timestamp: new Date(),
+          source: 'coingecko',
+        };
+      },
+    };
+    Container.get(ProviderRegistry).register(coingecko);
+    const share = await imported(LVMH);
+    const coin = await getDb().transaction((tx) => makeToken(tx));
+    rows.tokens.push(coin.id);
+    await new PricingProviderRouter().routeAndFetch([share, coin], await dollars(), new Date());
+
+    expect(asked.slice(0, 2)).toEqual(['coin', 'mapping']);
+    expect((await stored(coin)).prices).toHaveLength(1);
+    expect((await stored(share)).prices).toHaveLength(1);
+  });
+
+  test('waits for the next run when slow sources used up the time, and what was found is kept', async () => {
+    const start = Date.now();
+    const batches: string[][] = [];
+    Container.set(ProviderRegistry, {
+      getSecurityLister: () => ({
+        findListings: async (isins: readonly string[]) => {
+          batches.push([...isins]);
+          setSystemTime(new Date(start + batches.length * 90_000));
+          return new Map(isins.map((isin) => [isin, { symbol: 'MC.PA' }]));
+        },
+      }),
+    } as unknown as ProviderRegistry);
+    const shares: Token[] = [];
+    for (let i = 0; i < 25; i += 1) shares.push(await imported(`XX${String(i).padStart(10, '0')}`));
+
+    setSystemTime(new Date(start));
+    const { tokens, unanswered } = await new IsinListingService().withListings(shares);
+    setSystemTime();
+
+    expect(batches.map((isins) => isins.length)).toEqual([10, 10]);
+    expect(tokens).toHaveLength(25);
+    expect([...unanswered].sort()).toEqual(
+      shares
+        .slice(20)
+        .map(({ id }) => id)
+        .sort()
+    );
+    expect((await stored(shares[19] as Token)).metadata.listing?.symbol).toBe('MC.PA');
+    expect((await stored(shares[20] as Token)).metadata.listing).toBeUndefined();
+  });
+
+  test('hands the sources the listing it has, which an empty answer must not replace', async () => {
+    const known = new Map<string, string>();
+    Container.set(ProviderRegistry, {
+      getSecurityLister: () => ({
+        findListings: async (_: readonly string[], before: ReadonlyMap<string, string>) => {
+          for (const [isin, symbol] of before) known.set(isin, symbol);
+          return new Map();
+        },
+      }),
+    } as unknown as ProviderRegistry);
+    const checkedAt = new Date(Date.now() - 8 * 86_400_000).toISOString();
+    const share = await imported(LVMH, { listing: { symbol: 'MC.PA', checkedAt } });
+    await new IsinListingService().withListings([share]);
+    expect(known).toEqual(new Map([[LVMH, 'MC.PA']]));
   });
 });
