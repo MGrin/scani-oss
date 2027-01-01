@@ -8,6 +8,7 @@ import {
   ReturnsService,
 } from '@scani/domain/services';
 import { restoreContainerAfterAll } from '@scani/domain/test-helpers';
+import { getSharedRedis, setSharedRedis } from '@scani/rate-limiter';
 import Decimal from 'decimal.js';
 import { Container } from 'typedi';
 import { _resetReturnsCache } from '../../../src/lib/returns-cache';
@@ -144,8 +145,29 @@ describe('portfolio.getReturns (SC-1159)', () => {
       returns: null,
       benchmarks: [],
       lastComplete: null,
-      stale: false,
     });
+  });
+
+  // Seen on 1 January 2027: Home drew +50.0% YTD and then +0.7%. The first was
+  // last year's answer, kept as the newest one and served while this year's
+  // was computed.
+  test('an answer kept from last year is never served as this year’s', async () => {
+    stub({ status: 'ok', returns: RESULT });
+    const lastYear = { ...RESULT, twr: { ...RESULT.twr, cumulative: '0.5' } };
+    const before = getSharedRedis();
+    setSharedRedis({
+      get: async (key: string) =>
+        key.endsWith(':latest:answer') ? JSON.stringify({ status: 'ok', returns: lastYear }) : null,
+      set: async () => 'OK',
+    } as unknown as NonNullable<typeof before>);
+    try {
+      const { returns } = await makeAuthedCaller(USER).portfolio.getReturns({
+        window: { kind: 'ytd' },
+      });
+      expect(returns?.twr?.cumulative).toBe('0.3');
+    } finally {
+      setSharedRedis(before);
+    }
   });
 
   /**

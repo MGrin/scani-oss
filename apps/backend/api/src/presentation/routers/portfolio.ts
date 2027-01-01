@@ -31,7 +31,6 @@ import {
   PriceHubResolver,
   PriceReader,
   ReturnsService,
-  returnsLatestKeyFor,
   returnsRequestKey,
   UNMATCHED_TOKEN_MARKER,
 } from '@scani/domain/services';
@@ -58,7 +57,7 @@ import {
   unmeasuredDates,
 } from '../../lib/net-worth-series';
 import { loadPeriodBreakdown } from '../../lib/period-breakdown';
-import { latestOrSharedReturnsRun, sharedReturnsRun } from '../../lib/returns-cache';
+import { sharedReturnsRun } from '../../lib/returns-cache';
 import {
   findLastComplete,
   keepLastComplete,
@@ -337,8 +336,7 @@ const runReturns = (request: ReturnsRequest) => (dataKey: string) =>
   );
 
 const observeReturns =
-  (request: ReturnsRequest) =>
-  (o: { hit: boolean; shared?: boolean; stale?: boolean; versionMs: number }) =>
+  (request: ReturnsRequest) => (o: { hit: boolean; shared?: boolean; versionMs: number }) =>
     setSpanAttributes(returnsSpanAttributes(o, request));
 
 function computeReturns(requestCache: Map<string, unknown>, request: ReturnsRequest) {
@@ -352,21 +350,8 @@ function computeReturns(requestCache: Map<string, unknown>, request: ReturnsRequ
       runReturns(request),
       undefined,
       undefined,
-      observeReturns(request),
-      undefined,
-      returnsLatestKeyFor(request)
+      observeReturns(request)
     )
-  );
-}
-
-/** What the card shows: the current answer, or the last one marked stale while it is computed. */
-function latestReturns(requestCache: Map<string, unknown>, request: ReturnsRequest) {
-  const key = returnsRequestKey(request);
-  return getOrComputeFromCache(requestCache, `${key}:latest`, () =>
-    latestOrSharedReturnsRun(key, request.userId, runReturns(request), {
-      observe: observeReturns(request),
-      latestKey: returnsLatestKeyFor(request),
-    })
   );
 }
 
@@ -422,11 +407,11 @@ export const portfolioRouter = router({
       scope: input.scope ?? { kind: 'user' as const },
       window: input.window,
     };
-    const { value: outcome, stale } = await latestReturns(ctx.requestCache, request);
+    const outcome = await computeReturns(ctx.requestCache, request);
     // An account with no base currency has no rollup rows to measure, so
     // there is nothing to show and nothing has gone wrong.
     if (outcome.status !== 'ok') {
-      return { returns: null, benchmarks: [], lastComplete: null as LastComplete | null, stale };
+      return { returns: null, benchmarks: [], lastComplete: null as LastComplete | null };
     }
     const { eligibility, effectiveWindow, baseCurrencyId } = outcome.returns;
     // Over exactly the days the portfolio was measured on, so the comparison
@@ -436,13 +421,13 @@ export const portfolioRouter = router({
         ? await Container.get(BenchmarkReturnService).over(effectiveWindow, baseCurrencyId)
         : [];
     const returns = withoutPeriodSeries(outcome.returns);
-    if (eligibility.eligible && !stale) keepLastComplete(request, { returns, benchmarks });
+    if (eligibility.eligible) keepLastComplete(request, { returns, benchmarks });
     // While a rebuild runs, the card shows the last answer "as of" its time
     // rather than nothing for hours (SC-1694).
     const lastComplete = eligibility.reasons.includes('rebuilding-history')
       ? await findLastComplete(request, baseCurrencyId)
       : null;
-    return { returns, benchmarks, lastComplete, stale };
+    return { returns, benchmarks, lastComplete };
   }),
 
   /**
