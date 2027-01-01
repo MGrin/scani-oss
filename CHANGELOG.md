@@ -19,6 +19,16 @@ version heading stays there permanently, above every future release. This
 comment is deliberately in that position; explanatory prose should not be.
 -->
 
+## [0.58.1](https://github.com/MGrin/scani-oss/compare/v0.58.0...v0.58.1) (2027-01-01)
+
+
+### Bug Fixes
+
+* a slow human check at sign-in no longer looks like a failed one ([6dbaed5](https://github.com/MGrin/scani-oss/commit/6dbaed5d6c19bfbef199a6defa156e6d00594ac8))
+* **app:** an installed app always gets the current boot-recovery.js ([014f21b](https://github.com/MGrin/scani-oss/commit/014f21bb337cfc7e3913b7fe872d0b142b1836ce))
+* **import:** a Trade Republic file imported before 0.58.0 can be uploaded again without counting its cash twice ([a808af0](https://github.com/MGrin/scani-oss/commit/a808af03c1b2cda90aa0fb60ce30595829ed09e7))
+  Correction: this is about files imported before 0.57.0, not 0.58.0. Uploading such a file again with 0.57.0 or 0.58.0 counted its cash twice. See the upgrade notes of 0.58.1.
+
 ## [0.58.0](https://github.com/MGrin/scani-oss/compare/v0.57.0...v0.58.0) (2027-01-01)
 
 
