@@ -42,7 +42,7 @@ running. Never remove data volumes during an upgrade.
    `SCANI_IMAGE_TAG` in `.env`, then export it for every command below:
 
    ```sh
-   export SCANI_IMAGE_TAG=0.58.0  # choose a published release
+   export SCANI_IMAGE_TAG=0.58.1  # choose a published release
    docker compose -f docker-compose.prod.yml --profile migrate pull api worker data-provider frontend-app migrate
    ```
 
@@ -141,6 +141,25 @@ mixed-version fleet compatibility. The maintenance barrier above remains require
 branch-dispatch builds are amd64 smoke checks without publication.
 
 ## Notes for specific versions
+
+### 0.58.1
+
+Nothing to prepare from 0.58.0: no migration, no new environment variable and no
+new key. Follow the safe upgrade flow above; the migrate step finds nothing to do.
+The backup format stays 5.
+
+**Trade Republic files imported before 0.58.0.** Older versions read only the cash
+in such a file. Uploading the same file again with 0.58.0 added the shares, but
+counted the cash a second time. If you come from 0.57.0 or older, go straight to
+0.58.1. Then upload the file again to the same account: Scani recognises the rows
+it already has and adds only what is missing.
+
+If you already uploaded such a file again with 0.58.0, 0.58.1 does not remove the
+second copy of the cash, and there is no undo for a single file. After the upgrade,
+delete that account in Scani, add it again and upload its files once. Deleting an
+account removes everything in it, also what you entered or answered by hand, so
+take a backup first. Accounts whose Trade Republic files were only ever imported
+with 0.58.0 are correct and need nothing.
 
 ### 0.58.0
 
