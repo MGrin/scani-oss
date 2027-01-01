@@ -117,3 +117,5 @@ export {
   scrubSentryEvent,
 } from './utils/sentry-scrubber';
 export * from './validators';
+
+// Trial of the release-note check; never to be merged.
