@@ -147,6 +147,16 @@ function scrollTopWithin(target: EventTarget | null, boundary: Element): number 
   return null;
 }
 
+/**
+ * Whether the event happened in the sheet itself. React also bubbles events up
+ * from whatever the sheet's children portal elsewhere, such as an open select's
+ * list, and a gesture there is not a drag of this sheet: claiming it captured
+ * the pointer, so the option under it was never chosen and the list stayed open.
+ */
+function isInsideSheet(event: React.PointerEvent<HTMLDivElement>): boolean {
+  return event.target instanceof Node && event.currentTarget.contains(event.target);
+}
+
 /** Keeps `forwardRef`'s ref working while the component also needs the node —
  *  the `touchmove` listener below cannot be a React prop. */
 function assignRef<T>(ref: React.ForwardedRef<T>, node: T | null): void {
@@ -371,6 +381,10 @@ const BottomDrawerContent = React.forwardRef<
       // on the transfer-review picker: after one upward flick, tap 1 on a
       // destination row left nothing selected and tap 2 selected it.
       dragConsumedClick.current = false;
+      if (!isInsideSheet(event)) {
+        drag.current = null;
+        return;
+      }
       drag.current = {
         pointerId: event.pointerId,
         startY: event.clientY,
@@ -386,6 +400,13 @@ const BottomDrawerContent = React.forwardRef<
     const handlePointerMove = (event: React.PointerEvent<HTMLDivElement>) => {
       const state = drag.current;
       if (!state || state.pointerId !== event.pointerId) return;
+      // The release can be missed: a select opens on a mouse press and takes
+      // pointer events away from the sheet before the button comes up. A move
+      // with no button down, or outside the sheet, means the gesture is over.
+      if (event.buttons === 0 || !isInsideSheet(event)) {
+        handlePointerCancel();
+        return;
+      }
       if (state.claim === 'content') return;
       const height = viewportHeight();
       if (height <= 0) return;

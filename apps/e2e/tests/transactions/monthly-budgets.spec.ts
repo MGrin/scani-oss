@@ -43,6 +43,7 @@ test('monthly limits preserve exact zero, explicit copy, month navigation and st
   await page.getByRole('button', { name: 'Set monthly limit', exact: true }).click();
   await page.locator('#budget-category').click();
   await page.getByRole('option', { name: `Budget ${info.project.name}`, exact: true }).click();
+  await expect(page.locator('#budget-category')).toHaveText(`Budget ${info.project.name}`);
   await page.getByPlaceholder('Search currencies…').fill('USD');
   await page
     .getByRole('button')
