@@ -482,12 +482,20 @@
         "every_year_other": "Every {{count}} years",
         "everyUnknown": "Every {{count}} × {{unit}}"
       },
+      "bringBack": {
+        "trigger": "Bring back",
+        "confirm": "Bring this payment back",
+        "done": "Payment brought back",
+        "pending": "Bringing payment back",
+        "consequence": "The original schedule runs again, with no end date. Dates that passed while it was ended are recorded as skipped, not overdue.",
+        "consequenceSince": "The original schedule runs again, with no end date. Dates after {{date}} that have passed are recorded as skipped, not overdue. Anything left open up to {{date}} is open again."
+      },
       "endPayment": {
         "base": "Ends {{vendor}} on {{date}}. It stops appearing in Upcoming, and its paid and skipped history is kept.",
         "checking": "Checking how many scheduled dates this removes…",
         "noneRemoved": "There are no scheduled dates after that to remove.",
-        "removed_one": "{{count}} scheduled date after that is removed. This cannot be undone — reviving an ended payment is not something Scani can do.",
-        "removed_other": "{{count}} scheduled dates after that are removed. This cannot be undone — reviving an ended payment is not something Scani can do.",
+        "removed_one": "{{count}} scheduled date after that is removed. You can bring the payment back later, without changes you made to a single date.",
+        "removed_other": "{{count}} scheduled dates after that are removed. You can bring the payment back later, without changes you made to a single date.",
         "trigger": "End",
         "confirm": "End this payment",
         "ended": "Payment ended",

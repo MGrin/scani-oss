@@ -85,9 +85,8 @@ export function PaymentStatusToggle({ paymentId, status, pausedAt }: PaymentStat
     onError: (error) => showError(error, t('v3.money.pending.resumingPayment')),
   });
 
-  // An ended payment has no toggle: resuming it is a different operation
-  // (it would have to unpick the end date and the occurrences `end` removed),
-  // and the API refuses it rather than half-doing it.
+  // An ended payment has no toggle: the API refuses both directions, and
+  // undoing an end is `BringBackPaymentAction`.
   if (status !== 'active' && status !== 'paused') return null;
 
   const paused = status === 'paused';

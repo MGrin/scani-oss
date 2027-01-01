@@ -2178,6 +2178,14 @@
         "searchLabel": "Procurar o beneficiário duplicado",
         "searchPlaceholder": "Pesquisar beneficiários"
       },
+      "bringBack": {
+        "trigger": "Reativar",
+        "confirm": "Reativar este pagamento",
+        "done": "Pagamento reativado",
+        "pending": "A reativar o pagamento",
+        "consequence": "O calendário original volta a correr, sem data de fim. As datas que passaram enquanto esteve terminado são registadas como ignoradas, não como em atraso.",
+        "consequenceSince": "O calendário original volta a correr, sem data de fim. As datas depois de {{date}} que já passaram são registadas como ignoradas, não como em atraso. O que ficou por pagar até {{date}} volta a estar em aberto."
+      },
       "endPayment": {
         "base": "Termina {{vendor}} a {{date}}. Deixa de aparecer em A vencer, e o seu histórico de pagas e ignoradas é mantido.",
         "checking": "A verificar quantas datas agendadas isto remove…",
@@ -2185,9 +2193,9 @@
         "ended": "Pagamento terminado",
         "ending": "A terminar o pagamento",
         "noneRemoved": "Não há datas agendadas depois dessa para remover.",
-        "removed_many": "{{count}} datas agendadas depois dessa são removidas. Isto não pode ser anulado — reativar um pagamento terminado não é algo que o Scani consiga fazer.",
-        "removed_one": "{{count}} data agendada depois dessa é removida. Isto não pode ser anulado — reativar um pagamento terminado não é algo que o Scani consiga fazer.",
-        "removed_other": "{{count}} datas agendadas depois dessa são removidas. Isto não pode ser anulado — reativar um pagamento terminado não é algo que o Scani consiga fazer.",
+        "removed_many": "{{count}} datas agendadas depois dessa são removidas. Pode reativar o pagamento mais tarde, mas sem as alterações que tenha feito a uma data específica.",
+        "removed_one": "{{count}} data agendada depois dessa é removida. Pode reativar o pagamento mais tarde, mas sem as alterações que tenha feito a uma data específica.",
+        "removed_other": "{{count}} datas agendadas depois dessa são removidas. Pode reativar o pagamento mais tarde, mas sem as alterações que tenha feito a uma data específica.",
         "trigger": "Terminar"
       },
       "expectedIncome": {

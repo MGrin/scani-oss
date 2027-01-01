@@ -437,11 +437,19 @@
         "every_year_other": "每 {{count}} 年",
         "everyUnknown": "每 {{count}} × {{unit}}"
       },
+      "bringBack": {
+        "trigger": "重新启用",
+        "confirm": "重新启用这笔付款",
+        "done": "付款已重新启用",
+        "pending": "正在重新启用付款",
+        "consequence": "原有排程会重新开始，不设结束日期。付款结束期间已经过去的日期会记为已跳过，而不是逾期。",
+        "consequenceSince": "原有排程会重新开始，不设结束日期。{{date}} 之后已经过去的日期会记为已跳过，而不是逾期。截至 {{date}} 仍未处理的日期会重新变为待处理。"
+      },
       "endPayment": {
         "base": "于 {{date}} 结束 {{vendor}}。它将不再出现在“即将到期”中，已付和已跳过的历史记录会保留。",
         "checking": "正在检查这会移除多少个已排定的日期…",
         "noneRemoved": "之后没有需要移除的已排定日期。",
-        "removed_other": "之后 {{count}} 个已排定的日期将被移除。此操作无法撤销——Scani 无法恢复已结束的付款。",
+        "removed_other": "之后 {{count}} 个已排定的日期将被移除。之后可以重新启用这笔付款，但你对单个日期所做的更改不会恢复。",
         "trigger": "结束",
         "confirm": "结束这笔付款",
         "ended": "付款已结束",
