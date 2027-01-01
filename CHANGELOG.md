@@ -19,6 +19,20 @@ version heading stays there permanently, above every future release. This
 comment is deliberately in that position; explanatory prose should not be.
 -->
 
+## [0.58.0](https://github.com/MGrin/scani-oss/compare/v0.57.0...v0.58.0) (2027-01-01)
+
+
+### Features
+
+* **payments:** an ended payment can be brought back ([225aa46](https://github.com/MGrin/scani-oss/commit/225aa4609d55f9857bbf8355364fc2f156839bf2))
+
+
+### Bug Fixes
+
+* **app:** the demo no longer offers a cash funding report it cannot load ([c774541](https://github.com/MGrin/scani-oss/commit/c774541aa7e3a85539629f37443141421daf7ee0))
+* choosing from a list in a phone-size form no longer drags the form ([995c994](https://github.com/MGrin/scani-oss/commit/995c994b5a3e5c4016d4fceb36c4801e4db9c63b))
+* **returns:** Home waits for the current return instead of drawing an earlier one ([77bd872](https://github.com/MGrin/scani-oss/commit/77bd872168ba576e01f753da2eac60d81c3114db))
+
 ## [0.57.0](https://github.com/MGrin/scani-oss/compare/v0.56.0...v0.57.0) (2027-01-01)
 
 
