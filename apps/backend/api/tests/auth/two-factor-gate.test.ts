@@ -98,7 +98,11 @@ async function signInWithOtp(jar: Jar, email: string): Promise<Response> {
   return post(jar, '/sign-in/email-otp', { email, otp });
 }
 
-async function followMagicLink(jar: Jar, email: string): Promise<Response> {
+async function followMagicLink(
+  jar: Jar,
+  email: string,
+  callbackURL = `${ORIGIN}/`
+): Promise<Response> {
   const token = crypto.randomUUID();
   const ctx = await auth.$context;
   await ctx.internalAdapter.createVerificationValue({
@@ -106,7 +110,7 @@ async function followMagicLink(jar: Jar, email: string): Promise<Response> {
     value: JSON.stringify({ type: 'magic-link', email }),
     expiresAt: new Date(Date.now() + 15 * 60 * 1000),
   });
-  const url = `${API}/magic-link/verify?token=${token}&callbackURL=${encodeURIComponent(`${ORIGIN}/`)}`;
+  const url = `${API}/magic-link/verify?token=${token}&callbackURL=${encodeURIComponent(callbackURL)}`;
   return jar.take(await auth.handler(new Request(url, { headers: { cookie: jar.header() } })));
 }
 
@@ -175,6 +179,43 @@ describe('2FA gate on scani sign-in paths (SC-1646)', () => {
     expect(res.headers.get('location')).toBe(`${ORIGIN}/sign-in/2fa`);
     expect(await sessionCount(id)).toBe(before);
     expect(jar.has('session_token')).toBe(false);
+  });
+
+  // The shape the OAuth server signs: one lost character breaks the signature.
+  const OAUTH_RETURN =
+    '/oauth/authorize?response_type=code&client_id=client-1' +
+    '&redirect_uri=http%3A%2F%2Flocalhost%3A8080%2Fcallback%3Fa%3D1%26b%3D2' +
+    '&scope=openid%20offline_access&state=a%2Bb%3D&exp=1&sig=x%2By%2Fz%3D';
+
+  /** Where the challenge page is told to go after a link carrying `returnTo`. */
+  async function challengeReturnTo(returnTo: string): Promise<string | null> {
+    const { email } = await probeUser();
+    await enrol(email);
+    const callback = new URL(`${ORIGIN}/auth/callback`);
+    callback.searchParams.set('returnTo', returnTo);
+    const res = await followMagicLink(new Jar(), email, callback.toString());
+    expect(res.status).toBe(302);
+    const landed = new URL(res.headers.get('location') ?? '');
+    expect(`${landed.origin}${landed.pathname}`).toBe(`${ORIGIN}/sign-in/2fa`);
+    return landed.searchParams.get('returnTo');
+  }
+
+  test.each([
+    ['as it is', OAUTH_RETURN],
+    ['encoded once more', encodeURIComponent(OAUTH_RETURN)],
+  ])('2FA on: a magic link keeps a returnTo with several parameters, %s', async (_, sent) => {
+    expect(await challengeReturnTo(sent)).toBe(OAUTH_RETURN);
+  });
+
+  test.each([
+    'https://evil.example/',
+    '//evil.example/',
+    '/\\evil.example/',
+    encodeURIComponent('https://evil.example/'),
+    encodeURIComponent('//evil.example/'),
+    encodeURIComponent(encodeURIComponent('//evil.example/')),
+  ])('2FA on: a magic link to %s drops the returnTo', async (sent) => {
+    expect(await challengeReturnTo(sent)).toBeNull();
   });
 
   test('wrong codes end the challenge', async () => {

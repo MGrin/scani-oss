@@ -95,7 +95,12 @@ export function twoFactorGatePlugin(opts: {
             );
 
             if (ctx.path === '/magic-link/verify') {
-              throw ctx.redirect(`${opts.appUrl}/sign-in/2fa`);
+              const challenge = new URL(`${opts.appUrl}/sign-in/2fa`);
+              const returnTo = returnToOf(ctx.query?.callbackURL, opts.appUrl);
+              if (returnTo && ctx.context.isTrustedOrigin(returnTo, { allowRelativePaths: true })) {
+                challenge.searchParams.set('returnTo', returnTo);
+              }
+              throw ctx.redirect(challenge.toString());
             }
             return ctx.json({ twoFactorRedirect: true, twoFactorMethods: ['totp'] });
           }),
@@ -103,6 +108,21 @@ export function twoFactorGatePlugin(opts: {
       ],
     },
   };
+}
+
+/**
+ * The `returnTo` on a magic link's callback URL. Better-Auth's verify decodes
+ * that URL once more than it was encoded, so the app may encode the value twice
+ * to survive it. This reads the URL before that decoding and takes either form.
+ */
+function returnToOf(callbackURL: unknown, appUrl: string): string | null {
+  if (typeof callbackURL !== 'string') return null;
+  try {
+    const value = new URL(callbackURL, appUrl).searchParams.get('returnTo');
+    return value && /^(?:%2F|https?%3A)/i.test(value) ? decodeURIComponent(value) : value;
+  } catch {
+    return null;
+  }
 }
 
 type HookContext = Parameters<Parameters<typeof createAuthMiddleware>[0]>[0];
