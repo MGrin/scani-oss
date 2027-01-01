@@ -36,6 +36,9 @@ comment is deliberately in that position; explanatory prose should not be.
 * **portfolio:** report recorded monthly account cash funding ([2fdfc13](https://github.com/MGrin/scani-oss/commit/2fdfc13cac1cb1528aaeea4f6b4faf55dbb23dd8))
 * restore strict rollover-enabled monthly budgets ([4656cc9](https://github.com/MGrin/scani-oss/commit/4656cc95090ae8f3f6b38d210cba8cf0132a95ae))
 * **spending:** compare paired UTC monthly periods ([7c75ef6](https://github.com/MGrin/scani-oss/commit/7c75ef6b0845837ab83213828ef418fcccb19201))
+* **spending:** export the monthly category overview as CSV or Excel ([e888785](https://github.com/MGrin/scani-oss/commit/e888785e910e4ae4f93f26139fe388099f6a7d20))
+* **api:** a program can read a user's bills, with a token that reads bills only ([c3a675f](https://github.com/MGrin/scani-oss/commit/c3a675f790c4dcec4a8d8562f520e566607c4aac))
+* **import:** read the CSV exports of Trade Republic, Trading 212 and DEGIRO; a share from them has no price yet ([073dc9e](https://github.com/MGrin/scani-oss/commit/073dc9efd5aa77d44cc1918065c1a9fa6681ebfd))
 
 
 ### Bug Fixes
@@ -57,6 +60,14 @@ comment is deliberately in that position; explanatory prose should not be.
 * **ui:** separate budget comparisons from edit sheets ([abc4d8d](https://github.com/MGrin/scani-oss/commit/abc4d8d7ca1616b8b9900e465dd9e3135b46846b))
 * **worker:** a balance sync that re-reads stored rows no longer rebuilds history ([74e30e7](https://github.com/MGrin/scani-oss/commit/74e30e7380bedfd32dd6ce4f6d2c9ad3d83a6a6a))
 * **worker:** the database backup no longer holds the dump in memory ([7f9d8ec](https://github.com/MGrin/scani-oss/commit/7f9d8ec83e9f5af365a933449e00d03335107685))
+* **auth:** signing in by e-mail link keeps the whole return address ([ea092fa](https://github.com/MGrin/scani-oss/commit/ea092fa5444730d1ea2849692564face2cea08de))
+* **auth:** return addresses with control characters are refused ([53d6b30](https://github.com/MGrin/scani-oss/commit/53d6b3031014af551d7501c4fbea538392d2ae64))
+* **app:** recover when the entry script or the session check fails during a deploy ([6eddcc7](https://github.com/MGrin/scani-oss/commit/6eddcc746bc395f7e938c1e91f028af9e4acab53))
+* **sync:** a refresh that meets a slow or refusing provider says so ([ed81672](https://github.com/MGrin/scani-oss/commit/ed81672c0ac98fdb57fc4e02a1ea93a6f57705c2))
+* **pricing:** report a CoinGecko rate limit only when the retries run out ([767c7a7](https://github.com/MGrin/scani-oss/commit/767c7a7a9f93c2b668aa084e434a6e16b221911d))
+* **self-hosting:** clearer first-boot and rerun guidance ([7db4770](https://github.com/MGrin/scani-oss/commit/7db4770b1f347d3fd382e778dafc530183b93f1b))
+* **tests:** declare the dependency of the export tests ([4a34ee7](https://github.com/MGrin/scani-oss/commit/4a34ee7ef82c9e3a098a07d27eb019568a109c15))
+* **budgets:** read a month's budget categories once ([66927e3](https://github.com/MGrin/scani-oss/commit/66927e3756e9f6d65402e362edc927bca05554f6))
 
 ## [0.56.0](https://github.com/MGrin/scani-oss/compare/v0.55.6...v0.56.0) (2026-11-23)
 
