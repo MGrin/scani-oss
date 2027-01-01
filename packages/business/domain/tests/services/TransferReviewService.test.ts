@@ -2422,7 +2422,11 @@ describe('TransferReviewService — reopening an answer that had to create its d
     expect(await balanceIn(f)).toEqual(['250']);
   });
 
-  const typed = (holdingId: string, balance: string, editCause?: 'flow' | 'growth' | 'correction') =>
+  const typed = (
+    holdingId: string,
+    balance: string,
+    editCause?: 'flow' | 'growth' | 'correction'
+  ) =>
     Container.get(UpdateHoldingUseCase).execute(
       holdingId,
       { balance, ...(editCause ? { editCause } : {}) },

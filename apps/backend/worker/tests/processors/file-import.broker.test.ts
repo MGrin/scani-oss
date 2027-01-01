@@ -405,6 +405,23 @@ describe('FileImportProcessor: a broker export', () => {
     expect(before.filter((row) => !kept.has(row.id))).toEqual([]);
   });
 
+  test('one Trading 212 ID on two events in two files does not turn the first into the second', async () => {
+    const owner = await seed('GBP');
+    const [header = '', deposit = ''] = (await fixtureFor('trading212.csv')(owner.isin)).split(
+      '\n'
+    );
+    await upload(owner, `${header}\n${deposit}\n`, PLAIN_212);
+    expect(await balancesOf(owner.accountId)).toEqual({ GBP: '1000' });
+
+    const withdrawal = deposit
+      .replace('Deposit', 'Withdrawal')
+      .replace('2026-03-02', '2026-05-06')
+      .replace('1000.00', '-40.00');
+    const { warnings } = await upload(owner, `${header}\n${withdrawal}\n`);
+    expect(await balancesOf(owner.accountId)).toEqual({ GBP: '960' });
+    expect(warnings).toEqual([expect.stringMatching(/may be counted twice/)]);
+  });
+
   describe('where the old reading had been told where the money went', () => {
     const SECOND_BUY = { ...BUY, shares: '5.00', amount: '-300.00', fee: '' };
 
