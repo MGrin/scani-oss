@@ -19,6 +19,16 @@ version heading stays there permanently, above every future release. This
 comment is deliberately in that position; explanatory prose should not be.
 -->
 
+## [0.58.2](https://github.com/MGrin/scani-oss/compare/v0.58.1...v0.58.2) (2027-01-01)
+
+
+### Bug Fixes
+
+* **import:** an amount beside shares delivered to or from Trade Republic is not added to the cash ([c07538e](https://github.com/MGrin/scani-oss/commit/c07538e8d9f924aa0b15187f7d1c4ec8844bd713))
+* **review:** an answer about a balance gap is not retired when an undo could not put its amount back ([cad90ea](https://github.com/MGrin/scani-oss/commit/cad90ea4afd0fedef8e5068009004ed2d85c6ad5))
+* **review:** taking back an answer also takes its amount out of an account the answer opened and another transfer used since ([6192aed](https://github.com/MGrin/scani-oss/commit/6192aedf271f8ade4ea513d399c39a78653f8f59))
+* **review:** the text before changing an answer says that the amount a holding was opened with comes off ([d8970d5](https://github.com/MGrin/scani-oss/commit/d8970d5a55547f1cab2fc2131f70035ad4c4458e))
+
 ## [0.58.1](https://github.com/MGrin/scani-oss/compare/v0.58.0...v0.58.1) (2027-01-01)
 
 
