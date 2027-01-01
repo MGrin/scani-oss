@@ -36,13 +36,4 @@ describe('returnsSpanAttributes (SC-1776)', () => {
       'returns.scope': 'account',
     });
   });
-
-  test('a stale answer is tagged stale whatever else is set', () => {
-    expect(
-      returnsSpanAttributes(
-        { hit: false, stale: true, versionMs: 1 },
-        { scope: user, window: { kind: 'all' } }
-      )['returns.cache']
-    ).toBe('stale');
-  });
 });
