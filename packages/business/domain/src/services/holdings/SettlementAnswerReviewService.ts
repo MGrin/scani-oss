@@ -391,7 +391,8 @@ export class SettlementAnswerReviewService {
     );
     await this.classification.labelHoldings(userId, unclassified, transaction);
     if (funded.length) await this.cache.apply(userId, funded, transaction);
-    if (stayed.length) await this.cache.refresh(userId, stayed, transaction);
+    // Every holding that was there gets its rows' money back on the balance shown.
+    await this.cache.refresh(userId, [...new Set([...needed, ...stayed])], transaction);
 
     let outcome: RestoredObservation = 'gone';
     if (observation) {

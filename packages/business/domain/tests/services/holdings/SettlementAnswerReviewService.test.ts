@@ -14,6 +14,7 @@ import * as schema from '@scani/db/schema';
 import { and, eq, inArray, sql } from 'drizzle-orm';
 import { Container } from 'typedi';
 import { HoldingBalanceObservationRepository } from '../../../src/repositories/HoldingBalanceObservationRepository';
+import { HoldingCacheWriter } from '../../../src/services/feeds/HoldingCacheWriter';
 import { BalanceGapService } from '../../../src/services/holdings/BalanceGapService';
 import { EXCHANGE_BALANCE_SYNC_SOURCE } from '../../../src/services/holdings/balance-sync-sources';
 import { SettlementAnswerReviewService } from '../../../src/services/holdings/SettlementAnswerReviewService';
@@ -21,7 +22,12 @@ import { TransferReviewService } from '../../../src/services/TransferReviewServi
 import { UpdateHoldingUseCase } from '../../../src/use-cases/UpdateHoldingUseCase';
 import { withTestDb } from '../../../test/helpers/db';
 import { makeCredential, makeInstitution, makeUser } from '../../../test/helpers/factories';
-import { makeAccount, makeHolding, makeToken } from '../../../test/helpers/factories-extra';
+import {
+  makeAccount,
+  makeHolding,
+  makeToken,
+  seedReading,
+} from '../../../test/helpers/factories-extra';
 
 const T0 = new Date('2026-06-01T00:00:00Z');
 const T1 = new Date('2026-06-26T00:00:00Z');
@@ -185,8 +191,17 @@ async function movedFixture(
         accountId: elsewhere.id,
         tokenId: usd.id,
         balance: '700',
-        source: 'manual',
+        source: synced ? EXCHANGE_BALANCE_SYNC_SOURCE : 'manual',
+        ...(synced ? { kind: 'feed' as const } : {}),
       });
+  if (synced && destination)
+    await seedReading(tx, {
+      userId: user.id,
+      holdingId: destination.id,
+      balance: '700',
+      at: T0,
+      authority: 'provider',
+    });
   const [, closing] = await observe(tx, user.id, cash.id, [
     [T0, '1000'],
     [T1, '800'],
@@ -197,6 +212,8 @@ async function movedFixture(
     feeQuantity: '5',
   });
   await settlement(tx, cash, 'settle_out', '-200', new Date('2026-06-20T00:00:00Z'), 'trade-9');
+  // Written directly, so the cache follows it as it does after every production write.
+  await Container.get(HoldingCacheWriter).refresh(user.id, [cash.id], tx);
   return { user, cash, elsewhere, closing: closing! };
 }
 
@@ -1078,6 +1095,27 @@ describe('SettlementAnswerReviewService — a holding the answer opened and othe
         expect(await ledger(tx, user.id)).toEqual(before);
       }
     });
+  });
+});
+
+test('a synced holding that was there before shows its balance again once the answer is back', async () => {
+  await withTestDb(async (tx) => {
+    const { user, closing, elsewhere } = await movedFixture(tx, {
+      createDestination: false,
+      destinationSynced: true,
+    });
+    const shown = () => destinationBalances(tx, user.id, elsewhere.id);
+    expect(await shown()).toEqual(['895']);
+    const service = new SettlementAnswerReviewService();
+    for (let round = 0; round < 2; round++) {
+      const outcome = await service.retire(user.id, closing.id, { confirmOtherHolding: true }, tx);
+      if (!('retired' in outcome)) throw new Error(`refused: ${outcome.refusal}`);
+      expect(await shown()).toEqual(['700']);
+      expect(await service.undoRetire(user.id, outcome.retired.id, new Date(), tx)).toHaveProperty(
+        'restored'
+      );
+      expect(await shown()).toEqual(['895']);
+    }
   });
 });
 
