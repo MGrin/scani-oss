@@ -38,16 +38,27 @@ export class CategoryBudgetRolloverService {
   ): Promise<BudgetReadResult> {
     try {
       const current = await snapshot.execute(sql`
-        select b.category_id "categoryId",c.name "categoryName",c.color "categoryColor",
+        select b.category_id "categoryId",b.category_name "categoryName",b.category_color "categoryColor",
           b.token_id "tokenId",token.symbol,token.name "tokenName",token.is_active "tokenActive",
           b.limit,b.rollover_enabled "rolloverEnabled",
-          (c.id is not null and c.parent_id is null and tt.code='fiat' and ${customTokenVisibleTo(userId, 'token')}
+          (b.owned_category_id is not null and b.category_parent_id is null and tt.code='fiat'
+            and ${customTokenVisibleTo(userId, 'token')}
             and b.limit ~ '^[0-9]{1,15}([.][0-9]{1,18})?$') valid
-        from monthly_category_budgets b
-        left join transaction_categories c on c.id=b.category_id and c.user_id=b.user_id
+        from (
+          select budget.id,budget.category_id,budget.token_id,budget.limit,budget.rollover_enabled,
+            c.id owned_category_id,c.name category_name,c.color category_color,c.parent_id category_parent_id
+          from (select b.* from monthly_category_budgets b
+            where b.user_id=${userId} and b.month=${`${month}-01`}::date) budget
+          -- A full join is never a nested loop, so each side is read once. As a left join, stale
+          -- statistics made PostgreSQL read all of the user's categories again for every budget.
+          full join (select id,name,color,parent_id from transaction_categories where user_id=${userId}) c
+            on c.id=budget.category_id
+          -- Keeps the filter below from turning the full join back into a left join.
+          offset 0
+        ) b
         left join tokens token on token.id=b.token_id left join token_types tt on tt.id=token.type_id
-        where b.user_id=${userId} and b.month=${`${month}-01`}::date
-        order by token.symbol collate "C",b.token_id,c.name collate "C",b.category_id
+        where b.id is not null
+        order by token.symbol collate "C",b.token_id,b.category_name collate "C",b.category_id
       `);
       const bases: CategoryBudgetBase[] = [];
       const seen = new Set<string>();
