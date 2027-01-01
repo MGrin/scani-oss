@@ -336,14 +336,21 @@ jobs:
         run: bun run db:drift:check
 
   test:
-    name: Test
+    name: Test (${{ matrix.shard }}/${{ strategy.job-total }})
     needs: detect-changes
-    # Run the full repo suite whenever any code or dependency changed.
-    # The suite finishes in ~13s on the GH runner — much cheaper than
-    # the per-package scoping it replaced, and immune to "PR only touches
-    # apps/backend/api so test job skips entirely" gaps.
+    # Run the full repo suite whenever any code or dependency changed: immune
+    # to "PR only touches apps/backend/api so test job skips entirely" gaps.
+    #
+    # Split because the whole suite in one job took about 9 minutes. Each shard
+    # has its own Postgres, and `CI Success` reads the matrix as one result, so
+    # one red or cancelled shard is red. The denominator is the matrix's own
+    # length, so adding a shard here is the whole edit.
     if: ${{ needs.detect-changes.outputs.code == 'true' || needs.detect-changes.outputs.deps == 'true' || needs.detect-changes.outputs.ci-config == 'true' }}
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
     # Postgres is only booted when this job runs. `withTestDb` wraps each
     # test in a rolled-back transaction so tests share the schema but not
     # state. Redis is not needed — the rate-limiter falls through to its
@@ -398,7 +405,7 @@ jobs:
       - name: Test
         # Preload + timeout come from `bunfig.toml` at the repo root —
         # the package.json `test` script restates them for clarity.
-        run: bun run test
+        run: bun run test -- --shard=${{ matrix.shard }}/${{ strategy.job-total }}
         env:
           NODE_ENV: test
           DATABASE_URL: postgres://scani:scani@localhost:5433/scani?sslmode=disable
@@ -418,10 +425,18 @@ jobs:
     # blockchain.info, so this required job — `CI Success` is gated on it,
     # and the ruleset is gated on `CI Success` — depended on a third
     # party's rate limiter and the runner's IP luck (SC-490).
-    name: E2E (Playwright)
+    #
+    # Split because the whole suite in one job took about 13 minutes, the
+    # longest wait of a pull request. Each shard boots its own stack; the
+    # denominator is the matrix's own length.
+    name: E2E (Playwright ${{ matrix.shard }}/${{ strategy.job-total }})
     needs: detect-changes
     if: ${{ needs.detect-changes.outputs.e2e == 'true' || needs.detect-changes.outputs.ci-config == 'true' }}
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
     # SC-925. THE JOB BUDGET IS A BACKSTOP AND MUST NOT BE THE BINDING
     # CONSTRAINT, because it is the only budget here whose expiry is
     # ILLEGIBLE. `timeout-minutes` on a JOB kills it as `cancelled` — neither
@@ -627,7 +642,7 @@ jobs:
       # green, to the new slowest green.
       - name: Run Playwright suite
         timeout-minutes: 25
-        run: cd apps/e2e && bun run test:e2e -- --project=chromium --project=webkit --project=iphone --project=ipad
+        run: cd apps/e2e && bun run test:e2e -- --project=chromium --project=webkit --project=iphone --project=ipad --shard=${{ matrix.shard }}/${{ strategy.job-total }}
         env:
           CI: "true"
 
@@ -635,7 +650,7 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: playwright-report
+          name: playwright-report-${{ matrix.shard }}
           path: apps/e2e/playwright-report/
           retention-days: 7
 

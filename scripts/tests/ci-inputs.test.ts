@@ -321,7 +321,7 @@ describe.if(ACTIONS_IS_CI)('SC-1161 — every gated Actions job sees what it con
   test('control: a step no resolver knows is reported, not ignored', () => {
     const ci = WORKFLOWS.find((w) => w.path === '.github/workflows/ci.yml') as WorkflowFile;
     const mutated = WORKFLOWS.map((w) =>
-      w === ci ? { ...w, text: w.text.replace(/run: bun run test\b/, 'run: make everything') } : w
+      w === ci ? { ...w, text: w.text.replace(/run: bun run test\b.*/, 'run: make everything') } : w
     );
     const job = gatedJobs(mutated).find((j) => j.jobId === 'test') as GatedJob;
     expect(inputsOf(job, REPO, mutated).unresolved).toContain('make everything');
