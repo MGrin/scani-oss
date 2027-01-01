@@ -47,12 +47,12 @@ function mockBody(body: unknown) {
 async function fixture(name: string) {
   return Bun.file(new URL(`../fixtures/price-bars/${name}.json`, import.meta.url)).json();
 }
-function chart(at: string, timeZone: string, price = 100) {
+function chart(at: string, timeZone: string, price = 100, currency = 'USD') {
   return {
     chart: {
       result: [
         {
-          meta: { exchangeTimezoneName: timeZone, gmtoffset: -14400 },
+          meta: { currency, exchangeTimezoneName: timeZone, gmtoffset: -14400 },
           timestamp: [stamp(at)],
           indicators: { quote: [{ close: [price] }] },
         },
@@ -187,7 +187,7 @@ describe('provider close-day contracts', () => {
       Response.json(
         String(input).includes('GBPUSD')
           ? chart('2026-07-12T23:00:00Z', 'Europe/London', 2)
-          : chart('2026-07-13T07:00:00Z', 'Europe/London', 100)
+          : chart('2026-07-13T07:00:00Z', 'Europe/London', 100, 'GBP')
       )) as unknown as typeof fetch;
     const quotes = await new YahooFinanceProvider(limiter).fetchHistoricalRange(
       makeMockToken({ symbol: 'VOD.L' }),
@@ -323,7 +323,7 @@ test('Yahoo current conversion can use an in-progress FX observation without cal
     Response.json(
       String(input).includes('GBPUSD')
         ? chart('2026-07-13T15:00:00Z', 'Europe/London', 2)
-        : chart('2026-07-13T07:00:00Z', 'Europe/London', 100)
+        : chart('2026-07-13T07:00:00Z', 'Europe/London', 100, 'GBP')
     )) as unknown as typeof fetch;
   const p = new YahooFinanceProvider(limiter);
   const token = makeMockToken({ symbol: 'VOD.L' });
@@ -338,7 +338,11 @@ test('Yahoo never invents a trading date when the exchange timezone is absent', 
   mockBody({
     chart: {
       result: [
-        { timestamp: [stamp('2026-01-12T00:30:00Z')], indicators: { quote: [{ close: [100] }] } },
+        {
+          meta: { currency: 'USD' },
+          timestamp: [stamp('2026-01-12T00:30:00Z')],
+          indicators: { quote: [{ close: [100] }] },
+        },
       ],
     },
   });

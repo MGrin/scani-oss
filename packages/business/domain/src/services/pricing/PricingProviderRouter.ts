@@ -4,6 +4,8 @@ import { ProviderRegistry } from '@scani/providers/core/registry';
 import { pricingCircuitBreaker } from '@scani/rate-limiter';
 import { Container, Service } from 'typedi';
 import { TokenRepository } from '../../repositories/TokenRepository';
+import { ISIN_SEGMENT } from '../feeds/legacy/statement-batch';
+import { IsinListingService, listingOf } from './IsinListingService';
 import { type CurrentPriceWrite, type PairAt, PriceWriter } from './PriceWriter';
 import { PricingFailureCacher } from './PricingFailureCacher';
 import {
@@ -37,7 +39,10 @@ const US_EXCHANGE_IDS: ReadonlySet<string> = new Set([
   'US',
 ]);
 
-type ProviderAdapterMap = Record<PricingProviderKey, PricingProvider>;
+/** Without `yahoo` where Yahoo is not registered: the api, and an install priced by the cloud. */
+type ProviderAdapterMap = Record<Exclude<PricingProviderKey, 'yahoo'>, PricingProvider> & {
+  yahoo?: PricingProvider;
+};
 
 /**
  * Routes tokens to upstream pricing providers, executes batched
@@ -50,6 +55,7 @@ export class PricingProviderRouter {
   private readonly tokenRepository = Container.get(TokenRepository);
   private readonly priceWriter = Container.get(PriceWriter);
   private readonly failureCacher = Container.get(PricingFailureCacher);
+  private readonly isinListings = Container.get(IsinListingService);
 
   private readonly providers: ProviderAdapterMap;
   private readonly googleSheetsAvailable: boolean;
@@ -104,6 +110,7 @@ export class PricingProviderRouter {
       coinGecko: buildAdapter('coinGecko'),
       defiLlama: buildAdapter('defiLlama'),
       finnhub: buildAdapter('finnhub'),
+      ...(findByKey(PRICING_PROVIDER_REGISTRY_KEYS.yahoo) ? { yahoo: buildAdapter('yahoo') } : {}),
       googleSheets: buildAdapter('googleSheets'),
     };
 
@@ -119,7 +126,8 @@ export class PricingProviderRouter {
     changed?: PairAt[]
   ): Promise<PricingResult[]> {
     if (tokens.length === 0) return [];
-    const tokensByProvider = await this.groupTokensByProvider(tokens);
+    const listed = await this.isinListings.withListings(tokens);
+    const tokensByProvider = await this.groupTokensByProvider(listed.tokens);
     return await this.fetchFromAllProviders(
       tokensByProvider,
       baseCurrencyToken,
@@ -150,6 +158,18 @@ export class PricingProviderRouter {
 
     for (const { token, typeCode } of tokensWithType) {
       if (!typeCode) continue;
+
+      // An ISIN is not a ticker, so no other provider may be asked for one.
+      // The listing's quote names its own currency, which Yahoo converts from.
+      if (token.marketSegment === ISIN_SEGMENT) {
+        const symbol = listingOf(token)?.symbol;
+        if (symbol && this.providers.yahoo) {
+          const routed = groupedTokens.get('yahoo') ?? [];
+          routed.push({ token, provider: 'yahoo', providerTokenId: symbol });
+          groupedTokens.set('yahoo', routed);
+        }
+        continue;
+      }
 
       let provider: PricingProviderKey | null = null;
       let providerTokenId: string | undefined;
@@ -382,6 +402,7 @@ export class PricingProviderRouter {
       'exchangeRate',
       'coinGecko',
       'finnhub',
+      'yahoo',
       'defiLlama',
     ];
 

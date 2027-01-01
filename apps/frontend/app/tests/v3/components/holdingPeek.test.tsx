@@ -152,6 +152,23 @@ describe('the four facts above the fold', () => {
     expect(priceFact('frankfurter_historical')).not.toContain('frankfurter_historical');
   });
 
+  test('a share whose ISIN has no clear listing says so, once', () => {
+    const notes = (overrides: Partial<HoldingWithDetails>) =>
+      (
+        holdingPeekSpec(holding({ value: null, price: undefined, ...overrides }), CONTEXT)
+          .sections ?? []
+      )
+        .flatMap((section) => section.facts)
+        .map((fact) => renderNode(fact.value))
+        .filter((text) => text.includes('left out of your net worth'));
+    expect(notes({ unlistedIsin: true, unpriceable: true })).toEqual([
+      expect.stringContaining('which exchange listing this ISIN belongs to'),
+    ]);
+    expect(notes({ unpriceable: true })).toEqual([
+      expect.stringContaining('No source has ever quoted this token'),
+    ]);
+  });
+
   test('the identity names the token and where it is held', () => {
     const spec = holdingPeekSpec(holding(), CONTEXT);
     expect(spec.title).toBe('BTC');

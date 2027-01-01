@@ -938,6 +938,7 @@
         "source": "Sumber",
         "added": "Ditambahkan",
         "price": "Harga",
+        "unlistedIsinNote": "Kami tidak dapat memastikan pencatatan bursa mana yang sesuai dengan ISIN ini, jadi kami tidak menampilkan harga daripada menebaknya. Aset ini dikeluarkan dari kekayaan bersih Anda, bukan dihitung sebagai nol.",
         "unpriceableNote": "Tidak ada sumber yang pernah memberi harga untuk token ini, dan untuk sementara kami berhenti bertanya. Token ini dikeluarkan dari kekayaan bersih Anda, bukan dihitung sebagai nol.",
         "priceAge": "Usia harga",
         "staleNote": "Kutipan harga di balik nilai ini lebih lama daripada yang kami anggap terkini untuk jenis harga ini. Nilainya adalah nilai pada saat itu, dan tetap dihitung dalam total Anda.",
@@ -1532,7 +1533,11 @@
         "revoking": "Mencabut token",
         "allowWrites": "Izinkan perubahan",
         "allowWritesHint": "Agen dapat mencatat pergerakan, menambah aset, dan menjawab pertanyaan peninjauan. Setiap perubahan tercantum di Perubahan agen dan dapat dibatalkan.",
-        "canWrite": "dapat membuat perubahan"
+        "canWrite": "dapat membuat perubahan",
+        "billsOnly": "Hanya tagihan",
+        "billsOnlyHint": "Token ini membaca tagihan Anda dan jumlah yang Anda bayar, dan tidak membaca portofolio Anda. Untuk dasbor rumah atau skrip.",
+        "readsBills": "hanya tagihan",
+        "billsCommand": "Untuk membaca tagihan Anda, jalankan:"
       },
       "connectedApps": {
         "title": "Aplikasi terhubung",

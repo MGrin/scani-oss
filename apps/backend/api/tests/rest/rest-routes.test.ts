@@ -26,8 +26,8 @@ describe('the REST route table (SC-1648)', () => {
       expect(reason.length).toBeGreaterThan(10);
   });
 
-  test('13 reads and 5 writes, and no two share a method and path', () => {
-    expect(REST_ROUTES.filter((r) => r.method === 'GET')).toHaveLength(13);
+  test('14 reads and 5 writes, and no two share a method and path', () => {
+    expect(REST_ROUTES.filter((r) => r.method === 'GET')).toHaveLength(14);
     expect(REST_ROUTES.filter((r) => r.method === 'POST')).toHaveLength(5);
     const keys = REST_ROUTES.map((r) => `${r.method} ${r.path}`);
     expect(new Set(keys).size).toBe(keys.length);

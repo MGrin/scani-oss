@@ -1,7 +1,11 @@
 import { BaseRepository, type DatabaseTransaction } from '@scani/db';
-import type { NewPaymentOccurrence, PaymentOccurrence } from '@scani/db/schema';
+import type {
+  NewPaymentOccurrence,
+  PaymentOccurrence,
+  PaymentOccurrenceStatus,
+} from '@scani/db/schema';
 import * as schema from '@scani/db/schema';
-import { and, asc, eq, gte, inArray, lt, lte, sql } from 'drizzle-orm';
+import { and, asc, eq, gte, inArray, lt, lte, ne, or, sql } from 'drizzle-orm';
 import { Service } from 'typedi';
 // Type-only, so nothing links the repository to the service at runtime. The
 // alternative is a second declaration of the same five fields, and the shape
@@ -11,6 +15,26 @@ import type { DueOccurrence } from '../services/payments/PaymentReminderService'
 /** A `DueOccurrence` plus the name the digest prints beside it (SC-460). */
 export interface UpcomingOccurrence extends DueOccurrence {
   vendorName: string;
+}
+
+/** One dated bill, named the way it settled (SC-1401) or would settle. */
+interface BillOccurrence {
+  id: string;
+  payee: string;
+  dueDate: string;
+  status: PaymentOccurrenceStatus;
+  currency: string;
+  expectedAmount: string | null;
+  actualAmount: string | null;
+}
+
+interface BillFilter {
+  status?: PaymentOccurrenceStatus;
+  /** Inclusive due dates, `YYYY-MM-DD`. */
+  from?: string;
+  to?: string;
+  limit: number;
+  offset: number;
 }
 
 // The materialised, stateful side of the payments layer — one row per
@@ -457,6 +481,65 @@ export class PaymentOccurrenceRepository extends BaseRepository<
         { userId, fromDate, toDate, error },
         'Failed to load occurrences due between dates'
       );
+      throw error;
+    }
+  }
+
+  /**
+   * One user's bills in every status, earliest due date first.
+   *
+   * Money owed only, and a bill still to pay only while its payment is active,
+   * as the calendar feed has it. A settled one stays after its payment ends.
+   */
+  async findBillsForUser(
+    userId: string,
+    filter: BillFilter,
+    transaction?: DatabaseTransaction
+  ): Promise<BillOccurrence[]> {
+    const { paymentOccurrences: occurrence, payments, tokens, vendors } = schema;
+    try {
+      const rows = await this.getDb(transaction)
+        .select({
+          id: occurrence.id,
+          payee: vendors.displayName,
+          dueDate: occurrence.dueDate,
+          status: occurrence.status,
+          currency: tokens.symbol,
+          // The payment's figure may have changed since a settled one was due.
+          expectedAmount: sql<
+            string | null
+          >`case when ${occurrence.status} = 'scheduled' then coalesce(${occurrence.expectedAmount}, ${payments.expectedAmount}) else ${occurrence.expectedAmount} end`,
+          actualAmount: occurrence.actualAmount,
+        })
+        .from(occurrence)
+        .innerJoin(payments, eq(occurrence.paymentId, payments.id))
+        .innerJoin(
+          vendors,
+          eq(vendors.id, sql`coalesce(${occurrence.settledVendorId}, ${payments.vendorId})`)
+        )
+        .innerJoin(
+          tokens,
+          eq(
+            tokens.id,
+            sql`coalesce(${occurrence.settledCurrencyTokenId}, ${payments.currencyTokenId})`
+          )
+        )
+        .where(
+          and(
+            eq(payments.userId, userId),
+            eq(sql`coalesce(${occurrence.settledDirection}, ${payments.direction})`, 'outflow'),
+            or(ne(occurrence.status, 'scheduled'), eq(payments.status, 'active')),
+            filter.status ? eq(occurrence.status, filter.status) : undefined,
+            filter.from ? gte(occurrence.dueDate, filter.from) : undefined,
+            filter.to ? lte(occurrence.dueDate, filter.to) : undefined
+          )
+        )
+        .orderBy(asc(occurrence.dueDate), asc(occurrence.id))
+        .limit(filter.limit)
+        .offset(filter.offset);
+      return rows.map((row) => ({ ...row, status: row.status as PaymentOccurrenceStatus }));
+    } catch (error) {
+      this.logger.error({ userId, error }, 'Failed to list bills');
       throw error;
     }
   }

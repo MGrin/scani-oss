@@ -990,6 +990,7 @@
         "syncBalance": "Sincronizar el saldo",
         "syncing": "Sincronizando…",
         "type": "Tipo",
+        "unlistedIsinNote": "No hemos podido determinar con certeza a qué cotización bursátil corresponde este ISIN, así que no mostramos un precio en lugar de adivinarlo. Queda fuera de tu patrimonio neto en lugar de contarse como cero.",
         "unpriceableNote": "Ninguna fuente ha cotizado nunca este token, y de momento hemos dejado de preguntar. Queda fuera de tu patrimonio neto en lugar de contarse como cero.",
         "priceAge": "Antigüedad del precio",
         "staleNote": "La cotización detrás de este valor es más antigua de lo que consideramos actual para este tipo de precio. El valor es el de ese momento y sigue contando en tus totales.",
@@ -3400,7 +3401,11 @@
         "revoking": "Revocando el token",
         "allowWrites": "Permitir cambios",
         "allowWritesHint": "El agente puede registrar movimientos, añadir posiciones y responder preguntas de revisión. Cada cambio aparece en Cambios de agentes y se puede deshacer.",
-        "canWrite": "puede hacer cambios"
+        "canWrite": "puede hacer cambios",
+        "billsOnly": "Solo facturas",
+        "billsOnlyHint": "Este token lee tus facturas y lo que has pagado, y nada de tu cartera. Para un panel doméstico o un script.",
+        "readsBills": "solo facturas",
+        "billsCommand": "Para leer tus facturas, ejecuta:"
       },
       "connectedApps": {
         "title": "Apps conectadas",

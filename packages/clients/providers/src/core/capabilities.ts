@@ -46,6 +46,7 @@ export type Capability =
   | 'current-balances'
   | 'transactions'
   | 'token-identity'
+  | 'security-listing'
   | 'credential-validator'
   | 'account-discoverer'
   | 'address-validator'
@@ -147,6 +148,16 @@ export interface TokenIdentityProvider extends ProviderBase {
       Provider-side rate limiter + timeout decisions stay encapsulated;
       callers swallow per-provider failures via `Promise.allSettled`. */
   searchTokens?(query: string, limit?: number): Promise<TokenSearchResult[]>;
+}
+
+export interface SecurityListing {
+  /** The symbol its quotes are asked for under; null when no listing is clear. */
+  symbol: string | null;
+}
+
+export interface SecurityListingProvider extends ProviderBase {
+  /** The listing of each ISIN. One that could not be looked up is absent, which is no verdict. */
+  findListings(isins: readonly string[]): Promise<Map<string, SecurityListing>>;
 }
 
 /**
@@ -513,6 +524,14 @@ export function isTokenIdentityProvider(p: unknown): p is TokenIdentityProvider 
     typeof p === 'object' &&
     p !== null &&
     typeof (p as TokenIdentityProvider).enrichTokenIdentity === 'function'
+  );
+}
+
+export function isSecurityListingProvider(p: unknown): p is SecurityListingProvider {
+  return (
+    typeof p === 'object' &&
+    p !== null &&
+    typeof (p as SecurityListingProvider).findListings === 'function'
   );
 }
 

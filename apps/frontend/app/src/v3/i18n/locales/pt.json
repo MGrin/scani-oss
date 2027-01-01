@@ -990,6 +990,7 @@
         "syncBalance": "Sincronizar o saldo",
         "syncing": "A sincronizar…",
         "type": "Tipo",
+        "unlistedIsinNote": "Não conseguimos determinar com certeza a que cotação em bolsa corresponde este ISIN, por isso não mostramos um preço em vez de o adivinhar. Fica de fora do seu património líquido, em vez de ser contado como zero.",
         "unpriceableNote": "Nenhuma fonte alguma vez cotou este token, e por agora deixámos de perguntar. Fica de fora do seu património líquido, em vez de ser contado como zero.",
         "priceAge": "Idade da cotação",
         "staleNote": "A cotação por trás deste valor é mais antiga do que consideramos atual para este tipo de preço. O valor é o desse momento e continua a contar nos seus totais.",
@@ -3400,7 +3401,11 @@
         "revoking": "A revogar o token",
         "allowWrites": "Permitir alterações",
         "allowWritesHint": "O agente pode registar movimentos, adicionar posições e responder a perguntas de revisão. Cada alteração aparece em Alterações de agentes e pode ser desfeita.",
-        "canWrite": "pode fazer alterações"
+        "canWrite": "pode fazer alterações",
+        "billsOnly": "Apenas contas",
+        "billsOnlyHint": "Este token lê as suas contas a pagar e o que pagou, e nada da sua carteira. Para um painel doméstico ou um script.",
+        "readsBills": "apenas contas",
+        "billsCommand": "Para ler as suas contas, execute:"
       },
       "connectedApps": {
         "title": "Apps conectados",

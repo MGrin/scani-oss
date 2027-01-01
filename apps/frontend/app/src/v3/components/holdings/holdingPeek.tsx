@@ -251,7 +251,12 @@ export function holdingPeekSpec(holding: HoldingWithDetails, ctx: HoldingPeekCon
     { label: t('v3.holdings.peek.added'), value: formatDate(holding.createdAt) },
   ];
 
-  if (holding.unpriceable) {
+  if (holding.unlistedIsin) {
+    record.push({
+      label: t('v3.holdings.peek.price'),
+      value: t('v3.holdings.peek.unlistedIsinNote'),
+    });
+  } else if (holding.unpriceable) {
     // The peek is where someone lands after seeing a dash in the list and
     // wanting to know why. The list badge is the flag; this is the sentence
     // (SC-154). Placed above `History` because it explains the value the

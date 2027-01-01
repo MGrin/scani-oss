@@ -527,6 +527,27 @@ export const paymentsRouter = router({
         });
     }),
 
+  /** One page of the user's bills in any status, for a program to read. */
+  bills: protectedProcedure
+    .input(
+      strictInput(
+        z.object({
+          status: z.enum(['scheduled', 'matched', 'skipped', 'missed']).optional(),
+          from: z.string().date().optional(),
+          to: z.string().date().optional(),
+          limit: z.number().int().min(1).max(100).default(50),
+          offset: z.number().int().min(0).default(0),
+        })
+      )
+    )
+    .query(async ({ ctx, input }) => {
+      const rows = await Container.get(PaymentOccurrenceRepository).findBillsForUser(ctx.userId, {
+        ...input,
+        limit: input.limit + 1,
+      });
+      return { bills: rows.slice(0, input.limit), hasMore: rows.length > input.limit };
+    }),
+
   settleOccurrence: protectedProcedure
     .input(
       strictInput(
