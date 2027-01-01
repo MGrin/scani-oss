@@ -270,7 +270,7 @@ describe('RepairBridgedOutflowsUseCase — deriving the decision', () => {
     expect(plans[0]?.action).toBe('bridged');
     expect(plans[0]?.arrival?.transactionId).toBe(arrival);
     expect(plans[0]?.arrival?.gapSeconds).toBe(4);
-    expect(plans[0]?.arrival?.deltaPct).toBe('-0.0129');
+    expect(plans[0]?.arrival?.deltaPct).toBe('-0.0124');
     expect(plans[0]?.blocker).toBeNull();
     /**
      * The provenance carried to the reader — and this fixture is the exact

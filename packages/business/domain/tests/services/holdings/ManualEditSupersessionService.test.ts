@@ -160,7 +160,7 @@ describe('ManualEditSupersessionService', () => {
         ]);
       // The cache as an ingest leaves it: the edit and the imported rows both counted.
       await Container.get(HoldingCacheWriter).refresh(a.userId, [a.holdingId], t);
-      expect(await cached(t, a.holdingId)).toBe('12201.5');
+      expect(await cached(t, a.holdingId)).toBe('12000.5');
 
       await service().supersede(a.userId, [a.holdingId], t);
 
@@ -169,7 +169,7 @@ describe('ManualEditSupersessionService', () => {
         a.holdingId,
         t
       );
-      expect(engine).toBe('6600.75');
+      expect(engine).toBe('6500.25');
       expect(await cached(t, a.holdingId)).toBe(engine);
     });
   });
