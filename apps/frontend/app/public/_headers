@@ -40,11 +40,14 @@
   Cross-Origin-Opener-Policy: same-origin
   Cross-Origin-Resource-Policy: same-site
 
-# index.html and sw.js must never be cached by the browser
+# index.html, sw.js and boot-recovery.js must never be cached by the browser
 /index.html
   Cache-Control: no-cache, no-store, must-revalidate
 
 /sw.js
+  Cache-Control: no-cache, no-store, must-revalidate
+
+/boot-recovery.js
   Cache-Control: no-cache, no-store, must-revalidate
 
 /version.json

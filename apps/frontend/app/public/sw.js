@@ -17,7 +17,7 @@ const STATIC_CACHE = `scani-static-${CACHE_VERSION}`;
 const DYNAMIC_CACHE = `scani-dynamic-${CACHE_VERSION}`;
 const API_CACHE = `scani-api-${CACHE_VERSION}`;
 
-const STATIC_ASSETS = ['/', '/manifest.json', '/favicon.ico'];
+const STATIC_ASSETS = ['/', '/boot-recovery.js', '/manifest.json', '/favicon.ico'];
 const API_ROUTES = ['/trpc'];
 
 // Files that should NEVER be served from cache

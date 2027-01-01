@@ -13,6 +13,7 @@ import {
   authFailureMessage,
   classifyAuthFailure,
   isOnline,
+  isTransientAuthError,
   withDeadline,
 } from '@/lib/auth-network';
 import { safeReturnTo } from '@/lib/return-origins';
@@ -188,6 +189,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       const res = await withDeadline(authClient.getSession(), AUTH_CALL_TIMEOUT_MS);
       if (!mounted.current || epoch !== probeEpoch.current || identity.current.logoutPending)
         return;
+      if (isTransientAuthError(res?.error)) throw res.error;
       const s = res?.data;
       if (s?.user) {
         const u = toAuthUser(s.user);
