@@ -16,24 +16,15 @@ function passthroughLimiter(): OutflowRateLimiter {
 const usdToken = makeMockToken({ id: 'usd', symbol: 'USD', name: 'US Dollar' });
 
 describe('YahooFinanceProvider symbol helpers', () => {
-  test('resolveYahooStockSymbol maps .NE → .NEO and infers CAD', () => {
-    expect(resolveYahooStockSymbol('XEQT.NE')).toEqual({
-      yahooSymbol: 'XEQT.NEO',
-      currency: 'CAD',
-    });
-    expect(resolveYahooStockSymbol('xeqt.ne')).toEqual({
-      yahooSymbol: 'XEQT.NEO',
-      currency: 'CAD',
-    });
+  test('resolveYahooStockSymbol maps .NE → .NEO', () => {
+    expect(resolveYahooStockSymbol('XEQT.NE')).toBe('XEQT.NEO');
+    expect(resolveYahooStockSymbol('xeqt.ne')).toBe('XEQT.NEO');
   });
 
-  test('resolveYahooStockSymbol preserves .TO and infers CAD', () => {
-    expect(resolveYahooStockSymbol('XUU.TO')).toEqual({ yahooSymbol: 'XUU.TO', currency: 'CAD' });
-  });
-
-  test('resolveYahooStockSymbol returns USD for bare US tickers', () => {
-    expect(resolveYahooStockSymbol('AAPL')).toEqual({ yahooSymbol: 'AAPL', currency: 'USD' });
-    expect(resolveYahooStockSymbol('BRK.A')).toEqual({ yahooSymbol: 'BRK.A', currency: 'USD' });
+  test('resolveYahooStockSymbol keeps other suffixes and share classes', () => {
+    expect(resolveYahooStockSymbol('XUU.TO')).toBe('XUU.TO');
+    expect(resolveYahooStockSymbol('AAPL')).toBe('AAPL');
+    expect(resolveYahooStockSymbol('BRK.A')).toBe('BRK.A');
   });
 
   test('yahooFxPairSymbol formats <FROM><TO>=X', () => {
@@ -216,5 +207,63 @@ describe('YahooFinanceProvider fetchHistoricalPrice', () => {
     } finally {
       globalThis.fetch = originalFetch;
     }
+  });
+});
+
+describe('YahooFinanceProvider takes the unit Yahoo sends', () => {
+  const at = new Date('2026-03-16T16:00:00Z');
+  const gbpToken = makeMockToken({ id: 'gbp', symbol: 'GBP', name: 'Pound Sterling' });
+
+  async function quoteOf(symbol: string, quotedIn: string | undefined, base = usdToken) {
+    const pairs: string[] = [];
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = (async (url: string) => {
+      const pair = /([A-Z]{6})(?:=|%3D)X/.exec(url)?.[1];
+      if (pair) pairs.push(pair);
+      return Response.json({
+        chart: {
+          result: [
+            {
+              meta: {
+                currency: pair ? pair.slice(3) : quotedIn,
+                exchangeTimezoneName: 'Europe/London',
+              },
+              timestamp: [
+                Date.parse(pair ? '2026-03-16T00:00:00Z' : '2026-03-16T08:00:00Z') / 1000,
+              ],
+              indicators: { quote: [{ close: [pair ? 2 : 250] }] },
+            },
+          ],
+          error: null,
+        },
+      });
+    }) as unknown as typeof fetch;
+    try {
+      const provider = new YahooFinanceProvider(passthroughLimiter());
+      const token = makeMockToken({ id: 'x', symbol });
+      const quote = await provider.fetchHistoricalPrice(token, at, { baseCurrency: base });
+      return { price: quote?.price ?? null, pairs };
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  }
+
+  test.each([
+    ['FOO.L', 'GBp', '5', ['GBPUSD']],
+    ['FOO.L', 'GBP', '500', ['GBPUSD']],
+    ['FOO.L', 'USD', '250', []],
+    ['FOO.JO', 'ZAc', '5', ['ZARUSD']],
+    ['FOO.TA', 'ILA', '5', ['ILSUSD']],
+    ['FOO', 'EUR', '500', ['EURUSD']],
+  ])('%s quoted in %s is worth %s USD', async (symbol, quotedIn, price, pairs) => {
+    expect(await quoteOf(symbol, quotedIn)).toEqual({ price, pairs });
+  });
+
+  test('pence for a base of pounds are divided and not converted', async () => {
+    expect(await quoteOf('FOO.L', 'GBp', gbpToken)).toEqual({ price: '2.5', pairs: [] });
+  });
+
+  test.each(['USX', 'gbp', undefined])('no price for the unit %p', async (quotedIn) => {
+    expect(await quoteOf('FOO.L', quotedIn)).toEqual({ price: null, pairs: [] });
   });
 });

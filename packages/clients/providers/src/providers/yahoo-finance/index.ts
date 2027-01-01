@@ -19,9 +19,12 @@
  * and returns one bar per trading day. No auth, no API key, but Yahoo
  * applies a coarse per-IP rate limit; we throttle conservatively.
  *
- * For non-USD-quoted equities we also pull the same-period FX-cross
- * series in a second call and convert close-price × rate inline so the
- * orchestrator never has to know about listing currencies.
+ * Yahoo names the currency and unit of each chart in `meta.currency`
+ * (`GBp` is pence), and only that says what a close is worth: one exchange
+ * lists shares in several currencies. When it is not the base currency we
+ * also pull the same-period FX-cross series in a second call and convert
+ * close-price × rate inline so the orchestrator never has to know about
+ * listing currencies.
  */
 
 import type { Token } from '@scani/db/schema';
@@ -32,6 +35,7 @@ import type { Capability, HistoricalPriceProvider } from '../../core/capabilitie
 import type { PriceQuote, ProviderContext } from '../../core/types';
 import { tradingDate } from '../../core/utils/bar-day';
 import { fetchWithTimeout } from '../../core/utils/fetch';
+import { readQuoteUnit } from '../../core/utils/quote-unit';
 import { resolveYahooStockSymbol, yahooFxPairSymbol } from './symbol';
 
 const YAHOO_BASE_URL = 'https://query1.finance.yahoo.com/v8/finance/chart';
@@ -48,6 +52,12 @@ interface YahooChartBar {
   barDay: string | null;
   timeSec: number;
   close: number;
+}
+
+interface YahooChart {
+  /** The code Yahoo sends for the closes, `GBp` for pence. */
+  quotedIn: string | undefined;
+  bars: YahooChartBar[];
 }
 
 interface YahooChartResponse {
@@ -246,16 +256,22 @@ export class YahooFinanceProvider implements HistoricalPriceProvider {
     // `t.symbol` field strips this suffix during dedup, so falling back
     // to it would query Yahoo for a US-listing look-alike or 404.
     const symbolForYahoo = readFinnhubSymbol(t) ?? t.symbol;
-    const resolved = resolveYahooStockSymbol(symbolForYahoo);
-    if (!resolved) return [];
+    const yahooSymbol = resolveYahooStockSymbol(symbolForYahoo);
+    if (!yahooSymbol) return [];
 
-    const stockBars = await this.fetchChartRange(resolved.yahooSymbol, from, to);
+    const { bars: stockBars, quotedIn } = await this.fetchChartRange(yahooSymbol, from, to);
     if (stockBars.length === 0) return [];
 
+    const unit = readQuoteUnit(quotedIn);
+    if (!unit) {
+      this.logger.warn({ yahooSymbol, quotedIn }, 'Yahoo price withheld: unknown quote unit');
+      return [];
+    }
+
     const fxByDay =
-      resolved.currency === baseSymbol
+      unit.currency === baseSymbol
         ? null
-        : await this.fetchFxRangeByDay(resolved.currency, baseSymbol, from, to, current);
+        : await this.fetchFxRangeByDay(unit.currency, baseSymbol, from, to, current);
 
     const out: PriceQuote[] = [];
     for (const bar of stockBars) {
@@ -265,7 +281,8 @@ export class YahooFinanceProvider implements HistoricalPriceProvider {
       // that would break the rollup. The next provider's fallback (or
       // the next-day bar) will fill in.
       if (fxByDay && fx == null) continue;
-      const price = fx == null ? bar.close : bar.close * fx;
+      const close = bar.close / unit.perCurrency;
+      const price = fx == null ? close : close * fx;
       out.push(
         this.toQuote(t, ctx, String(price), new Date(bar.timeSec * 1000), 'historical', bar.barDay)
       );
@@ -317,7 +334,7 @@ export class YahooFinanceProvider implements HistoricalPriceProvider {
       return [];
     }
     const pair = yahooFxPairSymbol(fromSym, baseSymbol);
-    const bars = await this.fetchChartRange(pair, from, to);
+    const { bars } = await this.fetchChartRange(pair, from, to);
     return bars.map((bar) =>
       this.toQuote(
         t,
@@ -338,7 +355,7 @@ export class YahooFinanceProvider implements HistoricalPriceProvider {
     current: boolean
   ): Promise<Map<string, number>> {
     const pair = yahooFxPairSymbol(fromSym, toSym);
-    const bars = await this.fetchChartRange(pair, from, to);
+    const { bars } = await this.fetchChartRange(pair, from, to);
     const out = new Map<string, number>();
     for (const bar of bars) {
       const day =
@@ -348,11 +365,8 @@ export class YahooFinanceProvider implements HistoricalPriceProvider {
     return out;
   }
 
-  private async fetchChartRange(
-    yahooSymbol: string,
-    from: Date,
-    to: Date
-  ): Promise<YahooChartBar[]> {
+  private async fetchChartRange(yahooSymbol: string, from: Date, to: Date): Promise<YahooChart> {
+    const none: YahooChart = { quotedIn: undefined, bars: [] };
     const period1 = Math.floor(from.getTime() / 1000);
     const period2 = Math.floor(to.getTime() / 1000);
     const url = `${YAHOO_BASE_URL}/${encodeURIComponent(yahooSymbol)}?period1=${period1}&period2=${period2}&interval=1d`;
@@ -364,13 +378,13 @@ export class YahooFinanceProvider implements HistoricalPriceProvider {
       );
       if (!response.ok) {
         this.logger.warn({ status: response.status, yahooSymbol }, 'Yahoo /chart non-OK');
-        return [];
+        return none;
       }
       const data = (await response.json()) as YahooChartResponse;
       const result = data.chart?.result?.[0];
       const timestamps = result?.timestamp;
       const closes = result?.indicators?.quote?.[0]?.close;
-      if (!Array.isArray(timestamps) || !Array.isArray(closes)) return [];
+      if (!Array.isArray(timestamps) || !Array.isArray(closes)) return none;
       const out: YahooChartBar[] = [];
       for (let i = 0; i < timestamps.length; i++) {
         const ts = timestamps[i];
@@ -391,10 +405,10 @@ export class YahooFinanceProvider implements HistoricalPriceProvider {
             : null;
         out.push({ timeSec: ts, close, barDay });
       }
-      return out;
+      return { quotedIn: result?.meta?.currency, bars: out };
     } catch (err) {
       this.logger.debug({ err, yahooSymbol }, 'Yahoo chart fetch failed');
-      return [];
+      return none;
     }
   }
 
