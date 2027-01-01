@@ -142,6 +142,37 @@ branch-dispatch builds are amd64 smoke checks without publication.
 
 ## Notes for specific versions
 
+### 0.58.2
+
+Nothing to prepare from 0.58.1: no migration, no new environment variable and no
+new key. The backup format stays 5.
+
+**Uploading a broker's file again.** A Trading 212 file that an older version
+imported with columns you chose by hand can now be uploaded again without counting
+its cash twice. If you once answered that a payment in a Trade Republic or Trading
+212 file moved to another of your accounts, and it paid for a trade, the new upload
+takes that amount out of the other account again and names the account. A balance
+you typed there after the answer stays, and the import asks you to check it.
+
+**One case stays open.** If you already uploaded such a Trade Republic file again
+with 0.58.1, the amount stays in the other account, and a further upload neither
+finds it nor warns. Check the balance of each account you gave in such an answer.
+
+**Changing an answer takes its amount off too.** If you answered that a transfer
+went to another of your accounts, and Scani opened a new holding there for it,
+taking that answer back removes the holding. If other money has arrived in that
+holding since, the holding stays. Until now it also kept the amount of the answer
+you took back; now that amount comes off. A balance you typed there after the
+answer stays as you typed it. Answers you took back before this version are not
+corrected: check the balance of those accounts.
+
+**Trade Republic: shares and money in one row.** Some corporate actions, such as a
+redemption, carry both. 0.58.1 and earlier could leave the money out. It is added
+the next time you upload a file that contains them, to the same account. For a
+delivery of shares that states an amount, the file does not say whether the money
+was paid, so Scani imports the shares, does not add the amount to your cash, and
+says so after the upload. Check your cash there.
+
 ### 0.58.1
 
 Nothing to prepare from 0.58.0: no migration, no new environment variable and no

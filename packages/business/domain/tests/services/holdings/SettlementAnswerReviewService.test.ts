@@ -16,6 +16,7 @@ import { HoldingBalanceObservationRepository } from '../../../src/repositories/H
 import { BalanceGapService } from '../../../src/services/holdings/BalanceGapService';
 import { EXCHANGE_BALANCE_SYNC_SOURCE } from '../../../src/services/holdings/balance-sync-sources';
 import { SettlementAnswerReviewService } from '../../../src/services/holdings/SettlementAnswerReviewService';
+import { TransferReviewService } from '../../../src/services/TransferReviewService';
 import { withTestDb } from '../../../test/helpers/db';
 import { makeCredential, makeInstitution, makeUser } from '../../../test/helpers/factories';
 import { makeAccount, makeHolding, makeToken } from '../../../test/helpers/factories-extra';
@@ -889,6 +890,94 @@ describe('SettlementAnswerReviewService.undoRetire', () => {
           )
         );
       expect(retired?.restoredAt).toBeNull();
+    });
+  });
+});
+
+/**
+ * The answer opened the holding at 195, and a second transfer then brought 30
+ * more into it, so taking the first one out leaves the holding standing.
+ */
+async function sharedDestinationFixture(tx: DatabaseTransaction, destinationSynced: boolean) {
+  const moved = await movedFixture(tx, { createDestination: true, destinationSynced });
+  const [second] = await tx
+    .insert(schema.holdingTransactions)
+    .values({
+      userId: moved.user.id,
+      holdingId: moved.cash.id,
+      tokenId: moved.cash.tokenId,
+      kind: 'withdraw',
+      quantity: '-30',
+      occurredAt: T2,
+      source: 'ibkr-api',
+      externalId: 'second-transfer',
+    })
+    .returning();
+  expect(
+    await new TransferReviewService().resolve(moved.user.id, second!.id, 'internal', {
+      destination: { accountId: moved.elsewhere.id, holdingId: null },
+      transaction: tx,
+    })
+  ).toMatchObject({ ok: true });
+  const inDestination = async () =>
+    (await holdingsOf(tx, moved.user.id))
+      .filter((row) => row.account_id === moved.elsewhere.id)
+      .map((row) => String(row.balance));
+  expect(await inDestination()).toEqual(['225']);
+  return { ...moved, inDestination };
+}
+
+describe('SettlementAnswerReviewService — a holding the answer opened and other money is in', () => {
+  test('a person’s holding is refused each time, and nothing changes', async () => {
+    await withTestDb(async (tx) => {
+      const { user, closing, inDestination } = await sharedDestinationFixture(tx, false);
+      const everything = async () => ({
+        ledger: await ledger(tx, user.id),
+        holdings: await holdingsOf(tx, user.id),
+        observations: await observationsOf(tx, user.id),
+        retired: await tx
+          .select()
+          .from(schema.retiredGapAnswers)
+          .where(eq(schema.retiredGapAnswers.userId, user.id)),
+      });
+      const before = await everything();
+      const service = new SettlementAnswerReviewService();
+      for (let round = 0; round < 2; round++) {
+        const outcome = await service.retire(
+          user.id,
+          closing.id,
+          { confirmOtherHolding: true },
+          tx
+        );
+        if ('retired' in outcome)
+          await service.undoRetire(user.id, outcome.retired.id, new Date(), tx);
+        expect(await inDestination()).toEqual(['225']);
+        expect(outcome).toEqual({ refusal: 'linked-elsewhere' });
+        expect(await everything()).toEqual(before);
+      }
+    });
+  });
+
+  test('a synced holding gives the amount up and gets it back each time', async () => {
+    await withTestDb(async (tx) => {
+      const { user, closing, inDestination } = await sharedDestinationFixture(tx, true);
+      const before = await ledger(tx, user.id);
+      const service = new SettlementAnswerReviewService();
+      for (let round = 0; round < 2; round++) {
+        const outcome = await service.retire(
+          user.id,
+          closing.id,
+          { confirmOtherHolding: true },
+          tx
+        );
+        if (!('retired' in outcome)) throw new Error(`refused: ${outcome.refusal}`);
+        expect(await inDestination()).toEqual(['30']);
+        expect(
+          await service.undoRetire(user.id, outcome.retired.id, new Date(), tx)
+        ).toHaveProperty('restored');
+        expect(await inDestination()).toEqual(['225']);
+        expect(await ledger(tx, user.id)).toEqual(before);
+      }
     });
   });
 });

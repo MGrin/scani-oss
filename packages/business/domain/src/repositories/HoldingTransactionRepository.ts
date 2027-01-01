@@ -201,6 +201,30 @@ export interface PersonAuthoredOverlap {
   importedRowCount: number;
 }
 
+/** A row a plain bank CSV wrote, as `PlainCsvAdopter` reads it. */
+export type PlainCsvRow = Pick<
+  HoldingTransaction,
+  'id' | 'externalId' | 'inputId' | 'holdingId' | 'tokenId' | 'quantity' | 'rawPayload'
+>;
+
+/** A row that already carries a key a file writes, with what was decided about it. */
+export type HeldRow = Pick<
+  HoldingTransaction,
+  'id' | 'externalId' | 'inputId' | 'kind' | 'transferReview' | 'transferGroupId' | 'kindOrigin'
+>;
+
+/** What was decided about a row as a transfer, and the label it gave, cleared. */
+const NOT_A_TRANSFER = {
+  transferReview: null,
+  transferReviewedAt: null,
+  transferReviewSource: null,
+  transferReviewRuleId: null,
+  transferReviewSplit: null,
+  ledgerKind: null,
+  kindOrigin: null,
+  groupId: null,
+};
+
 export interface BulkUpsertResult {
   /** As the upsert returned them: their label columns predate the re-label. */
   rows: HoldingTransaction[];
@@ -945,123 +969,117 @@ export class HoldingTransactionRepository extends BaseRepository<
   }
 
   /**
-   * Gives the account's rows that came from the same file, read as a plain bank
-   * CSV, the keys `rows` carry now, so the upsert after it overwrites them. That
-   * reading named a row by its date, amount and place in the file, which no
-   * later reading can rebuild, but it kept the raw cells `idFromRaw` reads.
-   *
-   * It knew only money: one row for the amount and a `:fee` row for the charge.
-   * Where the amount paid for a trade it becomes the trade's settlement leg,
-   * and an answer about where that money went no longer has a question. A row
-   * whose new key the account already has keeps its old one.
+   * The account's rows a plain bank CSV wrote, with the raw cells they kept,
+   * oldest first. `PlainCsvAdopter` looks among them for a broker's file.
    */
-  async adoptPlainCsvRows(
-    from: {
-      userId: string;
-      accountId: string;
-      idFromRaw: (raw: Readonly<Record<string, unknown>>) => string | null;
-    },
-    rows: readonly NewHoldingTransaction[],
+  async findPlainCsvRows(
+    userId: string,
+    accountId: string,
     tx: DatabaseTransaction
-  ): Promise<void> {
+  ): Promise<PlainCsvRow[]> {
     const t = schema.holdingTransactions;
-    const ofAccount = and(
-      eq(t.userId, from.userId),
+    return await tx
+      .select({
+        id: t.id,
+        externalId: t.externalId,
+        inputId: t.inputId,
+        holdingId: t.holdingId,
+        tokenId: t.tokenId,
+        quantity: t.quantity,
+        rawPayload: t.rawPayload,
+      })
+      .from(t)
+      .where(
+        and(
+          this.ofAccount(userId, accountId, tx),
+          sql`${t.externalId} LIKE 'synthetic:%'`,
+          isNotNull(t.rawPayload)
+        )
+      )
+      .orderBy(asc(t.createdAt), asc(t.id));
+  }
+
+  /** The account's rows that already carry one of `externalIds`. */
+  async findHeldByExternalId(
+    userId: string,
+    accountId: string,
+    externalIds: readonly string[],
+    tx: DatabaseTransaction
+  ): Promise<HeldRow[]> {
+    const t = schema.holdingTransactions;
+    const held: HeldRow[] = [];
+    for (const part of inStatements(externalIds)) {
+      held.push(
+        ...(await tx
+          .select({
+            id: t.id,
+            externalId: t.externalId,
+            inputId: t.inputId,
+            kind: t.kind,
+            transferReview: t.transferReview,
+            transferGroupId: t.transferGroupId,
+            kindOrigin: t.kindOrigin,
+          })
+          .from(t)
+          .where(and(this.ofAccount(userId, accountId, tx), inArray(t.externalId, part))))
+      );
+    }
+    return held;
+  }
+
+  private ofAccount(userId: string, accountId: string, tx: DatabaseTransaction) {
+    const t = schema.holdingTransactions;
+    return and(
+      eq(t.userId, userId),
       inArray(
         t.holdingId,
         tx
           .select({ id: schema.holdings.id })
           .from(schema.holdings)
-          .where(eq(schema.holdings.accountId, from.accountId))
+          .where(eq(schema.holdings.accountId, accountId))
       )
     );
-    const plain = await tx
-      .select({
-        id: t.id,
-        externalId: t.externalId,
-        inputId: t.inputId,
-        quantity: t.quantity,
-        rawPayload: t.rawPayload,
-        transferGroupId: t.transferGroupId,
+  }
+
+  /**
+   * Gives a stored row the key of `now`, which the upsert after it then writes
+   * over it. Where it is no longer the `sameMovement`, its answer and the label
+   * a feed rule gave it go too, or `relabelEntries` would keep that label.
+   */
+  async adoptPlainCsvRow(
+    row: PlainCsvRow,
+    now: Pick<NewHoldingTransaction, 'externalId' | 'source' | 'inputId'>,
+    sameMovement: boolean,
+    tx: DatabaseTransaction
+  ): Promise<void> {
+    const t = schema.holdingTransactions;
+    await tx
+      .update(t)
+      .set({
+        externalId: now.externalId,
+        source: now.source,
+        inputId: now.inputId,
+        // The upsert merges this column, so what only the old reading wrote goes here.
+        sourceMetadata: sql`${t.sourceMetadata} - ARRAY['description', 'counterpartyFrom', 'feeForExternalId']`,
+        ...(sameMovement ? {} : NOT_A_TRANSFER),
+        updatedAt: sql`now()`,
       })
-      .from(t)
-      .where(and(ofAccount, sql`${t.externalId} LIKE 'synthetic:%'`, isNotNull(t.rawPayload)))
-      .orderBy(asc(t.createdAt), asc(t.id));
-    if (plain.length === 0) return;
-
-    const sent = new Map(rows.map((row) => [row.externalId, row]));
-    const taken = new Set<string>();
-    for (const keyed of inStatements(rows)) {
-      const held = await tx
-        .select({ externalId: t.externalId })
-        .from(t)
-        .where(
-          and(
-            ofAccount,
-            inArray(
-              t.externalId,
-              keyed.map((row) => row.externalId)
-            )
-          )
-        );
-      for (const { externalId } of held) taken.add(externalId);
-    }
-
-    const firstFree = (base: string, suffixes: readonly string[]): string | undefined => {
-      for (let nth = 1; ; nth += 1) {
-        const id = nth === 1 ? base : `${base}#${nth}`;
-        const key = suffixes.map((suffix) => `${id}${suffix}`).find((k) => sent.has(k));
-        if (!key || !taken.has(key)) return key;
-      }
-    };
-    // Rows alike but for their place in the file are told apart by it, as `#2` is.
-    const placeOf = (externalId: string) => Number(/:(\d+)(?::fee)?$/.exec(externalId)?.[1] ?? 0);
-    const inFileOrder = plain.sort((a, b) => placeOf(a.externalId) - placeOf(b.externalId));
-    for (const row of inFileOrder) {
-      const raw = row.rawPayload;
-      if (!raw || typeof raw !== 'object' || new Decimal(row.quantity).isZero()) continue;
-      const base = from.idFromRaw(raw as Record<string, unknown>);
-      if (base === null) continue;
-      const key = firstFree(
-        base,
-        row.externalId.endsWith(':fee') ? [':charge', ':fee'] : [':settle', '']
-      );
-      const now = key === undefined ? undefined : sent.get(key);
-      if (key === undefined || now === undefined) continue;
-      taken.add(key);
-
-      const settles = isSettlementLeg(now);
-      if (settles && row.transferGroupId) {
-        await this.releaseTransferGroup(from.userId, row.transferGroupId, tx);
-      }
+      .where(eq(t.id, row.id));
+    // Its arrival in another account is keyed by it (`MirrorLegWriter`).
+    if (sameMovement && row.inputId) {
       await tx
         .update(t)
-        .set({
-          externalId: key,
-          source: now.source,
-          inputId: now.inputId,
-          // The upsert merges this column, so what only the old reading wrote goes here.
-          sourceMetadata: sql`${t.sourceMetadata} - ARRAY['description', 'counterpartyFrom', 'feeForExternalId']`,
-          ...(settles
-            ? {
-                transferReview: null,
-                transferReviewedAt: null,
-                transferReviewSource: null,
-                transferReviewRuleId: null,
-                transferReviewSplit: null,
-              }
-            : {}),
-          updatedAt: sql`now()`,
-        })
-        .where(eq(t.id, row.id));
-      // Its arrival in another account is keyed by it (`MirrorLegWriter`).
-      if (row.inputId) {
-        await tx
-          .update(t)
-          .set({ externalId: `${key}:mirror` })
-          .where(and(eq(t.inputId, row.inputId), eq(t.externalId, `${row.externalId}:mirror`)));
-      }
+        .set({ externalId: `${now.externalId}:mirror` })
+        .where(and(eq(t.inputId, row.inputId), eq(t.externalId, `${row.externalId}:mirror`)));
     }
+  }
+
+  /** Clears what was decided about a row as a transfer; the upsert after it labels it again. */
+  async clearTransferDecision(rowId: string, tx: DatabaseTransaction): Promise<void> {
+    await tx
+      .update(schema.holdingTransactions)
+      .set({ ...NOT_A_TRANSFER, updatedAt: sql`now()` })
+      .where(eq(schema.holdingTransactions.id, rowId));
   }
 
   /**

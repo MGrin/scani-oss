@@ -5,7 +5,11 @@ import { Decimal } from '@scani/shared';
 import { and, asc, eq, sql } from 'drizzle-orm';
 import { Container, Service } from 'typedi';
 import { movedBalance } from '../../../lib/balances/moved-balance';
-import { type AdoptedBalanceEdit, arrivalMetadata } from '../../../lib/created-destination';
+import {
+  type AdoptedBalanceEdit,
+  arrivalMetadata,
+  MOVED_BY_TRANSFER,
+} from '../../../lib/created-destination';
 import { AccountRepository } from '../../../repositories/AccountRepository';
 import { FeedInputRepository } from '../../../repositories/FeedInputRepository';
 import { HoldingBalanceObservationRepository } from '../../../repositories/HoldingBalanceObservationRepository';
@@ -18,11 +22,9 @@ import {
 import { SYNC_CAPTURE_SOURCE } from '../../foundation/legacy-ledger-kinds';
 import { ObservationLabeller } from '../../foundation/ObservationLabeller';
 import { TransferDestinationOpener } from '../../TransferDestinationOpener';
-import { adoptTypedDeposit, anchorIsUnobserved } from '../../transfer-arrival';
+import { adoptTypedDeposit, anchorIsUnobserved, MIRROR_LEG_SOURCE } from '../../transfer-arrival';
 import { deterministicUuid } from '../deterministic-id';
 import { HoldingCacheWriter } from '../HoldingCacheWriter';
-
-const MIRROR_LEG_SOURCE = 'feed-mirror';
 
 /** The entry a mirror leg answers: a feed's outflow, as written. */
 export interface MirrorSource {
@@ -258,7 +260,7 @@ export class MirrorLegWriter {
           observedAt: new Date(),
           source: SYNC_CAPTURE_SOURCE,
           // The origin `UpdateHoldingUseCase` stamps on its copy.
-          sourceMetadata: { origin: 'updateHolding' },
+          sourceMetadata: { origin: 'updateHolding', ...MOVED_BY_TRANSFER },
         },
         tx
       );

@@ -97,11 +97,15 @@ export const HOLDING_DERIVED_TABLES = [
  * Scoped to `userId` on the holding itself rather than on each child, because
  * the children inherit the holding's owner through the FK and a caller that
  * has the wrong user must get `false` for the holding, not a per-table answer.
+ *
+ * `leavingOut` names ledger rows to judge the holding without, for a caller
+ * that asks before it deletes them.
  */
 export async function holdingIsUntouched(
   tx: DatabaseTransaction,
   userId: string,
-  holdingId: string
+  holdingId: string,
+  leavingOut: readonly string[] = []
 ): Promise<boolean> {
   const [owned] = await tx
     .select({ id: schema.holdings.id })
@@ -110,9 +114,15 @@ export async function holdingIsUntouched(
     .limit(1);
   if (!owned) return false;
 
+  const others = leavingOut.length
+    ? sql`and id not in (${sql.join(
+        leavingOut.map((id) => sql`${id}::uuid`),
+        sql`, `
+      )})`
+    : sql``;
   const [row] = await tx.execute<{ touched: boolean }>(sql`
     select exists (
-      select 1 from holding_transactions where holding_id = ${holdingId}
+      select 1 from holding_transactions where holding_id = ${holdingId} ${others}
       union all
       select 1 from holding_balance_observations
        where holding_id = ${holdingId}

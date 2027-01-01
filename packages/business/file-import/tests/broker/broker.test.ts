@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { join } from 'node:path';
 import { Decimal } from '@scani/shared';
-import { type ParseResult, parseStatement } from '../../src/index';
+import { brokerRowIds, type ParseResult, parseStatement } from '../../src/index';
 import type { BrokerCode } from '../../src/types';
 
 const fixture = (name: string) =>
@@ -70,6 +70,21 @@ describe.each(FILES)('$file', ({ file, broker, cash }) => {
   });
 });
 
+test.each(['trade-republic.csv', 'trading212.csv'])(
+  'the cells a plain reading of %s kept name each row as the broker reading does',
+  async (file) => {
+    const csv = await fixture(file);
+    const broker = await parse(csv);
+    const rows = [...broker.transactions, ...(broker.trades ?? [])];
+    const idOf = brokerRowIds(broker.broker ?? null);
+    for (const { id, raw } of rows) {
+      expect(idOf?.(raw as Record<string, unknown>)).toBe((id ?? '').replace(/:(charge|tax)$/, ''));
+    }
+    expect(idOf?.({ Date: '2026-03-01', Amount: '5.00' })).toBeNull();
+    expect(brokerRowIds('degiro')).toBeNull();
+  }
+);
+
 test('a bank statement is not taken for a broker file', async () => {
   const result = await parse('Date,Description,Amount,Currency\n2026-03-01,Coffee,-3.50,EUR');
   expect(result.broker).toBeUndefined();
@@ -85,6 +100,61 @@ describe('Trade Republic', () => {
     expect(result.trades).toMatchObject([{ kind: 'transfer_in', quantity: '54' }]);
     expect(result.trades?.[0]?.cash).toBeUndefined();
     expect(result.warnings).toEqual([expect.stringContaining("'SPLIT' moved shares")]);
+  });
+
+  const move = async (
+    type: string,
+    shares: string,
+    amount: string,
+    fee = '',
+    category = 'CORPORATE_ACTION'
+  ) => {
+    const [header] = (await fixture('trade-republic.csv')).split('\n');
+    return parse(
+      `${header}\n"2026-06-01T00:00:00Z","2026-06-01","DEFAULT","${category}","${type}","STOCK","Example Corp","XX0000000019","${shares}","","${amount}","${fee}","","EUR","","","","${type}","m-1","","","",""`
+    );
+  };
+
+  test('shares a corporate action takes for money are sold for that money', async () => {
+    const result = await move('REDEMPTION', '-10.00', '300.00', '-1.00');
+    expect(result.trades).toMatchObject([
+      { kind: 'sell', quantity: '-10', cash: { amount: '300', currency: 'EUR' } },
+    ]);
+    expect(totals(result)).toEqual({ EUR: '299', XX0000000019: '-10' });
+    expect(result.warnings).toEqual([]);
+  });
+
+  test('money that arrives beside new shares is kept, and so is a fee', async () => {
+    const result = await move('SPINOFF', '2.00', '5.00', '-1.00');
+    expect(result.trades).toMatchObject([{ kind: 'transfer_in', quantity: '2' }]);
+    expect(result.transactions.map((tx) => [tx.id, tx.kind, tx.amount])).toEqual([
+      ['trade-republic:m-1:cash', 'reward', 5],
+      ['trade-republic:m-1:charge', 'fee', -1],
+    ]);
+    expect(result.warnings).toEqual([expect.stringContaining("'SPINOFF' moved shares")]);
+  });
+
+  test.each([
+    { type: 'TRANSFER_IN', shares: '10.00', kind: 'transfer_in' },
+    { type: 'TRANSFER_OUT', shares: '-10.00', kind: 'transfer_out' },
+  ])('an amount beside delivered shares is not taken for money: $type', async (row) => {
+    const result = await move(row.type, row.shares, '200.00', '-1.00', 'DELIVERY');
+    expect(result.trades).toMatchObject([{ kind: row.kind, quantity: String(Number(row.shares)) }]);
+    expect(result.trades?.[0]?.cash).toBeUndefined();
+    expect(totals(result)).toEqual({ EUR: '-1', XX0000000019: String(Number(row.shares)) });
+    expect(result.warnings).toEqual([
+      expect.stringMatching(
+        new RegExp(`'${row.type}' .* not added to your cash.* Check your cash against the broker`)
+      ),
+    ]);
+  });
+
+  test('shares delivered against a payment are still bought for it', async () => {
+    const result = await move('TRANSFER_IN', '10.00', '-200.00', '', 'DELIVERY');
+    expect(result.trades).toMatchObject([
+      { kind: 'buy', quantity: '10', cash: { amount: '-200', currency: 'EUR' } },
+    ]);
+    expect(result.warnings).toEqual([]);
   });
 });
 

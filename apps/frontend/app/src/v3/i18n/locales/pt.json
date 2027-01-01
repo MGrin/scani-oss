@@ -3049,7 +3049,7 @@
           "declared": "Esta é uma transferência que registou você, por isso anulá-la repõe os dois saldos como estavam antes dela — a conta de onde saiu volta a subir, a conta onde chegou volta a descer — e remove os dois lançamentos. Não regressa à fila: não fica nenhuma pergunta por responder.",
           "default": "O pagamento de saída regressa à fila, e nada a seu respeito fica decidido até lhe responder outra vez.",
           "internal": "O depósito que isto registou na outra conta é eliminado com ela — caso contrário a sua próxima resposta contaria esse dinheiro duas vezes. Se a resposta tiver alterado o saldo dessa conta, essa alteração também é revertida. A transferência regressa à fila.",
-          "internalCreated": "Essa conta não acompanhava nada deste token antes de responder, por isso o Scani criou a posição além do depósito. Ambos são removidos — a não ser que entretanto tenha sido registado algo contra essa posição, caso em que ela fica. A transferência regressa à fila, e nenhum outro saldo muda.",
+          "internalCreated": "Essa conta não acompanhava nada deste token antes de responder, por isso o Scani criou a posição além do depósito. Ambos são removidos — a não ser que entretanto tenha sido registado algo contra essa posição, caso em que ela fica e é descontado o valor com que foi aberta, salvo se o saldo tiver sido introduzido de novo depois disso. A transferência regressa à fila, e nenhum outro saldo muda.",
           "leftControl": "O ganho que isto apurou sai do seu total realizado até lhe responder outra vez, e o pagamento de saída regressa à fila."
         },
         "split": {

@@ -87,6 +87,9 @@ export const notImported = (type: string, rows: string) =>
 export const sharesWithoutCost = (type: string, rows: string) =>
   `${rows} of type '${type}' moved shares without a payment. The share count is imported, but the file does not say what those shares cost`;
 
+export const amountNotAdded = (type: string, rows: string) =>
+  `${rows} of type '${type}' moved shares and came with an amount. The file does not say whether that money was paid, so the shares are imported as moved, not as bought or sold, and the amount was not added to your cash. Check your cash against the broker`;
+
 export const cashWithoutShares = (type: string, rows: string) =>
   `${rows} of type '${type}' belong to an order, and Scani could not read how many shares moved. Only the money is imported. Check your holdings against the broker`;
 

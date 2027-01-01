@@ -195,6 +195,7 @@ function persistWithStubs(
       entriesWritten: run.rows.length,
       insertedEntryIds: [],
       merges,
+      reread: { unmatched: 0, answersTakenBack: 0, accounts: [] },
       checkpointsWritten: 0,
       windowRecorded: true,
       mirrorHoldingIds: [],

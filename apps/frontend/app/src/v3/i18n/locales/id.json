@@ -1972,7 +1972,7 @@
         },
         "reopen": {
           "internal": "Setoran yang dicatat pada akun satunya ikut dihapus — kalau tidak, jawaban Anda berikutnya akan menghitung uang itu dua kali. Jika menjawabnya membuat saldo akun itu berubah, perubahan itu juga dikembalikan. Transfernya kembali ke antrean.",
-          "internalCreated": "Akun itu tidak melacak token ini sama sekali sebelum Anda menjawab, jadi Scani membuat kepemilikannya sekaligus setorannya. Keduanya dihapus — kecuali jika sejak itu ada hal lain yang tercatat atas kepemilikan tersebut, dalam hal itu kepemilikannya tetap ada. Transfernya kembali ke antrean, dan tidak ada saldo lain yang berubah.",
+          "internalCreated": "Akun itu tidak melacak token ini sama sekali sebelum Anda menjawab, jadi Scani membuat kepemilikannya sekaligus setorannya. Keduanya dihapus — kecuali jika sejak itu ada hal lain yang tercatat atas kepemilikan tersebut, dalam hal itu kepemilikannya tetap ada dan jumlah pembukaannya dikurangi, kecuali jika saldonya diisi ulang setelah itu. Transfernya kembali ke antrean, dan tidak ada saldo lain yang berubah.",
           "leftControl": "Keuntungan yang dibukukan ini akan dikurangkan dari total terealisasi Anda sampai Anda menjawabnya lagi, dan pembayaran keluar itu kembali ke antrean.",
           "default": "Pembayaran keluar itu kembali ke antrean, dan tidak ada yang diselesaikan tentangnya sampai Anda menjawabnya lagi.",
           "declared": "Ini transfer yang Anda catat sendiri, jadi membatalkannya mengembalikan kedua saldo ke keadaan sebelumnya — akun asalnya naik lagi, akun tujuannya turun lagi — dan menghapus kedua entrinya. Transfer ini tidak kembali ke antrean: tidak ada pertanyaan yang tersisa untuk dijawab."

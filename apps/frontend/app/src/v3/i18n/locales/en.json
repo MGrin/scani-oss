@@ -2094,7 +2094,7 @@
         },
         "reopen": {
           "internal": "The deposit this recorded on the other account is deleted with it — otherwise your next answer would count that money twice. If answering it moved that account's balance, that comes back off too. The transfer rejoins the queue.",
-          "internalCreated": "That account tracked none of this token before you answered, so Scani created the holding as well as the deposit. Both are removed — unless something else has been recorded against that holding since, in which case it stays. The transfer rejoins the queue, and no other balance changes.",
+          "internalCreated": "That account tracked none of this token before you answered, so Scani created the holding as well as the deposit. Both are removed — unless something else has been recorded against that holding since, in which case it stays and the amount it was opened with comes off, unless its balance was entered again after that. The transfer rejoins the queue, and no other balance changes.",
           "leftControl": "The gain this booked comes off your realized total until you answer it again, and the payment out rejoins the queue.",
           "default": "The payment out rejoins the queue, and nothing about it is settled until you answer it again.",
           "declared": "This is a transfer you recorded yourself, so undoing it moves both balances back to what they were before it — the account it left goes back up, the account it arrived in goes back down — and removes both entries. It does not rejoin the queue: there is no question left to answer."

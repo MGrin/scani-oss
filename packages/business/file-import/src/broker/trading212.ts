@@ -122,6 +122,27 @@ const stated = (money: { amount: Decimal; currency: string }): TradeMoney => ({
 });
 
 /**
+ * The id of a row, from its cells by column name. It also names a row stored
+ * when the file was read as plain money by columns a person chose. A row
+ * without an ID, as a dividend is, is named by its content, and one whose
+ * content cannot be read throws.
+ */
+export function trading212Id(raw: Readonly<Record<string, unknown>>): string {
+  const row = Object.fromEntries(
+    Object.entries(raw).map(([name, cell]) => [name, String(cell ?? '').trim()])
+  );
+  if (row.ID) return `trading212:${row.ID}`;
+  const total = moneyIn(row, 'Total');
+  return `trading212:${[
+    instant(row['Time (UTC)'] ?? row.Time).toISOString(),
+    row.Action,
+    row.ISIN,
+    total?.amount.toFixed(),
+    total?.currency,
+  ].join(':')}`;
+}
+
+/**
  * Trading 212's history export. `Total` is what the cash moved by, in the
  * account's currency: after the charges on a trade, after foreign tax on a
  * dividend. It has no sign on a trade, so the action gives it.
@@ -141,10 +162,7 @@ export function parseTrading212(table: BrokerTable): BrokerRows {
     if (row.ID && seen.has(whole)) return;
     seen.add(whole);
     const total = moneyIn(row, 'Total');
-    // A dividend has no ID.
-    const id = ids(
-      `trading212:${row.ID || [date.toISOString(), action, row.ISIN, total?.amount.toFixed(), total?.currency].join(':')}`
-    );
+    const id = ids(trading212Id(row));
     const isin = row.ISIN || undefined;
     const description = [action, row['Merchant name'] || row.Name || row.Notes]
       .filter(Boolean)

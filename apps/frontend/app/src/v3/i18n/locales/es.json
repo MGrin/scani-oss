@@ -3049,7 +3049,7 @@
           "declared": "Esta es una transferencia que registraste tú, así que deshacerla devuelve los dos saldos a como estaban antes — la cuenta de la que salió vuelve a subir, la cuenta a la que llegó vuelve a bajar — y elimina los dos apuntes. No vuelve a la cola: ya no queda ninguna pregunta que responder.",
           "default": "El pago saliente vuelve a la cola, y nada sobre él queda resuelto hasta que lo respondas de nuevo.",
           "internal": "El ingreso que esto registró en la otra cuenta se elimina con ella — si no, tu próxima respuesta contaría ese dinero dos veces. Si la respuesta cambió el saldo de esa cuenta, ese cambio también se deshace. La transferencia vuelve a la cola.",
-          "internalCreated": "Esa cuenta no seguía nada de este token antes de tu respuesta, así que Scani creó la posición además del ingreso. Se eliminan las dos — salvo que desde entonces se haya registrado algo más sobre esa posición, en cuyo caso se mantiene. La transferencia vuelve a la cola, y ningún otro saldo cambia.",
+          "internalCreated": "Esa cuenta no seguía nada de este token antes de tu respuesta, así que Scani creó la posición además del ingreso. Se eliminan las dos — salvo que desde entonces se haya registrado algo más sobre esa posición, en cuyo caso se mantiene y se descuenta el importe con el que se abrió, a menos que después se haya introducido un saldo nuevo. La transferencia vuelve a la cola, y ningún otro saldo cambia.",
           "leftControl": "La ganancia que esto contabilizó sale de tu total realizado hasta que lo respondas de nuevo, y el pago saliente vuelve a la cola."
         },
         "split": {
