@@ -56,12 +56,16 @@ export class ReturnsLastCompleteService {
     );
   }
 
-  /** `null` when nothing was kept, or it was kept in another base currency. */
+  /**
+   * `null` when nothing was kept, or it was kept in another base currency, or
+   * for `ytd` in another year: that answer is last year's return.
+   */
   async find(
     userId: string,
     scope: ReturnsScope,
     window: ReturnWindowRequest,
-    baseCurrencyId: string
+    baseCurrencyId: string,
+    now: Date = new Date()
   ): Promise<LastComplete | null> {
     const row = await this.repository.find(
       userId,
@@ -69,6 +73,9 @@ export class ReturnsLastCompleteService {
       lastCompleteWindowKey(window)
     );
     if (!row || row.baseCurrencyId !== baseCurrencyId) return null;
+    if (window.kind === 'ytd' && row.computedAt.getUTCFullYear() !== now.getUTCFullYear()) {
+      return null;
+    }
     return { ...(row.answer as ReturnsAnswer), computedAt: row.computedAt.toISOString() };
   }
 

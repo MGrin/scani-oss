@@ -8,12 +8,12 @@ type Window = { kind: string; from?: Date; to?: Date };
  * and the hero's `custom` windows change every day, so their length is kept.
  */
 export function returnsSpanAttributes(
-  o: { hit: boolean; shared?: boolean; stale?: boolean; versionMs: number },
+  o: { hit: boolean; shared?: boolean; versionMs: number },
   request: { scope: { kind: string; id?: string }; window: Window }
 ): Record<string, string | number> {
   const { window } = request;
   return {
-    'returns.cache': o.stale ? 'stale' : o.shared ? 'shared' : o.hit ? 'hit' : 'miss',
+    'returns.cache': o.shared ? 'shared' : o.hit ? 'hit' : 'miss',
     'returns.version_ms': o.versionMs,
     'returns.window': window.kind,
     ...(window.kind === 'custom' &&

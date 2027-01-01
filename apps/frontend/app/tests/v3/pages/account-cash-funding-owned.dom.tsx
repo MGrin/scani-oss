@@ -370,6 +370,27 @@ for (const accountClass of ['asset', 'liability', undefined] as const)
     }
   });
 
+test('the demo offers no cash funding report, which its server refuses', async () => {
+  const h = harness();
+  const page = () => (
+    <MemoryRouter initialEntries={[`/accounts/${A}`]}>
+      <BaseCurrencyProvider>
+        <Routes>
+          <Route path="/accounts/:peekId?" element={<AccountsPage />} />
+        </Routes>
+      </BaseCurrencyProvider>
+    </MemoryRouter>
+  );
+  h.demo(true);
+  await h.render(page());
+  expect(document.querySelector('[role="dialog"]')?.textContent).toContain('Synthetic account');
+  expect(Boolean(document.querySelector('[data-account-cash-funding]'))).toBe(false);
+  expect(h.calls).not.toContain('portfolio.getCashFunding');
+  h.demo(false);
+  await h.render(page());
+  expect(Boolean(document.querySelector('[data-account-cash-funding]'))).toBe(true);
+});
+
 test('actual holding-hide, scam and account-update callbacks conceal and recover the mounted report', async () => {
   const h = harness();
   const input = { accountId: A, currencyId: C, month: '2026-03' };

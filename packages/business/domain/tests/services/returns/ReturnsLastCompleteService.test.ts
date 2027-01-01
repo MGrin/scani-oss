@@ -113,3 +113,51 @@ describe('ReturnsLastCompleteService.refreshHome (SC-1707)', () => {
     expect(saved.some((row) => row.windowKey === 'ytd')).toBe(false);
   });
 });
+
+// While a rebuild runs on 1 January, the YTD kept in December is last year's
+// return: "as of" its date it still reads as this year's.
+describe('ReturnsLastCompleteService.find across a new year', () => {
+  function keptAt(computedAt: string) {
+    setup();
+    Container.set(ReturnsLastCompleteRepository, {
+      find: async () => ({
+        baseCurrencyId: 'usd',
+        answer: { returns: result(true), benchmarks: [] },
+        computedAt: new Date(computedAt),
+      }),
+    } as unknown as ReturnsLastCompleteRepository);
+    return new ReturnsLastCompleteService();
+  }
+  const scope = { kind: 'user' as const };
+  const newYear = new Date('2027-01-01T08:00:00.000Z');
+
+  test('a YTD kept last year is not shown as this year’s', async () => {
+    const kept = await keptAt('2026-12-31T20:00:00.000Z').find(
+      USER,
+      scope,
+      { kind: 'ytd' },
+      'usd',
+      newYear
+    );
+    expect(kept).toBeNull();
+  });
+
+  test('CONTROL: a YTD kept this year, and a 1Y kept last year, still are', async () => {
+    const thisYear = await keptAt('2027-01-01T02:00:00.000Z').find(
+      USER,
+      scope,
+      { kind: 'ytd' },
+      'usd',
+      newYear
+    );
+    expect(thisYear?.computedAt).toBe('2027-01-01T02:00:00.000Z');
+    const oneYear = await keptAt('2026-12-31T20:00:00.000Z').find(
+      USER,
+      scope,
+      { kind: '1y' },
+      'usd',
+      newYear
+    );
+    expect(oneYear?.computedAt).toBe('2026-12-31T20:00:00.000Z');
+  });
+});

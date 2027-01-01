@@ -42,7 +42,7 @@ running. Never remove data volumes during an upgrade.
    `SCANI_IMAGE_TAG` in `.env`, then export it for every command below:
 
    ```sh
-   export SCANI_IMAGE_TAG=0.57.0  # choose a published release
+   export SCANI_IMAGE_TAG=0.58.0  # choose a published release
    docker compose -f docker-compose.prod.yml --profile migrate pull api worker data-provider frontend-app migrate
    ```
 
@@ -141,6 +141,18 @@ mixed-version fleet compatibility. The maintenance barrier above remains require
 branch-dispatch builds are amd64 smoke checks without publication.
 
 ## Notes for specific versions
+
+### 0.58.0
+
+Nothing to prepare from 0.57.0: no migration, no new environment variable and no
+new key. Follow the safe upgrade flow above; the migrate step finds nothing to do.
+The backup format stays 5.
+
+**New outbound host.** The worker now looks up shares that a broker's CSV names
+by their ISIN at `api.openfigi.com`, without a key, and then at Yahoo Finance. If
+your install restricts outbound traffic, allow `api.openfigi.com`. Without it such
+a share keeps its count and has no price, as in 0.57.0. See
+[how a share known only by its ISIN is priced](/concepts/pricing/#how-a-share-known-only-by-its-isin-is-priced).
 
 ### 0.57.0
 
