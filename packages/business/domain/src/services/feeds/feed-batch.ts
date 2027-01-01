@@ -206,6 +206,12 @@ export interface FeedBatch {
   checkpoints: FeedCheckpoint[];
   entries: FeedEntry[];
   absences: FeedAbsence[];
+  /**
+   * For a broker's file that was once read as a plain bank CSV: the id an entry
+   * has now, from the raw cells of a stored row, or null for another file's row.
+   * Ingest gives those rows their new ids, so the same file adds no second copy.
+   */
+  idFromRaw?: (raw: Readonly<Record<string, unknown>>) => string | null;
   legacy: LegacyBatchOptions;
   notices: string[];
 }
