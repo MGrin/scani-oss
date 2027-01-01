@@ -1,8 +1,10 @@
 import '../../i18n-preload';
 
 import { describe, expect, test } from 'bun:test';
+import { formatDate } from '@scani/shared';
 import i18n from 'i18next';
 import {
+  bringBackConsequence,
   countByVendorId,
   DEFAULT_MONEY_SEGMENT,
   dayTotals,
@@ -194,7 +196,7 @@ describe('endConsequence', () => {
     const sentence = endConsequence('Hetzner', '2026-08-13', 3, t);
     expect(sentence).toContain('Hetzner');
     expect(sentence).toContain('3 scheduled dates');
-    expect(sentence).toContain('cannot be undone');
+    expect(sentence).toContain('You can bring the payment back later');
   });
 
   test('singular reads as a sentence, not as “1 scheduled dates are”', () => {
@@ -206,8 +208,8 @@ describe('endConsequence', () => {
   test('says so plainly when nothing is removed, instead of claiming “0”', () => {
     const sentence = endConsequence('Hetzner', '2026-08-13', 0, t);
     expect(sentence).toContain('no scheduled dates after that');
-    // Nothing is destroyed, so the irreversibility warning would be noise.
-    expect(sentence).not.toContain('cannot be undone');
+    // Nothing is destroyed, so saying what cannot be restored would be noise.
+    expect(sentence).not.toContain('bring the payment back');
   });
 
   test('admits it does not know yet rather than showing a number it may correct', () => {
@@ -218,6 +220,22 @@ describe('endConsequence', () => {
     expect(endConsequence('Hetzner', '2026-08-13', 2, t)).toContain(
       'paid and skipped history is kept'
     );
+  });
+});
+
+describe('bringBackConsequence', () => {
+  test('names the end date and says the dates since then are skipped, not owed', () => {
+    const sentence = bringBackConsequence('2026-08-13', t);
+    expect(sentence).toContain(formatDate('2026-08-13'));
+    expect(sentence).toContain('skipped, not overdue');
+    expect(sentence).toContain('no end date');
+  });
+
+  test('an ended payment whose end date was cleared gets no invented date', () => {
+    const sentence = bringBackConsequence(null, t);
+    expect(sentence).toContain('no end date');
+    expect(sentence).toContain('skipped, not overdue');
+    expect(sentence).not.toMatch(/null|Invalid|\{\{/);
   });
 });
 

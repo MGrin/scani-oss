@@ -38,9 +38,12 @@ jobs:
       # a miss is one duplicated changelog line rather than anything that
       # touches a secret — this job has none and a read-only token.
       - uses: actions/checkout@1af3b93b6815bc44a9784bd300feb67ff0d1eeb3 # v6.0.0
+        with:
+          # The second step reads the commits of the pull request.
+          fetch-depth: 0
       - uses: ./.github/actions/setup-bun
         with:
-          # The check imports nothing. Installing 1400 packages to run a regex
+          # The checks import only each other. Installing 1400 packages to run a regex
           # on every title edit is the wrong trade.
           install: "false"
       - name: Title is not a changelog entry
@@ -52,3 +55,12 @@ jobs:
           PR_HEAD_REF: ${{ github.event.pull_request.head.ref }}
           PR_SAME_REPO: ${{ github.event.pull_request.head.repo.full_name == github.repository }}
         run: bun scripts/check-pr-title.ts
+      # A step of this job because this job is required and runs again when the
+      # body is edited; `CI Success` does not. The script's header has the rule.
+      - name: A product change brings its line for the release notes
+        if: ${{ !cancelled() }}
+        env:
+          PR_BODY: ${{ github.event.pull_request.body }}
+          PR_HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          PR_SAME_REPO: ${{ github.event.pull_request.head.repo.full_name == github.repository }}
+        run: bun scripts/check-pr-release-line.ts

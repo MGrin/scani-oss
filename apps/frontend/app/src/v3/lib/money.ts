@@ -481,6 +481,17 @@ export function endConsequence(
 }
 
 /**
+ * What bringing an ended payment back does to its dates. An ended payment can
+ * lack an end date, since the form can clear it; that one gets the sentence
+ * without the date rather than an invented one.
+ */
+export function bringBackConsequence(endDate: string | null, t: TFunction): string {
+  return endDate
+    ? t('v3.money.bringBack.consequenceSince', { date: formatDate(endDate) })
+    : t('v3.money.bringBack.consequence');
+}
+
+/**
  * The occurrences a delete would destroy, by what they mean.
  *
  * A client-side twin of `PaymentService`'s own count, and deliberately the

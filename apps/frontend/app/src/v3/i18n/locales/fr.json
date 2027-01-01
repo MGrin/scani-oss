@@ -3396,13 +3396,21 @@
         "every_year_other": "Tous les {{count}} ans",
         "everyUnknown": "Tous les {{count}} × {{unit}}"
       },
+      "bringBack": {
+        "trigger": "Réactiver",
+        "confirm": "Réactiver ce paiement",
+        "done": "Paiement réactivé",
+        "pending": "Réactivation du paiement",
+        "consequence": "Le calendrier d’origine reprend, sans date de fin. Les échéances survenues pendant que le paiement était terminé sont enregistrées comme passées, pas comme en retard.",
+        "consequenceSince": "Le calendrier d’origine reprend, sans date de fin. Les échéances survenues depuis, après le {{date}}, sont enregistrées comme passées, pas comme en retard. Ce qui restait dû jusqu’au {{date}} est de nouveau à régler."
+      },
       "endPayment": {
         "base": "Met fin à {{vendor}} le {{date}}. Il cesse d’apparaître dans À venir, et son historique de règlements et d’échéances passées est conservé.",
         "checking": "Vérification du nombre d’échéances planifiées que cela supprime…",
         "noneRemoved": "Il n’y a aucune échéance planifiée après cette date à supprimer.",
-        "removed_one": "{{count}} échéance planifiée après cette date est supprimée. Cette action est irréversible — Scani ne sait pas réactiver un paiement terminé.",
-        "removed_many": "{{count}} échéances planifiées après cette date sont supprimées. Cette action est irréversible — Scani ne sait pas réactiver un paiement terminé.",
-        "removed_other": "{{count}} échéances planifiées après cette date sont supprimées. Cette action est irréversible — Scani ne sait pas réactiver un paiement terminé.",
+        "removed_one": "{{count}} échéance planifiée après cette date est supprimée. Vous pourrez réactiver le paiement plus tard, mais sans les modifications apportées à une échéance précise.",
+        "removed_many": "{{count}} échéances planifiées après cette date sont supprimées. Vous pourrez réactiver le paiement plus tard, mais sans les modifications apportées à une échéance précise.",
+        "removed_other": "{{count}} échéances planifiées après cette date sont supprimées. Vous pourrez réactiver le paiement plus tard, mais sans les modifications apportées à une échéance précise.",
         "trigger": "Terminer",
         "confirm": "Terminer ce paiement",
         "ended": "Paiement terminé",

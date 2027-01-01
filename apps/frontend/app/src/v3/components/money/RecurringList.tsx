@@ -21,6 +21,7 @@ import {
 } from '../../lib/paymentTotals';
 import { PAYMENT_SHEET, V3_ROUTES } from '../../lib/routes';
 import { BaseEquivalent } from '../BaseEquivalent';
+import { BringBackPaymentAction } from './BringBackPaymentAction';
 import { DeletePaymentAction } from './DeletePaymentAction';
 import { EndPaymentAction } from './EndPaymentAction';
 import { EstimatedFromHistory } from './EstimatedFromHistory';
@@ -438,6 +439,11 @@ export function RecurringList({
                 paymentId={payment.id}
                 vendorName={vendorName(payment)}
                 status={payment.status}
+              />
+              <BringBackPaymentAction
+                paymentId={payment.id}
+                status={payment.status}
+                endDate={payment.endDate}
               />
               {/* Beside End, never instead of it. The two are different claims
                   — End retires a bill that really ran, Delete says it should

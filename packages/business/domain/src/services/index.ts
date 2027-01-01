@@ -178,6 +178,7 @@ export { OutboxWriter } from './outbox/OutboxWriter';
 export { PaymentForecastService } from './payments/PaymentForecastService';
 export { PaymentGroupService } from './payments/PaymentGroupService';
 export {
+  PaymentEndedError,
   PaymentHasSettledOccurrencesError,
   PaymentService,
 } from './payments/PaymentService';
