@@ -3393,7 +3393,11 @@
         "revoking": "A revogar o token",
         "allowWrites": "Permitir alterações",
         "allowWritesHint": "O agente pode registar movimentos, adicionar posições e responder a perguntas de revisão. Cada alteração aparece em Alterações de agentes e pode ser desfeita.",
-        "canWrite": "pode fazer alterações"
+        "canWrite": "pode fazer alterações",
+        "billsOnly": "Apenas contas",
+        "billsOnlyHint": "Este token lê as suas contas a pagar e o que pagou, e nada da sua carteira. Para um painel doméstico ou um script.",
+        "readsBills": "apenas contas",
+        "billsCommand": "Para ler as suas contas, execute:"
       },
       "connectedApps": {
         "title": "Apps conectados",

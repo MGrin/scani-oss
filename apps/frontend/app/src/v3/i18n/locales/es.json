@@ -3393,7 +3393,11 @@
         "revoking": "Revocando el token",
         "allowWrites": "Permitir cambios",
         "allowWritesHint": "El agente puede registrar movimientos, añadir posiciones y responder preguntas de revisión. Cada cambio aparece en Cambios de agentes y se puede deshacer.",
-        "canWrite": "puede hacer cambios"
+        "canWrite": "puede hacer cambios",
+        "billsOnly": "Solo facturas",
+        "billsOnlyHint": "Este token lee tus facturas y lo que has pagado, y nada de tu cartera. Para un panel doméstico o un script.",
+        "readsBills": "solo facturas",
+        "billsCommand": "Para leer tus facturas, ejecuta:"
       },
       "connectedApps": {
         "title": "Apps conectadas",

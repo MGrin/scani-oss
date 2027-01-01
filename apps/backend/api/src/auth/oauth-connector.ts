@@ -9,7 +9,7 @@ import {
 } from '@scani/db/schema';
 import { and, arrayContains, desc, eq, gt, isNull } from 'drizzle-orm';
 import { Service } from 'typedi';
-import { AGENT_READ_SCOPE } from './personal-access-tokens';
+import { AGENT_READ_SCOPE } from './agent-scopes';
 
 /**
  * Scani as an OAuth 2.1 authorization server for AI clients (SC-1615), so

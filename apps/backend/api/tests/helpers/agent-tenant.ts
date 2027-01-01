@@ -11,7 +11,7 @@ import {
   makeToken,
 } from '@scani/domain/test-helpers';
 import { InMemoryInflowRateLimiter } from '@scani/rate-limiter';
-import { inArray, type SQL, sql } from 'drizzle-orm';
+import { eq, inArray, type SQL, sql } from 'drizzle-orm';
 import { Container } from 'typedi';
 import { PersonalAccessTokenService } from '../../src/auth/personal-access-tokens';
 import { setSessionRevokeLimiterForContext } from '../../src/presentation/trpc';
@@ -229,6 +229,50 @@ export async function removeTenants(): Promise<void> {
   await db.delete(schema.users).where(inArray(schema.users.id, users));
   await db.delete(schema.institutions).where(inArray(schema.institutions.id, institutionIds));
   await db.delete(schema.tokens).where(inArray(schema.tokens.id, tokenIds.reverse()));
+}
+
+/** One dated bill of `t`'s, with a payee and a payment of its own. */
+export async function seedBill(
+  t: Tenant,
+  occurrence: { dueDate: string } & Partial<typeof schema.paymentOccurrences.$inferInsert>,
+  payment: Partial<typeof schema.payments.$inferInsert> & { payee?: string } = {}
+): Promise<{ id: string; paymentId: string; payee: string }> {
+  const { payee = `payee-${randomUUID()}`, ...terms } = payment;
+  const [vendor] = await db
+    .insert(schema.vendors)
+    .values({ userId: t.userId, displayName: payee, normalizedName: payee.toLowerCase() })
+    .returning();
+  if (!vendor) throw new Error('vendor insert failed');
+  const [row] = await db
+    .insert(schema.payments)
+    .values({
+      userId: t.userId,
+      vendorId: vendor.id,
+      direction: 'outflow',
+      kind: 'variable',
+      expectedAmount: '40.00',
+      currencyTokenId: baseCurrencyId,
+      intervalUnit: 'month',
+      intervalCount: 1,
+      anchorDate: occurrence.dueDate,
+      ...terms,
+    })
+    .returning();
+  if (!row) throw new Error('payment insert failed');
+  const [dated] = await db
+    .insert(schema.paymentOccurrences)
+    .values({ ...occurrence, paymentId: row.id })
+    .returning();
+  if (!dated) throw new Error('occurrence insert failed');
+  return { id: dated.id, paymentId: row.id, payee };
+}
+
+/** Before `removeTenants`: a payment holds its vendor. */
+export async function removeBills(tenants: Tenant[]): Promise<void> {
+  for (const t of tenants) {
+    await db.delete(schema.payments).where(eq(schema.payments.userId, t.userId));
+    await db.delete(schema.vendors).where(eq(schema.vendors.userId, t.userId));
+  }
 }
 
 /** Every agent write, as a tool name and its arguments for one tenant. */

@@ -42,7 +42,7 @@ running. Never remove data volumes during an upgrade.
    `SCANI_IMAGE_TAG` in `.env`, then export it for every command below:
 
    ```sh
-   export SCANI_IMAGE_TAG=0.56.0  # choose a published release
+   export SCANI_IMAGE_TAG=0.57.0  # choose a published release
    docker compose -f docker-compose.prod.yml --profile migrate pull api worker data-provider frontend-app migrate
    ```
 
@@ -141,6 +141,25 @@ mixed-version fleet compatibility. The maintenance barrier above remains require
 branch-dispatch builds are amd64 smoke checks without publication.
 
 ## Notes for specific versions
+
+### 0.57.0
+
+**Stop every old API and worker before you migrate from 0.56.0.** Two migrations
+run: `20261126010000_monthly_category_budgets_compatibility` adds a generated
+column to `transaction_categories` and a new budget table, and
+`20261211102323_monthly_category_budget_rollover` adds one setting to that table.
+They keep existing rows. The first waits at most 5 seconds for a lock and then
+fails without a change, which is one more reason to stop the old services first.
+
+Upgrade the API and the worker together, from 0.56.0 straight to 0.57.0. The
+separate stages described under "Monthly-budget compatibility boundary" and
+"Incoming-carry compatibility A" are for installations that run the builds in
+between. With every old process stopped, you need none of them.
+
+New account exports use **backup format 5**. 0.57.0 also restores formats 1 to 4.
+Version 0.56.0 refuses format 5, so upgrade the destination of a restore first.
+To go back to 0.56.0, restore the full Postgres snapshot you took before the
+upgrade.
 
 ### 0.56.0
 
