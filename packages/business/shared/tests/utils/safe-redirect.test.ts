@@ -1,6 +1,16 @@
 import { describe, expect, test } from 'bun:test';
 import { safeRedirectPath, safeReturnTarget } from '../../src/utils/safe-redirect';
 
+const CONTROL_CHARACTERS = [
+  ['tab', '\t'],
+  ['newline', '\n'],
+  ['carriage return', '\r'],
+  ['NUL', '\0'],
+  ['unit separator', '\x1f'],
+  ['DEL', '\x7f'],
+  ['next line', '\x85'],
+] as const;
+
 describe('safeRedirectPath', () => {
   const FALLBACK = '/';
 
@@ -52,6 +62,16 @@ describe('safeRedirectPath', () => {
   test('uses the supplied fallback', () => {
     expect(safeRedirectPath(null, '/keys')).toBe('/keys');
     expect(safeRedirectPath('https://attacker.com', '/dashboard')).toBe('/dashboard');
+  });
+
+  test.each(CONTROL_CHARACTERS)('refuses a path with a %s in it', (_, character) => {
+    expect(safeRedirectPath(`/dash${character}board`, FALLBACK)).toBe(FALLBACK);
+    expect(safeRedirectPath(`/dashboard?tab=a${character}b`, FALLBACK)).toBe(FALLBACK);
+  });
+
+  test('keeps encoded and non-ASCII characters in a query', () => {
+    const path = '/oauth/connect?client_id=a&scope=read%20write&name=Zoë&next=%2Fkeys%3Fa%3D1';
+    expect(safeRedirectPath(path, FALLBACK)).toBe(path);
   });
 });
 
@@ -113,5 +133,16 @@ describe('safeReturnTarget', () => {
 
   test('leading whitespace falls back', () => {
     expect(safeReturnTarget(' https://cloud.scani.xyz/keys', '/', CLOUD)).toBe('/');
+  });
+
+  test.each(CONTROL_CHARACTERS)('refuses a target with a %s in it', (_, character) => {
+    expect(safeReturnTarget(`/set${character}tings`, '/', CLOUD)).toBe('/');
+    expect(safeReturnTarget(`https://cloud.scani.xyz/ke${character}ys`, '/', CLOUD)).toBe('/');
+  });
+
+  test('keeps a path and an allowed origin with a query', () => {
+    expect(safeReturnTarget('/settings?a=1&b=2', '/', CLOUD)).toBe('/settings?a=1&b=2');
+    const url = 'https://cloud.scani.xyz/keys?a=1&b=2';
+    expect(safeReturnTarget(url, '/', CLOUD)).toBe(url);
   });
 });

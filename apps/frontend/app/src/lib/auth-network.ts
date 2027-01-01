@@ -157,6 +157,18 @@ export function withDeadline<T>(promise: Promise<T>, timeoutMs: number): Promise
   }) as Promise<T>;
 }
 
+/**
+ * Whether a session probe got no answer about the session. The auth client
+ * returns an HTTP failure instead of throwing it, and a 5xx while the api
+ * restarts says nothing about who is signed in. A 4xx is an answer: the demo
+ * does not mount the auth routes and replies 404.
+ */
+export function isTransientAuthError(error: { status: number } | null | undefined): boolean {
+  if (!error) return false;
+  const { status } = error;
+  return status === 0 || status === 408 || status === 429 || status >= 500;
+}
+
 /** `navigator.onLine`, defensively — it is absent under the test runner and
  *  "we do not know" has to mean online, or every call would refuse to start. */
 export function isOnline(): boolean {

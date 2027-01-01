@@ -1,3 +1,5 @@
+const CONTROL_CHARACTER = /\p{Cc}/u;
+
 /**
  * Validate a redirect target derived from an unauthenticated source
  * (e.g. a `?returnTo=` / `?next=` URL parameter) and return it only if
@@ -29,13 +31,15 @@
  *   `'  /dashboard'`          — leading whitespace can flip behaviour
  *                               in some hosts (`new URL` strips it,
  *                               `location.assign` may not)
+ *   any control character     — never present in a legitimate link
  *   anything not starting `/`
  */
 export function safeRedirectPath(input: string | null | undefined, fallback: string): string {
   if (typeof input !== 'string') return fallback;
-  // Reject leading whitespace / control bytes — browsers handle them
-  // inconsistently and they're never present in legitimate links.
+  // Reject surrounding whitespace and control characters anywhere — browsers
+  // handle them inconsistently and they're never present in legitimate links.
   if (input.length === 0 || input !== input.trim()) return fallback;
+  if (CONTROL_CHARACTER.test(input)) return fallback;
   if (!input.startsWith('/')) return fallback;
   // Protocol-relative: //attacker.com or //attacker.com/path. Either
   // form makes the browser navigate cross-origin.
@@ -54,6 +58,7 @@ export function safeReturnTarget(
   if (safeRedirectPath(input, fallback) === input) return input;
 
   if (typeof input !== 'string' || input !== input.trim()) return fallback;
+  if (CONTROL_CHARACTER.test(input)) return fallback;
 
   try {
     const url = new URL(input);
