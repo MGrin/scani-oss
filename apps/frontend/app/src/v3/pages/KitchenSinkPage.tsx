@@ -179,7 +179,7 @@ const SPECIMEN_ACCOUNTS: AccountPickerOption[] = [
     id: 'ap-2',
     name: 'Airwallex',
     institution: 'Airwallex',
-    subtitle: '6,217.15 USD · manual',
+    subtitle: '6,000.50 USD · manual',
     group: 'Already holds USD',
   },
   {

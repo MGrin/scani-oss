@@ -48,7 +48,7 @@ export interface OwnWalletRepairPlan {
  * `TransferReviewService.ownWalletDisposals`, so a row is repaired because it
  * violates the invariant today, not because it was measured violating it on
  * some earlier afternoon. A caller that knows which ids it expects passes them
- * as an assertion, not as input — see `scripts/repair-sc365-own-wallet-disposal.ts`.
+ * as an assertion, not as input.
  */
 @Service()
 export class RepairOwnWalletDisposalsUseCase {

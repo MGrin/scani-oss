@@ -210,15 +210,15 @@ describe('BalanceGapService.listPending', () => {
     const first = candidate({
       observationId: 'obs-a',
       to: new Date('2026-07-21T00:00:00Z'),
-      previousBalance: '61.28',
-      balance: '234.13',
+      previousBalance: '50',
+      balance: '200.25',
     });
     const second = candidate({
       observationId: 'obs-b',
       from: new Date('2026-07-21T00:00:00Z'),
       to: new Date('2026-08-05T00:00:00Z'),
-      previousBalance: '234.13',
-      balance: '61.28',
+      previousBalance: '200.25',
+      balance: '50',
     });
     const { service } = seed([first, second]);
     const listing = await service.listPending(USER);

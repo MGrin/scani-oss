@@ -97,13 +97,13 @@ describe('the holdings list, filtered to one group', () => {
     // The Airwallex holding that arrived after the account joined the group.
     // Under SC-386 the server resolves it into the group by the account's
     // standing rule, so it reaches the client already carrying it — and the
-    // list totals 53,024.05, the same figure the card now shows.
-    const arrivedLater = holding({ id: 'h-new', value: 6218.75, groups: [GROUP] });
+    // list totals 52,805.80, the same figure the card now shows.
+    const arrivedLater = holding({ id: 'h-new', value: 6000.5, groups: [GROUP] });
 
     const filter = groupFilter([inGroup, arrivedLater]);
 
     expect(filter(GROUP.id).map((item) => item.id)).toEqual(['h-old', 'h-new']);
-    expect(holdingsValue(filter(GROUP.id))).toBe(53024.05);
+    expect(holdingsValue(filter(GROUP.id))).toBe(52805.8);
   });
 
   test('a holding vetoed out of the group is not selected, though its sibling is', () => {

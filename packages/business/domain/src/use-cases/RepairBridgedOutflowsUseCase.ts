@@ -158,8 +158,7 @@ export class RepairBridgedOutflowsUseCase {
    * the ledger says to do about each.
    *
    * The population is derived, never passed in. A caller that knows which ids
-   * it expects passes them as an assertion — see
-   * `scripts/repair-sc353-bridged-outflows.ts`.
+   * it expects passes them as an assertion.
    */
   async plansFor(userId: string): Promise<BridgedOutflowPlan[]> {
     const rows = await this.legRows(userId);

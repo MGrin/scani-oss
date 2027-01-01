@@ -511,20 +511,20 @@ describe('a declared transfer that cost something (SC-889)', () => {
         {
           direction: 'transfer',
           holdingId: holding.id,
-          amount: '251.33',
+          amount: '251.25',
           occurredAt: MOVED_AT,
           destinationAccountId: other.id,
           destinationHoldingId: destination.id,
-          feeQuantity: '1.33',
+          feeQuantity: '1.25',
         },
         user.id,
         tx
       );
 
       // The owner stated what LEFT, so the source anchor falls by all of it.
-      expect(await balanceOf(tx, holding.id)).toBe('3748.67');
-      // And the destination gets what ARRIVED — 250, not 251.33. Reading
-      // 261.33 here is the whole defect: the sent amount on both legs.
+      expect(await balanceOf(tx, holding.id)).toBe('3748.75');
+      // And the destination gets what ARRIVED — 250, not 251.25. Reading
+      // 261.25 here is the whole defect: the sent amount on both legs.
       expect(await balanceOf(tx, destination.id)).toBe('260');
 
       const source = await ledger(tx, holding.id);
@@ -532,7 +532,7 @@ describe('a declared transfer that cost something (SC-889)', () => {
       const withdraw = source.find((row) => row.kind === 'withdraw');
       const fee = source.find((row) => row.kind === 'fee');
       expect(withdraw?.quantity).toBe('-250');
-      expect(fee?.quantity).toBe('-1.33');
+      expect(fee?.quantity).toBe('-1.25');
       // Same instant as the payment that incurred it: the ledger is ordered by
       // `occurred_at` and a fee that sorts away from its payment reads as an
       // unexplained charge.
@@ -550,8 +550,8 @@ describe('a declared transfer that cost something (SC-889)', () => {
    *
    * It computes `holdings.balance - sum(real txs)` and synthesizes an
    * `opening_balance` for the difference, so a fee ADDED BESIDE a full-amount
-   * withdrawal (-251.33 + -1.33 = -252.66 against an anchor that moved
-   * -251.33) manufactures a phantom 1.33 opening on this very holding.
+   * withdrawal (-251.25 + -1.25 = -252.50 against an anchor that moved
+   * -251.25) manufactures a phantom 1.25 opening on this very holding.
    *
    * Asserted as arithmetic over the rows rather than by naming them, so it
    * still fires if a future change writes a third row nobody thought about.
@@ -565,11 +565,11 @@ describe('a declared transfer that cost something (SC-889)', () => {
         {
           direction: 'transfer',
           holdingId: holding.id,
-          amount: '251.33',
+          amount: '251.25',
           occurredAt: MOVED_AT,
           destinationAccountId: other.id,
           destinationHoldingId: destination.id,
-          feeQuantity: '1.33',
+          feeQuantity: '1.25',
         },
         user.id,
         tx
@@ -582,7 +582,7 @@ describe('a declared transfer that cost something (SC-889)', () => {
       expect(rows).toHaveLength(2);
       const summed = rows.reduce((total, row) => total.add(row.quantity), new Decimal(0));
       expect(summed.toString()).toBe(after.sub(before).toString());
-      expect(summed.toString()).toBe('-251.33');
+      expect(summed.toString()).toBe('-251.25');
     });
   });
 
@@ -604,11 +604,11 @@ describe('a declared transfer that cost something (SC-889)', () => {
         {
           direction: 'transfer',
           holdingId: holding.id,
-          amount: '251.33',
+          amount: '251.25',
           occurredAt: MOVED_AT,
           destinationAccountId: other.id,
           destinationHoldingId: destination.id,
-          feeQuantity: '1.33',
+          feeQuantity: '1.25',
         },
         user.id,
         tx
@@ -656,11 +656,11 @@ describe('a declared transfer that cost something (SC-889)', () => {
           {
             direction: 'transfer',
             holdingId: holding.id,
-            amount: '251.33',
+            amount: '251.25',
             occurredAt: MOVED_AT,
             destinationAccountId: other.id,
             destinationHoldingId: destination.id,
-            feeQuantity: '251.33',
+            feeQuantity: '251.25',
           },
           user.id,
           tx
@@ -676,7 +676,7 @@ describe('a declared transfer that cost something (SC-889)', () => {
    * The must-be-FOUND control for every assertion above. Without it, a
    * `feeQuantity` the DTO strips or the use case ignores would read exactly
    * like a fee correctly applied to a transfer that happened to have none —
-   * the arrival is 251.33 either way, and no assertion here could tell them
+   * the arrival is 251.25 either way, and no assertion here could tell them
    * apart.
    */
   test('the same transfer with no fee puts the whole amount on both legs', async () => {
@@ -687,7 +687,7 @@ describe('a declared transfer that cost something (SC-889)', () => {
         {
           direction: 'transfer',
           holdingId: holding.id,
-          amount: '251.33',
+          amount: '251.25',
           occurredAt: MOVED_AT,
           destinationAccountId: other.id,
           destinationHoldingId: destination.id,
@@ -696,7 +696,7 @@ describe('a declared transfer that cost something (SC-889)', () => {
         tx
       );
 
-      expect(await balanceOf(tx, destination.id)).toBe('261.33');
+      expect(await balanceOf(tx, destination.id)).toBe('261.25');
       expect(await ledger(tx, holding.id)).toHaveLength(1);
     });
   });

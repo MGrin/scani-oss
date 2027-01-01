@@ -97,8 +97,7 @@ export class RepairMatchedOutflowsUseCase {
    *
    * The population is derived, never passed in: a row is here because it
    * carries the answer that books a disposal TODAY. A caller that knows which
-   * ids it expects passes them as an assertion — see
-   * `scripts/repair-sc328-matched-outflows.ts`.
+   * ids it expects passes them as an assertion.
    */
   async plansFor(userId: string): Promise<MatchedOutflowPlan[]> {
     const rows = await db

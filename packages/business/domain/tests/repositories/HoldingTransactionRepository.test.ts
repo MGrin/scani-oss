@@ -879,7 +879,7 @@ describe('findPersonAuthoredOverlaps (SC-858)', () => {
             holdingId,
             tokenId,
             kind: 'withdraw',
-            quantity: '-172.85',
+            quantity: '-150.25',
             occurredAt: new Date('2026-08-04T00:00:00Z'),
             source: 'user-balance-edit',
             externalId: 'manual-edit:2026-08-04T09:00:00.000Z',

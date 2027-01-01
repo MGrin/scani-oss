@@ -33,11 +33,11 @@ describe('unexplainedDrift', () => {
 });
 
 describe('isExactReversal', () => {
-  test('the production FXI pair reverses', () => {
-    // Measured 2026-08-22: the IBKR feed reported 234.13 shares for one day
-    // against 65.45 either side, with no transaction anywhere near it.
-    expect(isExactReversal(new Decimal('172.85'), new Decimal('-172.85'))).toBe(true);
-    expect(isExactReversal(new Decimal('-172.85'), new Decimal('172.85'))).toBe(true);
+  test('a one-day feed error and its correction reverse', () => {
+    // An IBKR feed once did this. Made-up numbers: it reported 200.25 shares for one day
+    // against 50 either side, with no transaction anywhere near it.
+    expect(isExactReversal(new Decimal('150.25'), new Decimal('-150.25'))).toBe(true);
+    expect(isExactReversal(new Decimal('-150.25'), new Decimal('150.25'))).toBe(true);
   });
 
   test('two real movements of nearly the same size do NOT reverse', () => {
@@ -47,7 +47,7 @@ describe('isExactReversal', () => {
     // for suppressing anything is that the pair is EXACTLY equal and
     // opposite, which real money almost never is.
     expect(isExactReversal(new Decimal('1000'), new Decimal('-1000.01'))).toBe(false);
-    expect(isExactReversal(new Decimal('172.85'), new Decimal('-172.8'))).toBe(false);
+    expect(isExactReversal(new Decimal('150.25'), new Decimal('-150.2'))).toBe(false);
   });
 
   test('zero never reverses anything, in either position', () => {

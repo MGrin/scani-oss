@@ -126,8 +126,7 @@ export class RepairProtocolDepositOutflowsUseCase {
    * evidence says to do about each.
    *
    * The population is derived from the ledger, never passed in. A caller that
-   * knows which ids it expects passes them as an assertion — see
-   * `scripts/repair-sc377-protocol-deposits.ts`.
+   * knows which ids it expects passes them as an assertion.
    */
   async plansFor(userId: string): Promise<ProtocolDepositPlan[]> {
     const rows = await db

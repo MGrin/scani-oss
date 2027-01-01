@@ -68,7 +68,7 @@ export interface SwapLegAnswerPlan {
  * whose `kind` is outside `OUTFLOW_KINDS` is in this shape, whatever produced
  * it, so the next re-import that recognises another swap is covered without
  * editing anything. A caller that knows which ids it expects passes them as an
- * assertion — see `scripts/repair-sc338-swap-leg-answers.ts`.
+ * assertion.
  *
  * **Why a use case and not a script**, the reason `RepairMatchedOutflows` and
  * `RepairProtocolDepositOutflows` both give: the derivation is the part that

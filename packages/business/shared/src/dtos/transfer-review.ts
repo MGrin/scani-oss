@@ -320,7 +320,7 @@ export const TRANSFER_DESTINATION_RELEVANCE_ORDER: readonly TransferDestinationR
  *
  * `source` and `balance` are on the row because they are how a person tells
  * two same-token holdings in the same account apart — the name and the symbol
- * are identical, and "6,217.15, manual" versus "1,201.50, imported" is the
+ * are identical, and "6,000.50, manual" versus "1,201.50, imported" is the
  * whole of the distinction.
  */
 const transferDestinationSchema = z.object({
