@@ -381,7 +381,9 @@ describe('FileImportProcessor: a broker export', () => {
   describe('where the old reading had been told where the money went', () => {
     const SECOND_BUY = { ...BUY, shares: '5.00', amount: '-300.00', fee: '' };
 
-    async function readAsPlainCash(rows = [DEPOSIT, PAID_OUT, BUY]) {
+    async function readAsPlainCash(
+      rows: ReadonlyArray<Record<string, string>> = [DEPOSIT, PAID_OUT, BUY]
+    ) {
       const owner = await seed('EUR');
       const savings = await getDb().transaction((tx) =>
         makeAccount(tx, { userId: owner.userId, institutionId: owner.institutionId })
@@ -511,7 +513,14 @@ describe('FileImportProcessor: a broker export', () => {
       });
     });
 
-    test.each([
+    const RULED: Array<{
+      payments: string;
+      rows: ReadonlyArray<Record<string, string>>;
+      added: string;
+      left: Record<string, string>;
+      cash: string;
+      shares: string;
+    }> = [
       {
         payments: 'one payment',
         rows: [DEPOSIT, BUY],
@@ -528,25 +537,29 @@ describe('FileImportProcessor: a broker export', () => {
         cash: '499',
         shares: '15',
       },
-    ])('what a feed rule added for $payments goes', async ({ rows, added, left, cash, shares }) => {
-      const { owner, savings, csv, rowOf } = await readAsPlainCash(rows);
-      const { inputId, counterparty } = await rowOf('-200');
-      if (!inputId || !counterparty) throw new Error('the row has no input or no counterparty');
-      await getDb().insert(schema.feedMatchRules).values({
-        userId: owner.userId,
-        inputId,
-        matchField: 'counterparty',
-        pattern: counterparty,
-        destinationAccountId: savings.id,
-        createdBy: 'person',
-      });
-      await upload(owner, `${csv}\n`, PLAIN);
-      expect(await balancesOf(savings.id)).toEqual({ EUR: added });
+    ];
+    test.each(RULED)(
+      'what a feed rule added for $payments goes',
+      async ({ rows, added, left, cash, shares }) => {
+        const { owner, savings, csv, rowOf } = await readAsPlainCash(rows);
+        const { inputId, counterparty } = await rowOf('-200');
+        if (!inputId || !counterparty) throw new Error('the row has no input or no counterparty');
+        await getDb().insert(schema.feedMatchRules).values({
+          userId: owner.userId,
+          inputId,
+          matchField: 'counterparty',
+          pattern: counterparty,
+          destinationAccountId: savings.id,
+          createdBy: 'person',
+        });
+        await upload(owner, `${csv}\n`, PLAIN);
+        expect(await balancesOf(savings.id)).toEqual({ EUR: added });
 
-      await upload(owner, `${csv}\n\n`);
-      expect(await balancesOf(savings.id)).toEqual(left);
-      expect(await balancesOf(owner.accountId)).toEqual({ EUR: cash, [owner.isin]: shares });
-    });
+        await upload(owner, `${csv}\n\n`);
+        expect(await balancesOf(savings.id)).toEqual(left);
+        expect(await balancesOf(owner.accountId)).toEqual({ EUR: cash, [owner.isin]: shares });
+      }
+    );
 
     test('the label a feed rule gave the payment does not stay on it', async () => {
       const { owner, csv, rowOf } = await readAsPlainCash();
