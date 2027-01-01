@@ -41,7 +41,7 @@ Located in `apps/backend/api/src/presentation/routers/`.
 | `screenshots` | Upload screenshot to S3, enqueue `screenshot-parse` job. |
 | `file-import` | Upload CSV / file, enqueue `file-import` job. |
 | `storage` | Presigned URL minting for direct S3 reads. |
-| `payments` | Recurring bills and income: CRUD, pause / end, the occurrence feed (`upcoming` returns overdue rows too), one page of bills in any status (`bills`), manual settlement, and suggested recurring payments detected from outflows (list, dismiss, accept). |
+| `payments` | Recurring bills and income: CRUD, pause / resume, end / bring back, the occurrence feed (`upcoming` returns overdue rows too), one page of bills in any status (`bills`), manual settlement, and suggested recurring payments detected from outflows (list, dismiss, accept). |
 | `bill-calendar` | The opt-in bills calendar feed (SC-1654): `status`, `enable` and `rotate` (each returns the URL once; only its hash is kept), `disable`. The URL serves `GET /calendar/<token>.ics`, public and keyed only by the token. |
 | `vendors` | Who a payment is with. List, create, rename, and merge two vendors into one. |
 | `documents` | Upload an invoice, read its parse status, confirm or reject the extraction. |

@@ -437,11 +437,19 @@
         "every_year_other": "Setiap {{count}} tahun",
         "everyUnknown": "Setiap {{count}} × {{unit}}"
       },
+      "bringBack": {
+        "trigger": "Aktifkan kembali",
+        "confirm": "Aktifkan kembali pembayaran ini",
+        "done": "Pembayaran diaktifkan kembali",
+        "pending": "Mengaktifkan kembali pembayaran",
+        "consequence": "Jadwal semula berjalan lagi, tanpa tanggal berakhir. Tanggal yang lewat selama pembayaran ini diakhiri dicatat sebagai dilewati, bukan terlambat.",
+        "consequenceSince": "Jadwal semula berjalan lagi, tanpa tanggal berakhir. Tanggal setelah {{date}} yang sudah lewat dicatat sebagai dilewati, bukan terlambat. Yang belum diselesaikan hingga {{date}} terbuka kembali."
+      },
       "endPayment": {
         "base": "Mengakhiri {{vendor}} pada {{date}}. Pembayaran ini berhenti muncul di Mendatang, dan riwayat pembayaran serta pelewatannya tetap disimpan.",
         "checking": "Memeriksa berapa banyak tanggal terjadwal yang dihapus oleh tindakan ini…",
         "noneRemoved": "Tidak ada tanggal terjadwal setelah itu yang perlu dihapus.",
-        "removed_other": "{{count}} tanggal terjadwal setelah itu akan dihapus. Tindakan ini tidak dapat dibatalkan — Scani tidak dapat menghidupkan kembali pembayaran yang sudah diakhiri.",
+        "removed_other": "{{count}} tanggal terjadwal setelah itu akan dihapus. Anda dapat mengaktifkan kembali pembayaran ini nanti, tetapi tanpa perubahan yang Anda buat pada satu tanggal tertentu.",
         "trigger": "Akhiri",
         "confirm": "Akhiri pembayaran ini",
         "ended": "Pembayaran diakhiri",

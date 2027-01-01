@@ -5,6 +5,7 @@ import { Container } from 'typedi';
 import { PaymentOccurrenceRepository } from '../../../src/repositories/PaymentOccurrenceRepository';
 import { PaymentRepository } from '../../../src/repositories/PaymentRepository';
 import {
+  PaymentEndedError,
   PaymentHasSettledOccurrencesError,
   PaymentService,
 } from '../../../src/services/payments/PaymentService';
@@ -691,6 +692,21 @@ describe('PaymentService', () => {
         expect(again.pausedAt?.getTime()).toBe(paused.pausedAt?.getTime());
       });
     });
+
+    test('refuses an ended payment and leaves it ended', async () => {
+      await withTestDb(async (tx) => {
+        const user = await makeUser(tx);
+        const payment = await makePayment(tx, { userId: user.id, anchorDate: todayUtcString() });
+        await service().end(user.id, payment.id, todayUtcString(), tx);
+
+        await expect(service().pause(user.id, payment.id, tx)).rejects.toThrow(PaymentEndedError);
+
+        const reloaded = await payments().findByIdAndUser(payment.id, user.id, tx);
+        expect(reloaded?.status).toBe('ended');
+        expect(reloaded?.endDate).toBe(todayUtcString());
+        expect(reloaded?.pausedAt).toBeNull();
+      });
+    });
   });
 
   describe('resume', () => {
@@ -1167,6 +1183,174 @@ describe('PaymentService', () => {
 
         const after = await occurrences().findByPaymentId(payment.id, tx);
         expect(after.every((o) => o.dueDate <= todayUtcString())).toBe(true);
+      });
+    });
+  });
+
+  describe('bringBack', () => {
+    // Weekly and anchored whole weeks back, so each due date is a fixed
+    // number of days from today whatever the month.
+    async function makeWeekly(tx: DatabaseTransaction) {
+      const user = await makeUser(tx);
+      const payment = await makePayment(tx, {
+        userId: user.id,
+        intervalUnit: 'week',
+        intervalCount: 1,
+        anchorDate: pastDateString(35),
+        expectedAmount: '12.99',
+      });
+      await service().materialise(payment, tx);
+      return { user, payment };
+    }
+
+    async function settle(
+      tx: DatabaseTransaction,
+      userId: string,
+      paymentId: string,
+      dueDate: string,
+      status: 'matched' | 'skipped'
+    ) {
+      const row = await occurrences().findByPaymentIdAndDueDate(paymentId, dueDate, tx);
+      if (!row) throw new Error(`expected an occurrence on ${dueDate}`);
+      return service().settleOccurrence(
+        userId,
+        row.id,
+        status === 'matched' ? { status, actualAmount: '9.99' } : { status },
+        tx
+      );
+    }
+
+    const shape = (rows: { dueDate: string; status: string }[]) =>
+      rows.map((row) => [row.dueDate, row.status]);
+
+    test('ended and brought back on the same day leaves every date as it was', async () => {
+      await withTestDb(async (tx) => {
+        const { user, payment } = await makeWeekly(tx);
+        const before = await occurrences().findByPaymentId(payment.id, tx);
+        await service().end(user.id, payment.id, undefined, tx);
+        expect((await occurrences().findByPaymentId(payment.id, tx)).length).toBeLessThan(
+          before.length
+        );
+
+        const back = await service().bringBack(user.id, payment.id, tx);
+
+        expect(back.status).toBe('active');
+        expect(back.endDate).toBeNull();
+        expect(back.anchorDate).toBe(payment.anchorDate);
+        expect(shape(await occurrences().findByPaymentId(payment.id, tx))).toEqual(shape(before));
+      });
+    });
+
+    test('dates after the end are skipped, earlier ones keep their state, later ones return', async () => {
+      await withTestDb(async (tx) => {
+        const { user, payment } = await makeWeekly(tx);
+        const paid = await settle(tx, user.id, payment.id, pastDateString(35), 'matched');
+        await settle(tx, user.id, payment.id, pastDateString(28), 'skipped');
+        await service().end(user.id, payment.id, pastDateString(21), tx);
+
+        await service().bringBack(user.id, payment.id, tx);
+
+        const rows = await occurrences().findByPaymentId(payment.id, tx);
+        const past = rows.filter((row) => row.dueDate < todayUtcString());
+        expect(shape(past)).toEqual([
+          [pastDateString(35), 'matched'],
+          [pastDateString(28), 'skipped'],
+          // Due on the end date and never answered: owed before, owed now.
+          [pastDateString(21), 'scheduled'],
+          [pastDateString(14), 'skipped'],
+          [pastDateString(7), 'skipped'],
+        ]);
+        expect(rows[0]).toEqual(paid);
+
+        const ahead = rows.filter((row) => row.dueDate >= todayUtcString());
+        expect(ahead[0]?.dueDate).toBe(todayUtcString());
+        expect(ahead.length).toBeGreaterThan(50);
+        expect(ahead.every((row) => row.status === 'scheduled')).toBe(true);
+        expect(ahead.every((row) => row.expectedAmount === '12.99')).toBe(true);
+      });
+    });
+
+    test('a payment settled after its end date keeps that settlement', async () => {
+      await withTestDb(async (tx) => {
+        const { user, payment } = await makeWeekly(tx);
+        const paid = await settle(tx, user.id, payment.id, pastDateString(7), 'matched');
+        await service().end(user.id, payment.id, pastDateString(21), tx);
+
+        await service().bringBack(user.id, payment.id, tx);
+
+        expect(
+          await occurrences().findByPaymentIdAndDueDate(payment.id, pastDateString(7), tx)
+        ).toEqual(paid);
+      });
+    });
+
+    test('dates a pause covered before the end do not come back as debts', async () => {
+      await withTestDb(async (tx) => {
+        const { user, payment } = await makeWeekly(tx);
+        await service().pause(user.id, payment.id, tx);
+        await payments().update(
+          payment.id,
+          { pausedAt: new Date(`${pastDateString(15)}T00:00:00Z`) },
+          tx
+        );
+        await service().end(user.id, payment.id, undefined, tx);
+
+        const back = await service().bringBack(user.id, payment.id, tx);
+
+        expect(back.status).toBe('active');
+        const rows = await occurrences().findByPaymentId(payment.id, tx);
+        expect(shape(rows.filter((row) => row.dueDate < todayUtcString()))).toEqual([
+          [pastDateString(35), 'scheduled'],
+          [pastDateString(28), 'scheduled'],
+          [pastDateString(21), 'scheduled'],
+          [pastDateString(14), 'skipped'],
+          [pastDateString(7), 'skipped'],
+        ]);
+      });
+    });
+
+    test('an ended payment whose end date was edited away owes nothing since the edit', async () => {
+      await withTestDb(async (tx) => {
+        const { user, payment } = await makeWeekly(tx);
+        await service().end(user.id, payment.id, pastDateString(21), tx);
+        await service().update(user.id, payment.id, { endDate: null }, tx);
+        // Move the edit back in time, with a row it would have written.
+        await payments().update(payment.id, { scheduleEffectiveFrom: pastDateString(10) }, tx);
+        await makePaymentOccurrence(tx, { paymentId: payment.id, dueDate: pastDateString(7) });
+
+        await service().bringBack(user.id, payment.id, tx);
+
+        const row = await occurrences().findByPaymentIdAndDueDate(
+          payment.id,
+          pastDateString(7),
+          tx
+        );
+        expect(row?.status).toBe('skipped');
+      });
+    });
+
+    test('can be paused again afterwards, and a second call changes nothing', async () => {
+      await withTestDb(async (tx) => {
+        const { user, payment } = await makeWeekly(tx);
+        await service().end(user.id, payment.id, undefined, tx);
+        await service().bringBack(user.id, payment.id, tx);
+        const before = await occurrences().findByPaymentId(payment.id, tx);
+
+        expect((await service().bringBack(user.id, payment.id, tx)).status).toBe('active');
+        expect(await occurrences().findByPaymentId(payment.id, tx)).toEqual(before);
+        expect((await service().pause(user.id, payment.id, tx)).status).toBe('paused');
+      });
+    });
+
+    test("refuses another user's payment", async () => {
+      await withTestDb(async (tx) => {
+        const { user, payment } = await makeWeekly(tx);
+        const intruder = await makeUser(tx);
+        await service().end(user.id, payment.id, undefined, tx);
+
+        await expect(service().bringBack(intruder.id, payment.id, tx)).rejects.toThrow();
+        const reloaded = await payments().findByIdAndUser(payment.id, user.id, tx);
+        expect(reloaded?.status).toBe('ended');
       });
     });
   });
