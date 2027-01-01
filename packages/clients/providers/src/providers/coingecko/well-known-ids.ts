@@ -14,7 +14,11 @@
  */
 
 import type { TokenMetadata } from '@scani/db/schema';
-import { CHAIN_ID_TO_COINGECKO_PLATFORM, COINGECKO_SOLANA_PLATFORM } from './chains';
+import {
+  CHAIN_ID_TO_COINGECKO_PLATFORM,
+  COINGECKO_SOLANA_PLATFORM,
+  COINGECKO_TRON_PLATFORM,
+} from './chains';
 
 export const WELL_KNOWN_COINGECKO_IDS: Record<string, string> = {
   eth: 'ethereum',
@@ -58,22 +62,20 @@ export const WELL_KNOWN_COINGECKO_IDS: Record<string, string> = {
  */
 export type ContractRef = { platform: string; address: string };
 
+/** Where CoinGecko places one coin: platform id to contract address. */
+export type CoinDeployments = Readonly<Record<string, string | null | undefined>>;
+
 /**
  * Canonical on-chain deployments of the well-known ids above, as
  * CoinGecko itself reports them (`/coins/list?include_platform=true`),
  * scoped to the platforms in `./chains.ts` — those are the only ones a
  * scani provider can produce a contract for.
  *
- * This table exists to answer one question: *does the address we were
- * handed contradict the id the symbol suggested?* An id is refused only
- * on a POSITIVE contradiction — CoinGecko places the asset on that
- * platform at address X and we hold Y. Absence is not contradiction:
- * `weth` lists only its Ethereum deployment, so WETH on Base
- * (`l2-standard-bridged-weth-base` to CoinGecko) resolves as before and
- * keeps its DeFiLlama-sourced prices, and `matic-network` lists no
- * deployment at all so real MATIC keeps pricing. Measured against
- * production 2026-08-18: strict absence-denial would have blanked three
- * genuinely-held rows, positive-contradiction denial blanks none.
+ * This table exists to answer one question without a network call: *is the
+ * address we hold one of the addresses CoinGecko records for the id the
+ * symbol suggested?* It covers the well-known ids only; every other id is
+ * checked against the live coin list. An id that lists no deployment here,
+ * such as `matic-network`, prices a token without a contract only.
  */
 export const WELL_KNOWN_COINGECKO_DEPLOYMENTS: Record<string, Record<string, string>> = {
   // `0x…1010` is POL's predeploy on Polygon PoS — a real contract that
@@ -100,6 +102,7 @@ export const WELL_KNOWN_COINGECKO_DEPLOYMENTS: Record<string, Record<string, str
     celo: '0x48065fbbe25f71c9282ddf5e1cd6d6a887483d5e',
     ethereum: '0xdac17f958d2ee523a2206206994597c13d831ec7',
     solana: 'Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB',
+    tron: 'TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t',
   },
   binancecoin: {
     ethereum: '0xb8c77482e45f1f44de1745f52c74426c631bdd52',
@@ -157,158 +160,129 @@ export const WELL_KNOWN_COINGECKO_DEPLOYMENTS: Record<string, Record<string, str
 };
 
 /**
- * EVM addresses are case-insensitive hex; Solana mints are base58 and
- * case-carrying, so lowercasing one would compare two different mints
- * equal.
+ * EVM addresses are case-insensitive hex; Solana mints and Tron addresses are
+ * base58 and case-carrying, so lowercasing one would compare two different
+ * contracts equal.
  */
-function normalizeAddress(platform: string, address: string): string {
-  return platform === COINGECKO_SOLANA_PLATFORM ? address : address.toLowerCase();
+function normalizeAddress(address: string): string {
+  return /^0x/i.test(address) ? address.toLowerCase() : address;
 }
 
-/** Where the token this metadata describes lives, if anywhere. */
+/** One deployment as a lookup key: equal keys are the same contract. */
+export function deploymentKey(platform: string, address: string): string {
+  return `${platform}:${normalizeAddress(address)}`;
+}
+
+/**
+ * Where the token this metadata describes lives, if anywhere.
+ *
+ * A Solana mint outranks an EVM contract beside it, as in `@scani/db`'s
+ * `token-identity-authority.ts` (SC-403).
+ *
+ * A contract on a chain we have no CoinGecko platform for is still a contract.
+ * It gets a platform CoinGecko does not use, so no id matches it; `null` would
+ * have let its symbol alone price it.
+ */
 export function contractRefFromMetadata(
   metadata: TokenMetadata | null | undefined
 ): ContractRef | null {
-  const evm = metadata?.etherscan;
-  if (evm?.contractAddress) {
-    const platform = CHAIN_ID_TO_COINGECKO_PLATFORM[evm.chainId];
-    if (platform) return { platform, address: evm.contractAddress.toLowerCase() };
-  }
   const mint = metadata?.solana?.mint;
   if (mint) return { platform: COINGECKO_SOLANA_PLATFORM, address: mint };
+  const evm = metadata?.etherscan;
+  if (evm?.contractAddress) {
+    const platform = CHAIN_ID_TO_COINGECKO_PLATFORM[evm.chainId] ?? `eip155:${evm.chainId}`;
+    return { platform, address: evm.contractAddress.toLowerCase() };
+  }
+  const trc20 = (metadata?.tron as { contract?: unknown } | undefined)?.contract;
+  if (typeof trc20 === 'string' && trc20) {
+    return { platform: COINGECKO_TRON_PLATFORM, address: trc20 };
+  }
   return null;
 }
 
 /**
- * The ids {@link WELL_KNOWN_COINGECKO_IDS} can produce from a symbol
- * alone. Membership is what earns a row the stricter bar in
- * {@link resolveCoingeckoId} — see that function's docblock for why.
+ * The ids {@link WELL_KNOWN_COINGECKO_IDS} can produce from a symbol alone.
+ * They are checked against the table above and never against the coin list.
  *
- * Derived rather than written out: a hand-maintained second copy would
- * drift from the map the moment either changed, and the failure would be
- * silent in the direction that matters (an id quietly dropping out of the
- * set stops being guarded).
+ * Derived rather than written out: a hand-maintained second copy would drift
+ * from the map the moment either changed, silently.
  */
 const WELL_KNOWN_TARGET_IDS: ReadonlySet<string> = new Set(Object.values(WELL_KNOWN_COINGECKO_IDS));
 
-/**
- * True when `deployments` places the asset on the contract's platform at
- * exactly the address we hold — the positive form of
- * {@link contradictsDeployments}, not its negation. Silence is a `false`
- * here and a `false` there, which is the whole difference between the two
- * rules.
- */
+/** True when CoinGecko places the coin on the contract's platform at exactly our address. */
 function matchesDeployments(
-  deployments: Record<string, string | null | undefined> | undefined,
+  deployments: CoinDeployments | undefined,
   contract: ContractRef
 ): boolean {
   const canonical = deployments?.[contract.platform];
-  if (!canonical) return false;
   return (
-    normalizeAddress(contract.platform, canonical) ===
-    normalizeAddress(contract.platform, contract.address)
+    Boolean(canonical) &&
+    normalizeAddress(canonical as string) === normalizeAddress(contract.address)
   );
 }
 
 /**
- * True when `deployments` places the asset on the contract's platform at
- * a *different* address than the one we hold — i.e. the address says the
- * id is wrong. Silence (no entry for that platform, or no deployments at
- * all) is not a contradiction; see the table's docblock.
+ * The id a token claims, before its contract is weighed: the stored one, else
+ * the well-known id of its symbol. Never price under it directly; ask
+ * {@link resolveCoingeckoId}.
  */
-export function contradictsDeployments(
-  deployments: Record<string, string | null | undefined> | undefined,
-  contract: ContractRef
-): boolean {
-  const canonical = deployments?.[contract.platform];
-  if (!canonical) return false;
-  return (
-    normalizeAddress(contract.platform, canonical) !==
-    normalizeAddress(contract.platform, contract.address)
-  );
+export function claimedCoingeckoId(opts: {
+  metadataId?: string | undefined;
+  symbol: string;
+}): string | null {
+  return opts.metadataId ?? WELL_KNOWN_COINGECKO_IDS[opts.symbol.toLowerCase()] ?? null;
+}
+
+/** True when only CoinGecko's coin list can say whether the contract supports the id. */
+export function needsCoinList(id: string, contract: ContractRef | null): boolean {
+  return contract !== null && !WELL_KNOWN_TARGET_IDS.has(id);
 }
 
 /**
  * Resolve a CoinGecko id from either the metadata or the symbol, and
  * refuse it when the token's own contract address does not support it.
  *
- * `contract` is deliberately required rather than optional: the defect
- * this guard closes (SC-389) was a symbol-derived id being stamped onto
- * a row whose contract address was sitting right there unread, so a call
- * site that forgets to supply it must fail to compile. Pass `null` only
- * when the row genuinely has no contract.
+ * `contract` is deliberately required rather than optional: a call site that
+ * forgets to supply it must fail to compile (SC-389). Pass `null` only when
+ * the token genuinely has no contract.
  *
- * The check covers a stored `metadataId` as well as the symbol fallback,
- * because a poisoned id already written to `providerMetadata` prices the
- * row on every subsequent run — stripping the metadata alone would not
- * stop it.
+ * With a contract the bar is a POSITIVE MATCH: CoinGecko must record the coin
+ * at this address on this platform. That holds for a stored `metadataId` too,
+ * because ids stamped from the symbol alone are already stored, and one of
+ * them prices the token on every later run.
  *
- * ## Two bars, and why they differ (SC-390)
+ * `deployments` is what CoinGecko's coin list records for the id. It is read
+ * only when {@link needsCoinList} says so; well-known ids use
+ * {@link WELL_KNOWN_COINGECKO_DEPLOYMENTS}. `undefined` means the list does
+ * not have the coin, and is a refusal.
  *
- * For an arbitrary id the bar is POSITIVE CONTRADICTION: refuse only when
- * CoinGecko places that id on this platform at a different address.
- * Absence is admitted, because absence is where the legitimate rows live
- * — CoinGecko files bridged WETH under its own id, so `weth` records no
- * Base deployment at all. SC-389 measured absence-denial and rejected it.
+ * ## Why silence is a refusal
  *
- * For an id in {@link WELL_KNOWN_TARGET_IDS} the bar is a POSITIVE MATCH:
- * the contract must be one of that id's recorded deployments. These 29
- * ids are reachable from a symbol alone, which makes them exactly the
- * impersonation targets — the only ids an attacker can aim at by naming a
- * contract `USDT`. They can therefore carry a higher bar than an id that
- * had to be earned from `/coins/list`.
+ * SC-389 refused an id only when CoinGecko placed the coin on our chain at
+ * another address, and SC-390 kept that for every id outside the well-known
+ * set, so as not to lose bridged tokens. But a symbol is free to choose, and
+ * most coins are listed on one chain only, so a token on any other chain took
+ * the price of whichever coin had its ticker to itself. A wrong price is worse
+ * than none.
  *
- * The gap this closes: a row is stamped with a well-known id, the
- * contract sits on a chain CoinGecko lists no deployment for, and there
- * is nothing to contradict — only silence. Production held `TRX` at
- * `base:0x32fa6384…` carrying `{"id":"tron"}` that way, and `canPrice`
- * returned true for it, so the next pricing run would have written TRON's
- * price onto it exactly as the deleted `USDT` row collected Tether's.
+ * Bridged tokens keep a price without the exception. CoinGecko files a bridged
+ * deployment under its own id, which `enrichTokenIdentity` finds by address,
+ * and DeFiLlama prices by contract whatever CoinGecko has refused.
  *
- * Measured against production 2026-08-18 (245 token rows, read-only), the
- * stricter bar newly denies exactly two rows and neither loses a price:
- *
- *   MATIC `ethereum:0x7d1afa7b…` — `matic-network` records no platform
- *     contracts at all, so a CORRECT id is refused here. That is the real
- *     cost of this rule and it was checked end to end rather than assumed:
- *     DeFiLlama answers for that contract today (0.0820, confidence 0.99)
- *     and covers all 47 days CoinGecko uniquely holds, plus 687 CoinGecko
- *     never had. The router's CoinGecko→DeFiLlama fallback fires on the
- *     `_no_data` row a refused id produces, and the historical backfill
- *     walks past a provider that returns zero quotes. Existing rows are
- *     retained; only future writes move.
- *   WETH `base:0x4200…0006` — 0 CoinGecko prices ever, 1854 DeFiLlama,
- *     priced hourly by DeFiLlama today. Zero cost.
- *
- * The standing risk is the mirror of the benefit: under a positive match,
- * a STALE {@link WELL_KNOWN_COINGECKO_DEPLOYMENTS} refuses a legitimate
- * row rather than merely failing to catch a bad one. The table was
- * verified exact against CoinGecko's catalogue when this shipped — 51
- * `(id, platform)` pairs across 12 ids, 0 missing, 0 mismatched — and the
- * blast radius is bounded by the same DeFiLlama fallback measured above.
- *
- * ## Why this is not in `@scani/db`'s `token-identity-authority.ts`
- *
- * That module answers which identity NAMESPACE on a row outranks another
- * (`foreign-native` vs `evm-contract`) and is deliberately in `@scani/db`
- * so every caller can reach it. This rule is a different question —
- * whether CoinGecko's own catalogue supports an id — and it reads two
- * CoinGecko tables that belong to `@scani/providers`. Moving it down
- * would invert the dependency direction (`providers` → `db`, never the
- * reverse) and file CoinGecko catalogue knowledge under the schema. It
- * stays here, at the one chokepoint SC-389 established, and reuses that
- * vocabulary rather than starting a third.
+ * The cost is a genuine deployment that neither source knows: it shows no
+ * price. An outdated {@link WELL_KNOWN_COINGECKO_DEPLOYMENTS} has the same
+ * effect on a well-known id.
  */
 export function resolveCoingeckoId(opts: {
   metadataId?: string | undefined;
   symbol: string;
   contract: ContractRef | null;
+  deployments?: CoinDeployments | undefined;
 }): string | null {
-  const id = opts.metadataId ?? WELL_KNOWN_COINGECKO_IDS[opts.symbol.toLowerCase()] ?? null;
+  const id = claimedCoingeckoId(opts);
   if (!id || !opts.contract) return id;
-  const deployments = WELL_KNOWN_COINGECKO_DEPLOYMENTS[id];
-  if (WELL_KNOWN_TARGET_IDS.has(id)) {
-    return matchesDeployments(deployments, opts.contract) ? id : null;
-  }
-  return contradictsDeployments(deployments, opts.contract) ? null : id;
+  const deployments = needsCoinList(id, opts.contract)
+    ? opts.deployments
+    : WELL_KNOWN_COINGECKO_DEPLOYMENTS[id];
+  return matchesDeployments(deployments, opts.contract) ? id : null;
 }

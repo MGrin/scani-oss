@@ -36,3 +36,6 @@ export const CHAIN_ID_TO_COINGECKO_PLATFORM: Record<number, string> = {
 
 /** CoinGecko's platform id for Solana; SPL mints live under this key. */
 export const COINGECKO_SOLANA_PLATFORM = 'solana';
+
+/** CoinGecko's platform id for Tron; TRC-20 contracts live under this key. */
+export const COINGECKO_TRON_PLATFORM = 'tron';

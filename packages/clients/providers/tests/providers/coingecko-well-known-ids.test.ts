@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import {
   CHAIN_ID_TO_COINGECKO_PLATFORM,
   COINGECKO_SOLANA_PLATFORM,
+  COINGECKO_TRON_PLATFORM,
 } from '../../src/providers/coingecko/chains';
 import {
   contractRefFromMetadata,
@@ -104,6 +105,7 @@ describe('the well-known tables agree with each other', () => {
     const producible = new Set<string>([
       ...Object.values(CHAIN_ID_TO_COINGECKO_PLATFORM),
       COINGECKO_SOLANA_PLATFORM,
+      COINGECKO_TRON_PLATFORM,
     ]);
     for (const [id, deployments] of Object.entries(WELL_KNOWN_COINGECKO_DEPLOYMENTS)) {
       for (const platform of Object.keys(deployments)) {
