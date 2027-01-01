@@ -137,6 +137,30 @@ export interface TakenBack {
  */
 type TypedBalance = 'move' | 'leave';
 
+/** What an undo has to know of the holding an arrival is in. */
+interface ArrivalFact {
+  account: string;
+  kind: HoldingKind;
+  /** The balance the arrival opened the holding at, where it did. */
+  opening: string | null;
+  /** Whether a person stated the balance after the arrival. */
+  typedSince: boolean;
+}
+
+/**
+ * Whether the undo takes the opening amount off a holding that stays. A feed's
+ * holding was opened at zero, and a balance typed since replaced the opening.
+ */
+function openingComesOff(fact: ArrivalFact | undefined): fact is ArrivalFact & { opening: string } {
+  return fact?.kind === 'snapshot' && fact.opening !== null && !fact.typedSince;
+}
+
+const idList = (rows: ReadonlyArray<{ id: string }>): SQL =>
+  sql.join(
+    rows.map((row) => sql`${row.id}::uuid`),
+    sql`, `
+  );
+
 const together = (parts: readonly TakenBack[]): TakenBack => ({
   changedAt: parts.flatMap((part) => part.changedAt),
   accounts: parts.flatMap((part) => part.accounts),
@@ -2230,20 +2254,42 @@ export class TransferReviewService {
   }
 
   /**
+   * Whether a reopen would lower a balance by these arrivals: one moved a
+   * balance that was there, or opened a holding at its amount that stays
+   * because something else is in it, with no balance typed since. Asked with
+   * the holdings locked, so the answer still holds for a reopen in `tx`.
+   */
+  async reopenLowersBalance(
+    tx: DatabaseTransaction,
+    userId: string,
+    arrivals: ReadonlyArray<{ id: string; holdingId: string; sourceMetadata: unknown }>
+  ): Promise<boolean> {
+    const facts = await this.arrivalFacts(tx, userId, arrivals);
+    const arrivalIds = arrivals.map((arrival) => arrival.id);
+    for (const arrival of arrivals) {
+      if (readMovedDestinationAnchor(arrival.sourceMetadata) === 'moved') return true;
+      if (readCreatedDestination(arrival.sourceMetadata) !== 'created') continue;
+      if (
+        openingComesOff(facts.get(arrival.id)) &&
+        !(await holdingIsUntouched(tx, userId, arrival.holdingId, arrivalIds))
+      )
+        return true;
+    }
+    return false;
+  }
+
+  /**
    * What the undo of these arrivals has to know of their holdings, read before
    * they are deleted and with the holdings locked, so a balance typed at the
    * same moment is seen. An arrival and the observation its writer recorded
    * share one transaction and so one `created_at`, compared in SQL because a
-   * `Date` drops its microseconds. Each such observation is marked here, for
-   * once its arrival is gone nothing else says that no person typed it.
+   * `Date` drops its microseconds.
    */
   private async arrivalFacts(
     tx: DatabaseTransaction,
     userId: string,
     arrivals: ReadonlyArray<{ id: string; holdingId: string }>
-  ): Promise<
-    Map<string, { account: string; kind: HoldingKind; opening: string | null; typedSince: boolean }>
-  > {
+  ): Promise<Map<string, ArrivalFact>> {
     if (arrivals.length === 0) return new Map();
     await this.holdings.lockInIdOrder(
       userId,
@@ -2251,10 +2297,7 @@ export class TransferReviewService {
       new Set(),
       tx
     );
-    const ids = sql.join(
-      arrivals.map((arrival) => sql`${arrival.id}::uuid`),
-      sql`, `
-    );
+    const ids = idList(arrivals);
     const rows = (await tx.execute(sql`
       SELECT a.id, acc.name AS account, h.kind, h.source,
         (SELECT o.balance FROM holding_balance_observations o
@@ -2278,15 +2321,6 @@ export class TransferReviewService {
       opening: string | null;
       typed_since: boolean;
     }>;
-    await tx.execute(sql`
-      UPDATE holding_balance_observations o
-      SET source_metadata = o.source_metadata || jsonb_build_object('movedBy', ${MOVED_BY_TRANSFER.movedBy}::text)
-      FROM holding_transactions a
-      WHERE a.id IN (${ids}) AND a.user_id = ${userId}
-        AND o.holding_id = a.holding_id
-        AND o.created_at = a.created_at
-        AND o.source <> ${HOLDING_OPEN_OBSERVATION_SOURCE}
-    `);
     return new Map(
       rows.map((row) => [
         row.id,
@@ -2301,6 +2335,28 @@ export class TransferReviewService {
   }
 
   /**
+   * Marks the observations these arrivals' writers recorded: once an arrival is
+   * gone nothing else says that no person typed them.
+   */
+  private async markMovedBalances(
+    tx: DatabaseTransaction,
+    userId: string,
+    arrivals: ReadonlyArray<{ id: string }>
+  ): Promise<void> {
+    if (arrivals.length === 0) return;
+    const ids = idList(arrivals);
+    await tx.execute(sql`
+      UPDATE holding_balance_observations o
+      SET source_metadata = o.source_metadata || jsonb_build_object('movedBy', ${MOVED_BY_TRANSFER.movedBy}::text)
+      FROM holding_transactions a
+      WHERE a.id IN (${ids}) AND a.user_id = ${userId}
+        AND o.holding_id = a.holding_id
+        AND o.created_at = a.created_at
+        AND o.source <> ${HOLDING_OPEN_OBSERVATION_SOURCE}
+    `);
+  }
+
+  /**
    * Delete the arrivals `which` names, of an answer or of a feed's rule, and
    * undo what each one did to its holding: the holding it opened, the anchor
    * it moved, the balance edit it adopted. Both writers record those on the
@@ -2312,17 +2368,15 @@ export class TransferReviewService {
     which: readonly [SQL, ...SQL[]],
     typed: TypedBalance
   ): Promise<TakenBack> {
-    const facts = await this.arrivalFacts(
-      tx,
-      userId,
-      await tx
-        .select({
-          id: schema.holdingTransactions.id,
-          holdingId: schema.holdingTransactions.holdingId,
-        })
-        .from(schema.holdingTransactions)
-        .where(and(eq(schema.holdingTransactions.userId, userId), ...which))
-    );
+    const arrivals = await tx
+      .select({
+        id: schema.holdingTransactions.id,
+        holdingId: schema.holdingTransactions.holdingId,
+      })
+      .from(schema.holdingTransactions)
+      .where(and(eq(schema.holdingTransactions.userId, userId), ...which));
+    const facts = await this.arrivalFacts(tx, userId, arrivals);
+    await this.markMovedBalances(tx, userId, arrivals);
     const removed = await tx
       .delete(schema.holdingTransactions)
       .where(and(eq(schema.holdingTransactions.userId, userId), ...which))
@@ -2394,11 +2448,10 @@ export class TransferReviewService {
         // by now, a second arrival for one. It was opened AT the amount, which
         // moved no anchor and so has no mark of its own; its opening says it.
         // A balance typed since replaced that opening.
-        if (fact.opening === null || fact.typedSince) tell('left');
-        else {
+        if (openingComesOff(fact)) {
           restore.push({ holdingId: row.holdingId, quantity: fact.opening });
           tell('lowered');
-        }
+        } else tell('left');
       }
       const adoptedEdit = readAdoptedBalanceEdit(row.sourceMetadata);
       const outflowId = (row.sourceMetadata as Record<string, unknown> | null)

@@ -12,11 +12,13 @@ import { describe, expect, test } from 'bun:test';
 import type { DatabaseTransaction } from '@scani/db';
 import * as schema from '@scani/db/schema';
 import { and, eq, inArray, sql } from 'drizzle-orm';
+import { Container } from 'typedi';
 import { HoldingBalanceObservationRepository } from '../../../src/repositories/HoldingBalanceObservationRepository';
 import { BalanceGapService } from '../../../src/services/holdings/BalanceGapService';
 import { EXCHANGE_BALANCE_SYNC_SOURCE } from '../../../src/services/holdings/balance-sync-sources';
 import { SettlementAnswerReviewService } from '../../../src/services/holdings/SettlementAnswerReviewService';
 import { TransferReviewService } from '../../../src/services/TransferReviewService';
+import { UpdateHoldingUseCase } from '../../../src/use-cases/UpdateHoldingUseCase';
 import { withTestDb } from '../../../test/helpers/db';
 import { makeCredential, makeInstitution, makeUser } from '../../../test/helpers/factories';
 import { makeAccount, makeHolding, makeToken } from '../../../test/helpers/factories-extra';
@@ -900,6 +902,21 @@ describe('SettlementAnswerReviewService.undoRetire', () => {
  */
 async function sharedDestinationFixture(tx: DatabaseTransaction, destinationSynced: boolean) {
   const moved = await movedFixture(tx, { createDestination: true, destinationSynced });
+  await secondTransfer(tx, moved);
+  const inDestination = () => destinationBalances(tx, moved.user.id, moved.elsewhere.id);
+  expect(await inDestination()).toEqual(['225']);
+  return { ...moved, inDestination };
+}
+
+const destinationBalances = async (tx: DatabaseTransaction, userId: string, accountId: string) =>
+  (await holdingsOf(tx, userId))
+    .filter((row) => row.account_id === accountId)
+    .map((row) => String(row.balance));
+
+async function secondTransfer(
+  tx: DatabaseTransaction,
+  moved: Awaited<ReturnType<typeof movedFixture>>
+) {
   const [second] = await tx
     .insert(schema.holdingTransactions)
     .values({
@@ -919,12 +936,6 @@ async function sharedDestinationFixture(tx: DatabaseTransaction, destinationSync
       transaction: tx,
     })
   ).toMatchObject({ ok: true });
-  const inDestination = async () =>
-    (await holdingsOf(tx, moved.user.id))
-      .filter((row) => row.account_id === moved.elsewhere.id)
-      .map((row) => String(row.balance));
-  expect(await inDestination()).toEqual(['225']);
-  return { ...moved, inDestination };
 }
 
 describe('SettlementAnswerReviewService — a holding the answer opened and other money is in', () => {
@@ -952,11 +963,66 @@ describe('SettlementAnswerReviewService — a holding the answer opened and othe
         if ('retired' in outcome)
           await service.undoRetire(user.id, outcome.retired.id, new Date(), tx);
         expect(await inDestination()).toEqual(['225']);
-        expect(outcome).toEqual({ refusal: 'linked-elsewhere' });
+        expect(outcome).toEqual({ refusal: 'lowers-another-balance' });
         expect(await everything()).toEqual(before);
       }
     });
   });
+
+  test.each([
+    { shape: 'typed', typedBeforeSecond: false, balance: '1000' },
+    { shape: 'a second arrival, then typed', typedBeforeSecond: false, balance: '1000' },
+    { shape: 'typed, then a second arrival', typedBeforeSecond: true, balance: '1030' },
+  ])(
+    'a balance typed after the answer does not stop it: $shape',
+    async ({ shape, typedBeforeSecond, balance }) => {
+      await withTestDb(async (tx) => {
+        const moved = await movedFixture(tx, { createDestination: true });
+        const { user, closing, elsewhere } = moved;
+        const inDestination = () => destinationBalances(tx, user.id, elsewhere.id);
+        const destination = (await holdingsOf(tx, user.id)).find(
+          (row) => row.account_id === elsewhere.id
+        );
+        if (!typedBeforeSecond && shape !== 'typed') await secondTransfer(tx, moved);
+        await Container.get(UpdateHoldingUseCase).execute(
+          String(destination!.id),
+          { balance: '1000' },
+          user.id,
+          tx
+        );
+        // One transaction is one `created_at`; what follows the answer is dated after it.
+        await tx
+          .update(schema.holdingBalanceObservations)
+          .set({ createdAt: sql`now() + interval '1 second'` })
+          .where(
+            and(
+              eq(schema.holdingBalanceObservations.holdingId, String(destination!.id)),
+              eq(schema.holdingBalanceObservations.balance, '1000')
+            )
+          );
+        if (typedBeforeSecond) await secondTransfer(tx, moved);
+        expect(await inDestination()).toEqual([balance]);
+
+        const before = await ledger(tx, user.id);
+        const service = new SettlementAnswerReviewService();
+        for (let round = 0; round < 2; round++) {
+          const outcome = await service.retire(
+            user.id,
+            closing.id,
+            { confirmOtherHolding: true },
+            tx
+          );
+          if (!('retired' in outcome)) throw new Error(`refused: ${outcome.refusal}`);
+          expect(await inDestination()).toEqual([balance]);
+          expect(
+            await service.undoRetire(user.id, outcome.retired.id, new Date(), tx)
+          ).toHaveProperty('restored');
+          expect(await inDestination()).toEqual([balance]);
+          expect(await ledger(tx, user.id)).toEqual(before);
+        }
+      });
+    }
+  );
 
   test('a synced holding gives the amount up and gets it back each time', async () => {
     await withTestDb(async (tx) => {

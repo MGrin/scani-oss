@@ -13,15 +13,14 @@ import {
   readGapAnswerReceipt,
 } from '../../lib/balances/gap-answer-receipt';
 import { unexplainedDrift } from '../../lib/balances/unexplained-drift';
-import { readCreatedDestination, readMovedDestinationAnchor } from '../../lib/created-destination';
-import { holdingIsUntouched } from '../../lib/holding-untouched';
+import { readCreatedDestination } from '../../lib/created-destination';
 import { HoldingBalanceObservationRepository } from '../../repositories/HoldingBalanceObservationRepository';
 import { HoldingCoverageRepository } from '../../repositories/HoldingCoverageRepository';
 import { HoldingTransactionRepository } from '../../repositories/HoldingTransactionRepository';
 import { type CacheWrite, HoldingCacheWriter } from '../feeds/HoldingCacheWriter';
 import { FoundationClassificationService } from '../foundation/FoundationClassificationService';
+import { TransferReviewService } from '../TransferReviewService';
 import { BalanceGapService } from './BalanceGapService';
-import { holdingKindOf } from './balance-sync-sources';
 
 type Database = DatabaseTransaction | ReturnType<typeof getDb>;
 
@@ -59,7 +58,8 @@ type SettlementRetireRefusal =
   | 'gone'
   | 'not-redundant'
   | 'moves-another-holding'
-  | 'linked-elsewhere';
+  | 'linked-elsewhere'
+  | 'lowers-another-balance';
 
 type SettlementUndoRefusal = 'gone' | 'already-restored' | 'answered-since' | 'holding-gone';
 
@@ -107,6 +107,7 @@ interface ObservationSnapshot {
 export class SettlementAnswerReviewService {
   private readonly observations = Container.get(HoldingBalanceObservationRepository);
   private readonly gaps = Container.get(BalanceGapService);
+  private readonly transfers = Container.get(TransferReviewService);
   private readonly coverage = Container.get(HoldingCoverageRepository);
   private readonly ledger = Container.get(HoldingTransactionRepository);
   private readonly classification = Container.get(FoundationClassificationService);
@@ -140,10 +141,10 @@ export class SettlementAnswerReviewService {
    * A `partial` answer's remainder is an ordinary balance gap again afterwards,
    * since the observation's answer is cleared exactly as `undo` clears it.
    *
-   * `linked-elsewhere` refuses what a copy of the rows could not put back: a
-   * withdrawal whose transfer group reaches a row this removal would leave
-   * standing, an arrival that moved a destination's balance, or one that
-   * opened a person's holding something else is in by now.
+   * Two refusals are of what a copy of the rows could not put back:
+   * `linked-elsewhere`, a withdrawal whose transfer group reaches a row this
+   * removal would leave standing, and `lowers-another-balance`, an arrival
+   * whose reopen takes its amount off a balance that stays.
    */
   async retire(
     userId: string,
@@ -205,10 +206,8 @@ export class SettlementAnswerReviewService {
         );
       if (group.some((row) => !removedIds.has(row.id))) return { refusal: 'linked-elsewhere' };
     }
-    if (arrivals.some((row) => readMovedDestinationAnchor(row.sourceMetadata) === 'moved'))
-      return { refusal: 'linked-elsewhere' };
-    if (await this.opensHoldingThatStays(userId, arrivals, transaction))
-      return { refusal: 'linked-elsewhere' };
+    if (await this.transfers.reopenLowersBalance(transaction, userId, arrivals))
+      return { refusal: 'lowers-another-balance' };
 
     const rows = snapshotRows(schema.holdingTransactions, [...removedIds]);
     const kept: SQL[] = [];
@@ -254,31 +253,6 @@ export class SettlementAnswerReviewService {
         remainder: assessed.item.remainder,
       },
     };
-  }
-
-  /**
-   * Whether an arrival opened a holding that outlives it. The reopen takes the
-   * opening amount off such a holding, and the copy restores only a holding
-   * that was deleted whole. A feed's holding was opened at zero, so nothing
-   * comes off it.
-   */
-  private async opensHoldingThatStays(
-    userId: string,
-    arrivals: ReadonlyArray<{ id: string; holdingId: string; sourceMetadata: unknown }>,
-    transaction: DatabaseTransaction
-  ): Promise<boolean> {
-    const arrivalIds = arrivals.map((arrival) => arrival.id);
-    for (const arrival of arrivals) {
-      if (readCreatedDestination(arrival.sourceMetadata) !== 'created') continue;
-      const [holding] = await transaction
-        .select({ kind: schema.holdings.kind, source: schema.holdings.source })
-        .from(schema.holdings)
-        .where(eq(schema.holdings.id, arrival.holdingId));
-      if (!holding || holdingKindOf(holding) !== 'snapshot') continue;
-      if (!(await holdingIsUntouched(transaction, userId, arrival.holdingId, arrivalIds)))
-        return true;
-    }
-    return false;
   }
 
   /** The owner keeps the answer; it leaves this review for good. */
