@@ -1,8 +1,10 @@
 import { beforeEach, describe, expect, mock, test } from 'bun:test';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { betterAuth } from 'better-auth';
+import { magicLink as magicLinkPlugin } from 'better-auth/plugins';
 import { act, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
-import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 
 /**
  * The console sends people to `/auth?returnTo=<absolute console URL>` and the
@@ -286,10 +288,101 @@ describe('the magic link carries the returnTo through the email', () => {
     return call[0].callbackURL;
   }
 
-  test('an allow-listed returnTo rides on the callback URL', async () => {
+  /**
+   * Mails `callbackURL` through a real Better-Auth and opens the link, so the
+   * plugin's own decoding of it is what these tests measure. Returns the
+   * in-app location the browser is sent to.
+   */
+  async function throughVerify(callbackURL: string): Promise<string> {
+    let mailed = '';
+    const auth = betterAuth({
+      baseURL: 'https://app.scani.xyz',
+      secret: 'test-secret-at-least-32-characters-long',
+      telemetry: { enabled: false },
+      plugins: [
+        magicLinkPlugin({
+          sendMagicLink: async ({ url }) => {
+            mailed = url;
+          },
+        }),
+      ],
+    });
+    await auth.api.signInMagicLink({
+      body: { email: 'a@b.co', callbackURL },
+      headers: new Headers(),
+    });
+    const res = await auth.handler(new Request(mailed));
+    expect(res.status).toBe(302);
+    const landed = new URL(res.headers.get('location') ?? '');
+    expect(landed.origin).toBe('https://app.scani.xyz');
+    expect(landed.pathname).toBe('/auth/callback');
+    expect(landed.searchParams.get('error')).toBeNull();
+    return `${landed.pathname}${landed.search}`;
+  }
+
+  function Landed() {
+    const { pathname, search } = useLocation();
+    return <output>{JSON.stringify(`${pathname}${search}`)}</output>;
+  }
+
+  /** Where `AuthCallback` takes a signed-in person from `location`. */
+  async function callbackGoesTo(location: string): Promise<string> {
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    await act(async () => {
+      root.render(
+        <AuthContext.Provider value={signedIn}>
+          <MemoryRouter initialEntries={[location]}>
+            <Routes>
+              <Route path="/auth/callback" element={<AuthCallback />} />
+              <Route path="*" element={<Landed />} />
+            </Routes>
+          </MemoryRouter>
+        </AuthContext.Provider>
+      );
+    });
+    const landed = container.querySelector('output')?.textContent;
+    await act(async () => root.unmount());
+    container.remove();
+    if (!landed) throw new Error('the callback page never left');
+    return JSON.parse(landed);
+  }
+
+  // The shape the OAuth server signs: several parameters, and values that are
+  // percent-encoded themselves. One lost character breaks the signature.
+  const OAUTH_RETURN =
+    '/oauth/authorize?response_type=code&client_id=client-1' +
+    '&redirect_uri=http%3A%2F%2Flocalhost%3A8080%2Fcallback%3Fa%3D1%26b%3D2' +
+    '&scope=openid%20offline_access&state=a%2Bb%3D&exp=1&sig=x%2By%2Fz%3D';
+
+  test('a returnTo with several query parameters survives the verify redirect', async () => {
+    const callbackURL = await sendFrom(`?returnTo=${encodeURIComponent(OAUTH_RETURN)}`);
+    expect(await callbackGoesTo(await throughVerify(callbackURL))).toBe(OAUTH_RETURN);
+  });
+
+  test('an allow-listed returnTo survives the verify redirect', async () => {
     const callbackURL = await sendFrom(`?returnTo=${encodeURIComponent(CONSOLE_KEYS)}`);
-    expect(callbackURL).toContain(`returnTo=${encodeURIComponent(CONSOLE_KEYS)}`);
-    expect(new URL(callbackURL).pathname).toBe('/auth/callback');
+    await signedInAt(await throughVerify(callbackURL));
+    expect(assign.mock.calls).toEqual([[CONSOLE_KEYS]]);
+  });
+
+  test('a link mailed before returnTo was encoded for the verify step still works', async () => {
+    const invite = '/household/accept?token=shh_abc';
+    const earlier = `https://app.scani.xyz/auth/callback?returnTo=${encodeURIComponent(invite)}`;
+    expect(await callbackGoesTo(await throughVerify(earlier))).toBe(invite);
+  });
+
+  test.each([
+    'https://evil.example/',
+    '//evil.example/',
+    encodeURIComponent('https://evil.example/'),
+    encodeURIComponent(encodeURIComponent('//evil.example/')),
+  ])('a hand-made link to %s stays in the app', async (target) => {
+    const callback = new URL('https://app.scani.xyz/auth/callback');
+    callback.searchParams.set('returnTo', target);
+    expect(await callbackGoesTo(await throughVerify(callback.toString()))).toBe('/');
+    expect(assign).not.toHaveBeenCalled();
   });
 
   test('a rejected returnTo is dropped, leaving the callback URL as before', async () => {

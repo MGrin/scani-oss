@@ -303,11 +303,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     // the only part of this sign-in the server still holds after the email
     // round trip — see `lib/signup-source.ts`.
     // A `returnTo` the console asked for survives the email round trip on the
-    // callback URL; only one that passes the allow-list is carried.
+    // callback URL; only one that passes the allow-list is carried. It is
+    // encoded once more than the URL needs because Better-Auth's magic-link
+    // verify decodes the callback URL twice: without that, everything from the
+    // first `&` of the returnTo is lost and a signed OAuth query with it.
     const callback = new URL('/auth/callback', window.location.origin);
     const requested = new URLSearchParams(window.location.search).get('returnTo');
     const returnTo = requested ? safeReturnTo(requested, '') : '';
-    if (returnTo) callback.searchParams.set('returnTo', returnTo);
+    if (returnTo) callback.searchParams.set('returnTo', encodeURIComponent(returnTo));
     const callbackURL = withSignupSource(callback.toString());
     return attempt(() => authClient.signIn.magicLink({ email, callbackURL, fetchOptions }));
   };
