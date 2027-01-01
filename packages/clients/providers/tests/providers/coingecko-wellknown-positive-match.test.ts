@@ -11,7 +11,7 @@ import {
 /**
  * SC-390, the residual SC-389 left open on purpose.
  *
- * SC-389 refuses a CoinGecko id only on a POSITIVE contradiction, because
+ * SC-389 refused a CoinGecko id only on a POSITIVE contradiction, because
  * denying on absence would have blanked three genuinely-held production
  * rows. The gap that leaves: an impostor on a chain CoinGecko lists no
  * deployment for produces no contradiction, only silence, and passes.
@@ -143,15 +143,9 @@ describe('SC-390 — silence is not a licence for a well-known id', () => {
     }
   });
 
-  /**
-   * An id that had to be earned from `/coins/list` keeps SC-389's looser
-   * bar — it is not a symbol-reachable target, so absence is admitted.
-   * Without this the rule would blank every bridged deployment CoinGecko
-   * files under its own id, which is the outcome SC-389 measured and
-   * rejected.
-   */
-  test('a non-well-known id is still admitted on absence', () => {
-    expect(
+  /** Every other id carries the same bar, weighed on the coin list's deployments. */
+  test('a bridged deployment resolves under the id CoinGecko files it under', () => {
+    const resolve = (deployments?: Record<string, string>) =>
       resolveCoingeckoId({
         metadataId: 'l2-standard-bridged-weth-base',
         symbol: 'WETH',
@@ -161,8 +155,12 @@ describe('SC-390 — silence is not a licence for a well-known id', () => {
             contractAddress: '0x4200000000000000000000000000000000000006',
           },
         }),
-      })
-    ).toBe('l2-standard-bridged-weth-base');
+        deployments,
+      });
+    expect(resolve({ base: '0x4200000000000000000000000000000000000006' })).toBe(
+      'l2-standard-bridged-weth-base'
+    );
+    expect(resolve()).toBeNull();
   });
 });
 
