@@ -2337,6 +2337,87 @@ describe('TransferReviewService — reopening an answer that had to create its d
     expect(after[0]?.id).toBe(holdingId);
   });
 
+  /** A second transfer answered into the account the first answer opened a holding in. */
+  async function answerAnother(f: Fixture, quantity: string, externalId: string) {
+    const outId = await insertOutflow(f, { at: anchor(), quantity: `-${quantity}`, externalId });
+    await answerInto(f, outId);
+    return outId;
+  }
+
+  async function answerInto(f: Fixture, outId: string) {
+    expect(
+      await service().resolve(f.userId, outId, 'internal', {
+        destination: { accountId: f.emptyAccountId, holdingId: null },
+      })
+    ).toEqual({ ok: true });
+  }
+
+  const balanceIn = async (f: Fixture) =>
+    (await holdingsIn(f, f.emptyAccountId)).map((holding) => holding.balance);
+
+  test.each([
+    { first: 'opened', marked: true },
+    { first: 'second', marked: true },
+    // Written before an observation said that a transfer moved it.
+    { first: 'opened', marked: false },
+    { first: 'second', marked: false },
+  ])(
+    'two answers into one new holding, both reopened, $first one first (marked: $marked), leave nothing in it',
+    async ({ first, marked }) => {
+      const f = fixture!;
+      const name = `both-${first}-${marked}`;
+      const { outId: opened, holdingId } = await answerIntoEmptyAccount(f, {
+        quantity: '200',
+        externalId: `${name}-1`,
+      });
+      const second = await answerAnother(f, '300', `${name}-2`);
+      expect(await balanceIn(f)).toEqual(['500']);
+      if (!marked) {
+        await db
+          .update(schema.holdingBalanceObservations)
+          .set({ sourceMetadata: { origin: 'updateHolding' } })
+          .where(
+            and(
+              eq(schema.holdingBalanceObservations.holdingId, holdingId),
+              eq(schema.holdingBalanceObservations.source, 'sync-capture')
+            )
+          );
+      }
+
+      for (const outId of first === 'opened' ? [opened, second] : [second, opened]) {
+        expect(await service().reopen(f.userId, outId)).toBe(true);
+      }
+      expect(await balanceIn(f)).toEqual(['0']);
+    }
+  );
+
+  test('the answer that opened a holding, reopened and given again beside a second arrival, gives the same balance', async () => {
+    const f = fixture!;
+    const { outId } = await answerIntoEmptyAccount(f, { quantity: '200', externalId: 'again-1' });
+    await answerAnother(f, '30', 'again-2');
+    expect(await balanceIn(f)).toEqual(['230']);
+
+    expect(await service().reopen(f.userId, outId)).toBe(true);
+    expect(await balanceIn(f)).toEqual(['30']);
+    await answerInto(f, outId);
+    expect(await balanceIn(f)).toEqual(['230']);
+  });
+
+  test('an answer reopened and given again after a balance edit gives the edited balance', async () => {
+    const f = fixture!;
+    const { holdingId } = await answerIntoEmptyAccount(f, {
+      quantity: '200',
+      externalId: 'edited-1',
+    });
+    const second = await answerAnother(f, '30', 'edited-2');
+    await Container.get(UpdateHoldingUseCase).execute(holdingId, { balance: '250' }, f.userId);
+
+    expect(await service().reopen(f.userId, second)).toBe(true);
+    expect(await balanceIn(f)).toEqual(['220']);
+    await answerInto(f, second);
+    expect(await balanceIn(f)).toEqual(['250']);
+  });
+
   test('an arrival carrying no marker at all is left alone', async () => {
     const f = fixture!;
     const { outId, holdingId } = await answerIntoEmptyAccount(f, {
