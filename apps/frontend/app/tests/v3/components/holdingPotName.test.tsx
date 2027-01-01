@@ -38,8 +38,8 @@ function holding(overrides: Partial<HoldingWithDetails> = {}): HoldingWithDetail
       isScamProbability: 0,
       lookalikeOf: null,
     },
-    amount: '89354.60',
-    value: 1081.45,
+    amount: '87654.30',
+    value: 1065.43,
     costBasis: null,
     account: {
       id: 'a1',

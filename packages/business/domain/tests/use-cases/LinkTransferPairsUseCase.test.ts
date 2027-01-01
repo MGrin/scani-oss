@@ -677,7 +677,7 @@ describe('LinkTransferPairsUseCase — bridged assets', () => {
         holdingId: b.inHoldingId,
         tokenId: b.inTokenId,
         kind: 'transfer_in',
-        quantity: opts.inQty ?? '99.987151',
+        quantity: opts.inQty ?? '99.987654',
         occurredAt: opts.inAt,
         source: 'etherscan',
         externalId: `bridge-in-${randomUUID().slice(0, 8)}`,
@@ -807,8 +807,8 @@ describe('LinkTransferPairsUseCase — bridged assets', () => {
   /**
    * The interaction that decides whether this rule can make anything worse.
    * A same-chain arrival on the source holding and a genuine bridge arrival
-   * both fit: two candidates, so the matcher takes neither. Production has
-   * exactly this row — 200.082083 USDC arrived on mainnet six minutes before
+   * both fit: two candidates, so the matcher takes neither. An example of
+   * the shape: 200.123456 USDC arrived on mainnet six minutes before
    * the same amount was bridged to Base — and without this the pass would
    * pair the outflow with the arrival that never moved.
    */

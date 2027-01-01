@@ -199,7 +199,7 @@ async function insertArrival(
       holdingId: f.baseHoldingId,
       tokenId: f.baseTokenId,
       kind: 'transfer_in',
-      quantity: opts.quantity ?? '99.987122',
+      quantity: opts.quantity ?? '99.987612',
       occurredAt: secondsLater(opts.seconds ?? 4),
       source: 'etherscan',
       externalId: `${hash()}-0x833589fc`,
@@ -324,7 +324,7 @@ describe('RepairBridgedOutflowsUseCase — deriving the decision', () => {
       holdingId: f.baseHoldingId,
       tokenId: f.baseTokenId,
       kind: 'transfer_out',
-      quantity: '-99.987122',
+      quantity: '-99.987612',
       occurredAt: secondsLater(4),
       source: 'etherscan',
       externalId: `${arrivalRow?.externalId?.split('-')[0]}-0x00000000`,
@@ -349,7 +349,7 @@ describe('RepairBridgedOutflowsUseCase — deriving the decision', () => {
       holdingId: f.baseHoldingId,
       tokenId: f.ethTokenId,
       kind: 'transfer_in',
-      quantity: '99.987122',
+      quantity: '99.987612',
       occurredAt: secondsLater(4),
       source: 'etherscan',
       externalId: `${hash()}-0x833589fc`,
@@ -378,7 +378,7 @@ describe('RepairBridgedOutflowsUseCase — deriving the decision', () => {
     // wide net's job; vetoing with it is not.
     const departure = await insertDeparture(f);
     const arrival = await insertArrival(f, { seconds: 6 });
-    await insertArrival(f, { seconds: 73 * 60, quantity: '99.987175' });
+    await insertArrival(f, { seconds: 73 * 60, quantity: '99.987645' });
 
     const plans = await useCase().plansFor(f.userId);
     const plan = plans.find((p) => p.transactionId === departure);

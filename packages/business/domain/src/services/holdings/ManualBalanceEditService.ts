@@ -363,8 +363,8 @@ export class ManualBalanceEditService {
         // absent from every figure that matters.
         //
         // It also makes the hand-entered record match the IMPORTED one. The
-        // Airwallex importer already writes a -16.85 beside each incoming
-        // 5,617.60, and a person reconciling by hand entered the net 5,600.75
+        // Airwallex importer already writes, say, a -15.25 beside an incoming
+        // 5,515.50, and a person reconciling by hand entered the net 5,500.25
         // — a one-to-two relation no pairwise matcher can express, and the
         // reason SC-858 refused to ship one. Two record-keepers describing one
         // movement the same way is what makes them comparable at all.

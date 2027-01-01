@@ -1217,13 +1217,13 @@ describe('BaseEvmProvider — repeated token legs in one transaction (SC-341)', 
   test('a zero-value spam leg does not displace the real one', async () => {
     // Address poisoning emits a real `Transfer` of 0 on a real contract, and
     // SC-348 drops it — but the leg it shares a transaction with is a real
-    // 161.382085 USDC movement and has to survive intact.
+    // 150.123456 USDC movement and has to survive intact.
     const provider = new TestEvmProvider([ETHEREUM], {
       native: [],
       token: [
         {
           rows: [
-            tokenRow({ hash: '0xpoison', contractAddress: '0xusdc', value: '161382085' }),
+            tokenRow({ hash: '0xpoison', contractAddress: '0xusdc', value: '150123456' }),
             tokenRow({ hash: '0xpoison', contractAddress: '0xusdc', value: '0' }),
           ],
           hitPageCap: false,
@@ -1232,7 +1232,7 @@ describe('BaseEvmProvider — repeated token legs in one transaction (SC-341)', 
     });
     const events = await provider.runFetchTransactions(ctx('ethereum'));
     expect(events).toHaveLength(1);
-    expect(events[0]?.primary.quantity).toBe('161.382085');
+    expect(events[0]?.primary.quantity).toBe('150.123456');
   });
 });
 

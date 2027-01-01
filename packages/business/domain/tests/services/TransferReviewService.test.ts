@@ -3496,7 +3496,7 @@ describe('TransferReviewService — the own-wallet invariant (SC-365)', () => {
       await addOwnWallet(f, OWN);
       const id = await insertOutflow(f, {
         at: anchor(),
-        quantity: '-83.985269',
+        quantity: '-80.123456',
         externalId: 'sc365-1',
         kind: 'transfer_out',
         transferReview: 'left_control',

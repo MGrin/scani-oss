@@ -10,7 +10,7 @@ const at = (iso: string) => new Date(iso);
 const edit = (over: Partial<ManualEditCandidate> = {}): ManualEditCandidate => ({
   flowId: 'edit-1',
   rowIds: ['edit-1'],
-  amount: new Decimal('5600.75'),
+  amount: new Decimal('5500.25'),
   occurredAt: at('2026-08-27T00:00:00Z'),
   editedAt: at('2026-08-27T09:00:00Z'),
   answer: null,
@@ -27,7 +27,7 @@ describe('findSupersededEdits (SC-1468)', () => {
   it('matches an edit to the imported rows that add up to it, fee included', () => {
     const verdicts = findSupersededEdits(
       [edit()],
-      [row('dep', '5617.60', '2026-08-28T03:00:00Z'), row('fee', '-16.85', '2026-08-28T03:00:00Z')]
+      [row('dep', '5515.50', '2026-08-28T03:00:00Z'), row('fee', '-15.25', '2026-08-28T03:00:00Z')]
     );
     expect(verdicts).toHaveLength(1);
     expect(verdicts[0]?.status).toBe('supersede');
@@ -80,7 +80,7 @@ describe('findSupersededEdits (SC-1468)', () => {
   it('control: rows outside the window are not evidence', () => {
     const verdicts = findSupersededEdits(
       [edit()],
-      [row('dep', '5617.60', '2026-09-05T00:00:00Z'), row('fee', '-16.85', '2026-09-05T00:00:00Z')]
+      [row('dep', '5515.50', '2026-09-05T00:00:00Z'), row('fee', '-15.25', '2026-09-05T00:00:00Z')]
     );
     expect(verdicts).toHaveLength(0);
   });

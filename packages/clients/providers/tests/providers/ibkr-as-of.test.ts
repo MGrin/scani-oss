@@ -63,7 +63,7 @@ describe('IBKR statement as-of (SC-384)', () => {
     const out = await balancesFrom(`
       <FlexQueryResponse>
         <FlexStatement accountId="U1234567" fromDate="20250820" toDate="20260817" period="Last365CalendarDays" whenGenerated="20260818;170231">
-          <OpenPosition symbol="VOO" description="Vanguard S&amp;P 500" position="10.8109" currency="USD" assetCategory="STK" listingExchange="ARCA" reportDate="20260816" />
+          <OpenPosition symbol="VOO" description="Vanguard S&amp;P 500" position="10.4321" currency="USD" assetCategory="STK" listingExchange="ARCA" reportDate="20260816" />
           <OpenPosition symbol="AAPL" description="Apple" position="10" currency="USD" assetCategory="STK" listingExchange="NASDAQ" />
           <CashReportCurrency currency="USD" endingCash="500.50" reportDate="20260816" />
         </FlexStatement>

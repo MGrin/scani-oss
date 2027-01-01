@@ -244,8 +244,8 @@ describe('legacyStatementBatch', () => {
         format: 'ib-csv',
         bankTemplate: 'interactive-brokers',
         lines: [],
-        closes: [{ currency: 'USD', at: asOf, balance: '10901.12' }],
-        positions: [{ symbol: 'AAPL', at: asOf, quantity: '10.0545' }],
+        closes: [{ currency: 'USD', at: asOf, balance: '12345.12' }],
+        positions: [{ symbol: 'AAPL', at: asOf, quantity: '10.1234' }],
       })
     );
     const meta = { format: 'ib-csv', bankTemplate: 'interactive-brokers' };
@@ -253,7 +253,7 @@ describe('legacyStatementBatch', () => {
       {
         asset: catalog('USD'),
         at: asOf,
-        amount: '10901.12',
+        amount: '12345.12',
         authority: 'statement',
         legacySource: 'statement-close',
         legacyMeta: meta,
@@ -265,7 +265,7 @@ describe('legacyStatementBatch', () => {
           lookup: 'catalog-symbol-of-type',
         },
         at: asOf,
-        amount: '10.0545',
+        amount: '10.1234',
         authority: 'statement',
         legacySource: 'statement-close',
         legacyMeta: meta,

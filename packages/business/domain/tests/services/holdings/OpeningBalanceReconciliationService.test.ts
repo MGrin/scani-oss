@@ -303,12 +303,12 @@ describe('OpeningBalanceReconciliationService.reconcileHolding', () => {
         userId: 'u1',
         accountId: 'a1',
         tokenId: 't1',
-        balance: '10671.32',
+        balance: '12345.67',
         createdAt: observedAt,
       },
       txSumAllTime: '0',
       firstTxAt,
-      observations: [{ observedAt, balance: '10671.32' }],
+      observations: [{ observedAt, balance: '12345.67' }],
     });
 
     const r = await service.reconcileHolding('h1');
@@ -353,7 +353,7 @@ describe('OpeningBalanceReconciliationService.reconcileHolding', () => {
   });
 
   test("THE DEFECT (SC-481): the quantity is the balance observed AT the opening, not today's", async () => {
-    // Production: a Wise savings opening at roughly twice the balance observed
+    // The shape: a savings opening at roughly twice the balance observed
     // that same afternoon. The difference is money that arrived
     // over the following three months, swept into the opening by a quantity
     // recomputed against today's balance and retro-dated to a moment it did
@@ -365,29 +365,29 @@ describe('OpeningBalanceReconciliationService.reconcileHolding', () => {
         userId: 'u1',
         accountId: 'a1',
         tokenId: 't1',
-        balance: '20037.16',
+        balance: '23456.78',
         createdAt: observedAt,
       },
       txSumAllTime: '0',
       firstTxAt: new Date('2026-05-18T00:00:00.000Z'),
-      observations: [{ observedAt, balance: '10671.32' }],
+      observations: [{ observedAt, balance: '12345.67' }],
     });
 
     const r = await service.reconcileHolding('h1');
 
     expect(capturedTxs).toHaveLength(0);
-    expect(r?.openingQuantity.toString()).toBe('10671.32');
-    // The gap is still known in full — the 9,365.84 is not lost, it is
+    expect(r?.openingQuantity.toString()).toBe('12345.67');
+    // The gap is still known in full — the 11,111.11 is not lost, it is
     // refused a date it cannot support.
-    expect(r?.computedOpening.toString()).toBe('20037.16');
-    expect(r?.unexplainedResidual.toString()).toBe('9365.84');
-    expect(capturedReconciliations[0]?.reconciliationNotes).toContain('9365.84');
+    expect(r?.computedOpening.toString()).toBe('23456.78');
+    expect(r?.unexplainedResidual.toString()).toBe('11111.11');
+    expect(capturedReconciliations[0]?.reconciliationNotes).toContain('11111.11');
   });
 
   test('…and where the ledger already explains the first observation, NO opening is written', async () => {
-    // Production held this too: a USDC holding whose transactions account for
-    // its balance at the first observation, with 516.2026 arriving untracked
-    // afterwards. The old rule dated all 516.2026 to 2025-12-05.
+    // The same rule, other way round: a USDC holding whose transactions account for
+    // its balance at the first observation, with 512.3456 arriving untracked
+    // afterwards. The old rule dated all 512.3456 to 2025-12-05.
     const observedAt = new Date('2026-05-17T15:06:35.613Z');
     const firstTxAt = new Date('2025-12-05T09:14:35.000Z');
     const { service, capturedTxs, capturedReconciliations, deletes } = makeService({
@@ -396,7 +396,7 @@ describe('OpeningBalanceReconciliationService.reconcileHolding', () => {
         userId: 'u1',
         accountId: 'a1',
         tokenId: 't1',
-        balance: '516.2026',
+        balance: '512.3456',
         createdAt: observedAt,
       },
       txSumAllTime: '0',
@@ -410,7 +410,7 @@ describe('OpeningBalanceReconciliationService.reconcileHolding', () => {
     expect(capturedTxs).toHaveLength(0);
     expect(deletes()).toBe(1);
     expect(r?.hasOpening).toBe(false);
-    expect(r?.unexplainedResidual.toString()).toBe('516.2026');
+    expect(r?.unexplainedResidual.toString()).toBe('512.3456');
     expect(capturedReconciliations[0]?.reconciliationNotes).toContain('NOT backdated');
   });
 
@@ -450,12 +450,12 @@ describe('OpeningBalanceReconciliationService.reconcileHolding', () => {
         userId: 'u1',
         accountId: 'a1',
         tokenId: 't1',
-        balance: '20037.16',
+        balance: '23456.78',
         createdAt: observedAt,
       },
       txSumAllTime: '0',
       firstTxAt: new Date('2026-05-18T00:00:00.000Z'),
-      observations: [{ observedAt, balance: '10671.32' }],
+      observations: [{ observedAt, balance: '12345.67' }],
     };
     const { service, capturedTxs } = makeService(fixture);
     const first = await service.reconcileHolding('h1');
@@ -534,21 +534,21 @@ describe('OpeningBalanceReconciliationService.reconcileHolding', () => {
   test('the SC-481 walk still LOWERS an opening — the bound only ever caps it', async () => {
     // The case the walk exists for, unchanged: the ledger explains the first
     // observation, and money arrived untracked afterwards. `computedOpening`
-    // is 20,037.16 and the observation says 10,671.32 was there — the walk
+    // is 23,456.78 and the observation says 12,345.67 was there — the walk
     // must still win, or SC-481 comes back.
     const firstTxAt = new Date('2026-01-10T00:00:00Z');
     const { service, capturedTxs } = makeService({
-      holding: { id: 'h3', userId: 'u1', accountId: 'a1', tokenId: 't1', balance: '20037.16' },
+      holding: { id: 'h3', userId: 'u1', accountId: 'a1', tokenId: 't1', balance: '23456.78' },
       txSumAllTime: '0',
       firstTxAt,
-      observations: [{ observedAt: new Date('2026-01-10T12:00:00Z'), balance: '10671.32' }],
+      observations: [{ observedAt: new Date('2026-01-10T12:00:00Z'), balance: '12345.67' }],
     });
 
     const r = await service.reconcileHolding('h3');
 
     expect(capturedTxs).toHaveLength(0);
-    expect(r?.openingQuantity.toString()).toBe('10671.32');
-    expect(r?.unexplainedResidual.toString()).toBe('9365.84');
+    expect(r?.openingQuantity.toString()).toBe('12345.67');
+    expect(r?.unexplainedResidual.toString()).toBe('11111.11');
   });
 
   test('respects an explicit epsilon — small diffs treated as rounding', async () => {

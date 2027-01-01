@@ -124,7 +124,7 @@ async function setupFixture(): Promise<Fixture> {
     return row;
   };
   const outHolding = await holding(outAccount.id, '0');
-  const destHolding = await holding(destAccount.id, '4000.596018');
+  const destHolding = await holding(destAccount.id, '4000.123456');
   await holding(otherChain.id, '0');
 
   // Both endpoints are wallets this user registered. That is the whole premise:
@@ -173,7 +173,7 @@ async function insertDisposal(
       holdingId: opts.holdingId ?? f.outHoldingId,
       tokenId: f.tokenId,
       kind: 'transfer_out',
-      quantity: '-83.985269',
+      quantity: '-80.123456',
       occurredAt: anchor(),
       source: 'etherscan',
       externalId: `sc365-${randomUUID().slice(0, 8)}`,
@@ -196,7 +196,7 @@ async function insertArrival(
       holdingId: opts.holdingId,
       tokenId: f.tokenId,
       kind: 'transfer_in',
-      quantity: opts.quantity ?? '83.985269',
+      quantity: opts.quantity ?? '80.123456',
       occurredAt: anchor(),
       source: 'etherscan',
       externalId: `arr-${randomUUID().slice(0, 8)}`,

@@ -258,14 +258,14 @@ describe('HoldingsSyncHelper — manual holdings are off-limits to exchange sync
   test('creates its own holding instead of overwriting a manual-only holding', async () => {
     const seeded = await seed();
     const usd = await token(fresh('ZUSD'), 'fiat');
-    const manual = await holding(seeded, { tokenId: usd.id, source: 'manual', balance: '3000.69' });
+    const manual = await holding(seeded, { tokenId: usd.id, source: 'manual', balance: '3000.55' });
 
     await sync(seeded, { snapshots: [snapshot(usd.symbol, '1186.19', 'fiat')] });
 
-    expect(await holdingRow(manual.id)).toMatchObject({ balance: '3000.69', lastUpdated: T0 });
+    expect(await holdingRow(manual.id)).toMatchObject({ balance: '3000.55', lastUpdated: T0 });
     const rows = await holdingsOf(seeded.accountId);
     expect(rows.map((h) => [h.tokenId, h.balance, h.source, h.arrival, h.externalId])).toEqual([
-      [usd.id, '3000.69', 'manual', 'unattributed', null],
+      [usd.id, '3000.55', 'manual', 'unattributed', null],
       [usd.id, '1186.19', TAG, 'auto_discovered', null],
     ]);
   });
