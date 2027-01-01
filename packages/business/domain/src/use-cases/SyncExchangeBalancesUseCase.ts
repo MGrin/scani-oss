@@ -427,7 +427,7 @@ export class SyncExchangeBalancesUseCase {
                   userCredential.syncFailureCount > 0
                 ) {
                   await this.integrationCredentialsService
-                    .clearSyncRefusal(userCredential.id)
+                    .clearSyncRefusal(userCredential.id, userCredential)
                     .catch(() => {
                       /* bookkeeping must never fail a successful sync */
                     });

@@ -1756,6 +1756,7 @@
         "priceFailed": "La tâche d’actualisation du prix a échoué",
         "balance": "Actualisation du solde",
         "balanceFailed": "La tâche d’actualisation a échoué",
+        "skipped": "Rien n’a été actualisé : une actualisation précédente de ce compte n’est pas terminée. Réessayez dans dix minutes.",
         "partialTitle": "Actualisation des soldes — partielle",
         "partial_one": "{{symbol}} n’a pas été renvoyé par le fournisseur — votre autre {{count}} solde a été actualisé. Réessayez dans une minute, ou réimportez le compte si cela se reproduit.",
         "partial_many": "{{symbol}} n’a pas été renvoyé par le fournisseur — vos {{count}} autres soldes ont été actualisés. Réessayez dans une minute, ou réimportez le compte si cela se reproduit.",

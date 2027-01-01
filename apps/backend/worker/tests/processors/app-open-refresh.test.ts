@@ -48,11 +48,11 @@ describe('AppOpenRefreshProcessor', () => {
     expect(enqueued).toEqual([
       {
         name: REFRESH_ACCOUNT_BALANCE.name,
-        data: { userId: 'user-1', requestId: 'req-1', accountId: 'acc-1' },
+        data: { userId: 'user-1', requestId: 'req-1', accountId: 'acc-1', trigger: 'app-open' },
       },
       {
         name: REFRESH_ACCOUNT_BALANCE.name,
-        data: { userId: 'user-1', requestId: 'req-1', accountId: 'acc-2' },
+        data: { userId: 'user-1', requestId: 'req-1', accountId: 'acc-2', trigger: 'app-open' },
       },
     ]);
     expect(result).toEqual({ accountsQueued: 2 });

@@ -172,7 +172,9 @@ Stock positions are unchanged: a symbol missing from `<OpenPosition>` is closed.
   not been built yet. Both loops raise a `ProviderError` of kind `retryable`
   carrying `IBKR SendRequest still transient after 6 retries` or `IBKR report
   still generating after 24 retries`, and neither sets `retryAfterMs` —
-  scheduling the next attempt is the caller's job. Network/timeout failures
+  scheduling the next attempt is the caller's job. Both set `reportPending`,
+  so a refresh that runs out of attempts tells its owner to try later and is
+  not dead-lettered. Network/timeout failures
   behave the same way by a different route: the last one rethrows the
   underlying plain `Error`, which callers also treat as retryable.
 - **Nothing retries forever.** The budget above is spent inside one attempt;
@@ -198,8 +200,8 @@ it, and where the two disagree the function is right.
 | `1010`, `1012` | `auth-failed` | none | Time does not fix a bad token — it needs the user, and a window would only postpone telling them. |
 | anything else | `unrecoverable` | none | Deliberate: an unmapped code is not silently retried. |
 
-`1001` and `1019` never reach `classifyFlexError` at all. Both poll loops own
-them end to end: `TRANSIENT_GENERATION_ERROR_CODES` retries them with a delay,
+`1001`, `1004` and `1019` never reach `classifyFlexError` at all. Both poll loops own
+them end to end (including incomplete statements, code `1004`): `TRANSIENT_GENERATION_ERROR_CODES` retries them with a delay,
 and the attempt that runs out of budget raises `flexPollExhausted` rather than
 falling through. So the `anything else` row means what it says — a code this
 provider has never been asked to rank — and cannot quietly absorb a code that

@@ -101,10 +101,10 @@ const BALANCE_FETCH_TIMEOUT_MS =
   MAX_SEND_RETRIES * SEND_DELAY_MS + MAX_FETCH_RETRIES * FETCH_DELAY_MS + FLEX_REQUEST_TIMEOUT_MS;
 const logger = createComponentLogger('provider:ibkr');
 // IBKR returns these "report not ready yet" error codes during the
-// generation window. Both want the same retry-with-delay treatment;
+// generation window, including incomplete statements (1004). All use bounded polling;
 // difference is purely semantic (1019 = generation in progress, 1001 =
 // generation hasn't yielded a statement yet).
-const TRANSIENT_GENERATION_ERROR_CODES = new Set(['1001', '1019']);
+const TRANSIENT_GENERATION_ERROR_CODES = new Set(['1001', '1004', '1019']);
 
 /**
  * The error-code map at the top of this file, actually implemented (SC-279).
@@ -194,7 +194,7 @@ function classifyFlexError(code: string, message: string): ProviderError {
  * one of the outcomes on offer.
  */
 function flexPollExhausted(message: string): ProviderError {
-  return new ProviderError(message, 'retryable', 'ibkr');
+  return new ProviderError(message, 'retryable', 'ibkr', { reportPending: true });
 }
 
 // IBKR `<Trade>` rows cover stocks, ETFs, options, futures, forex, bonds.

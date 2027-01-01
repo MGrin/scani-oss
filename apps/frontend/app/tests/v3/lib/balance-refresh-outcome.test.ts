@@ -100,6 +100,13 @@ describe('describeBalanceRefresh — the outcomes that did not change (SC-852)',
     expect(outcome.message).toBe('Refreshed 0 balances on this account');
   });
 
+  test('a run that was skipped does not read as a refresh', () => {
+    const outcome = describeBalanceRefresh(t, { skipped: true }, 'USDC');
+    expect(outcome.kind).toBe('unresolved');
+    expect(outcome.message).toInclude('Nothing was refreshed');
+    expect(outcome.title).toBe('Refreshing balance');
+  });
+
   test('comparison is case-insensitive on both sides', () => {
     const outcome = describeBalanceRefresh(t, { exitedSymbols: ['usdc'] }, 'USDC');
     expect(outcome.kind).toBe('exited');

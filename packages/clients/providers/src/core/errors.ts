@@ -60,6 +60,12 @@ export class ProviderError extends Error {
    */
   readonly suspectCredential?: boolean;
 
+  /**
+   * The provider accepted the request and was still building its report when
+   * our wait ran out. Nothing failed: asking again later is the whole remedy.
+   */
+  readonly reportPending?: boolean;
+
   constructor(
     message: string,
     readonly kind: 'auth-failed' | 'rate-limited' | 'retryable' | 'unrecoverable' | 'not-supported',
@@ -70,6 +76,7 @@ export class ProviderError extends Error {
       body?: string;
       retryAfterMs?: number;
       suspectCredential?: boolean;
+      reportPending?: boolean;
     }
   ) {
     super(message, options);
@@ -78,6 +85,7 @@ export class ProviderError extends Error {
     this.body = options?.body;
     this.retryAfterMs = options?.retryAfterMs;
     this.suspectCredential = options?.suspectCredential;
+    this.reportPending = options?.reportPending;
   }
 
   /**

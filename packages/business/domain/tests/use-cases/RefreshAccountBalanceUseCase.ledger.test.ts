@@ -86,6 +86,7 @@ async function refresh(
     resolveInstitutionCode: async () => 'airwallex',
   } as unknown as WalletDiscoveryService);
   Container.set(IntegrationCredentialsService, {
+    getCredentials: async () => null,
     getDecryptedCredentials: async () => ({ clientId: 'c', apiKey: 'k' }),
   } as unknown as IntegrationCredentialsService);
   Container.set(ProviderRegistry, {

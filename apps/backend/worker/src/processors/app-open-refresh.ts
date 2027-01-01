@@ -24,6 +24,7 @@ export class AppOpenRefreshProcessor extends UserJobProcessor<
         userId: data.userId,
         requestId: data.requestId,
         accountId,
+        trigger: 'app-open',
       });
     }
     return { accountsQueued: accountIds.length };
