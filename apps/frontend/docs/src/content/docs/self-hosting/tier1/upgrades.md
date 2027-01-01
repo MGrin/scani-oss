@@ -42,7 +42,7 @@ running. Never remove data volumes during an upgrade.
    `SCANI_IMAGE_TAG` in `.env`, then export it for every command below:
 
    ```sh
-   export SCANI_IMAGE_TAG=0.58.1  # choose a published release
+   export SCANI_IMAGE_TAG=0.58.2  # choose a published release
    docker compose -f docker-compose.prod.yml --profile migrate pull api worker data-provider frontend-app migrate
    ```
 
