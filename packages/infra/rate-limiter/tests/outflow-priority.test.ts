@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'bun:test';
+import { describe, expect, spyOn, test } from 'bun:test';
 import type { Redis } from 'ioredis';
 import { InMemoryOutflowRateLimiter, RedisOutflowRateLimiter } from '../src/index';
 
@@ -11,33 +11,61 @@ import { InMemoryOutflowRateLimiter, RedisOutflowRateLimiter } from '../src/inde
 
 const WINDOW = 300;
 
+/**
+ * Keeps the clock reading each slot was granted on. The time a call STARTS is
+ * no measure of the limiter: a pause of the process between the decision and
+ * the start makes the next gap look short while the budget was kept.
+ */
+class RecordingLimiter extends InMemoryOutflowRateLimiter {
+  readonly grantedAt: number[] = [];
+
+  protected override async tryAcquire(subKey?: string, highWaiter?: string): Promise<number> {
+    const clock = spyOn(Date, 'now');
+    // Decides before its first await, so this reading is the one it used.
+    const decision = super.tryAcquire(subKey, highWaiter);
+    const reading = clock.mock.results[0]?.value as number;
+    clock.mockRestore();
+    const waitMs = await decision;
+    if (waitMs === 0) this.grantedAt.push(reading);
+    return waitMs;
+  }
+}
+
+/** Six calls of both priorities at once; the gaps between their grants. */
+async function gapsBetweenGrants(windowMs: number): Promise<number[]> {
+  const limiter = new RecordingLimiter(1, windowMs);
+  let started = 0;
+  const call = (priority: 'normal' | 'high') =>
+    limiter.execute(
+      async () => {
+        started += 1;
+        // No call may start that the limiter has not granted.
+        expect(started).toBeLessThanOrEqual(limiter.grantedAt.length);
+      },
+      undefined,
+      undefined,
+      priority
+    );
+  await Promise.all([
+    call('normal'),
+    call('high'),
+    call('normal'),
+    call('high'),
+    call('normal'),
+    call('high'),
+  ]);
+  expect(started).toBe(6);
+  expect(limiter.grantedAt).toHaveLength(6);
+  return limiter.grantedAt.slice(1).map((at, i) => at - (limiter.grantedAt[i] as number));
+}
+
 describe('outflow priority (SC-1766)', () => {
   test('high and normal callers together never exceed one call per window', async () => {
-    const limiter = new InMemoryOutflowRateLimiter(1, WINDOW);
-    const grants: number[] = [];
-    const call = (priority: 'normal' | 'high') =>
-      limiter.execute(
-        async () => {
-          grants.push(performance.now());
-        },
-        undefined,
-        undefined,
-        priority
-      );
-    await Promise.all([
-      call('normal'),
-      call('high'),
-      call('normal'),
-      call('high'),
-      call('normal'),
-      call('high'),
-    ]);
-    grants.sort((a, b) => a - b);
-    expect(grants).toHaveLength(6);
-    for (let i = 1; i < grants.length; i++) {
-      // Timers fire late, never early; 5 ms covers clock rounding.
-      expect((grants[i] as number) - (grants[i - 1] as number)).toBeGreaterThanOrEqual(WINDOW - 5);
-    }
+    expect(Math.min(...(await gapsBetweenGrants(WINDOW)))).toBeGreaterThanOrEqual(WINDOW);
+  });
+
+  test('control: a limiter that grants 50 ms too soon is seen', async () => {
+    expect(Math.min(...(await gapsBetweenGrants(WINDOW - 50)))).toBeLessThan(WINDOW);
   });
 
   test('a high caller that arrives later is served before every waiting normal one', async () => {
