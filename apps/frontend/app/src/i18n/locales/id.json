@@ -17,6 +17,7 @@
       "hintLink": "Kami akan mengirimkan tautan masuk yang aman.",
       "newAccount": "Baru di Scani? Akun Anda akan dibuat secara otomatis.",
       "humanCheckFailed": "Pemeriksaan manusia tidak dapat dimuat. Nonaktifkan pemblokir untuk challenges.cloudflare.com, lalu muat ulang.",
+      "humanCheckSlow": "Pemeriksaan manusia belum selesai. Pada koneksi lambat, ini bisa memakan waktu beberapa menit. Jika muncul kotak, centang. Jika tidak ada perubahan, izinkan challenges.cloudflare.com, lalu muat ulang.",
       "cloudTitle": "Masuk ke Scani Cloud",
       "cloudSubtitle": "Kunci API Anda ada di konsol Scani Cloud. Masukkan email Anda untuk masuk atau membuat akun.",
       "cloudNewAccount": "Baru di Scani Cloud? Akun Anda dibuat otomatis, dan Anda langsung kembali ke konsol.",

@@ -27,6 +27,20 @@ export function turnstileHeaders(token: string | null | undefined): Record<strin
   return token ? { [TURNSTILE_HEADER]: token } : {};
 }
 
+/**
+ * Whether an `error-callback` code is the end of the check. Cloudflare's widget
+ * retries every other error by itself and can still succeed, minutes later on a
+ * slow line, so those must not be shown as a failure. These it never retries: a
+ * wrong, disabled or unauthorised site key, or a wrong clock.
+ * https://developers.cloudflare.com/turnstile/troubleshooting/client-side-errors/error-codes/
+ */
+export function isFinalTurnstileError(code: unknown): boolean {
+  return /^(110100|110110|110200|200100|400\d{3})$/.test(String(code));
+}
+
+/** How long a check may run before the form says that it is still running. */
+export const TURNSTILE_SLOW_MS = 10_000;
+
 let scriptLoad: Promise<TurnstileApi> | null = null;
 
 function loadTurnstile(): Promise<TurnstileApi> {
@@ -50,6 +64,7 @@ interface TurnstileWidgetProps {
   siteKey: string | undefined;
   /** A fresh token, or null when it expired or the check could not run. */
   onToken: (token: string | null) => void;
+  /** The check cannot finish by itself: no script, or an error that is final. */
   onFailure?: () => void;
   /** Bump to ask for a new token; each one is single-use. */
   resetKey?: number;
@@ -80,7 +95,10 @@ export function TurnstileWidget({
           sitekey: siteKey,
           callback: (token: string) => handlers.current.onToken(token),
           'expired-callback': () => handlers.current.onToken(null),
-          'error-callback': fail,
+          'error-callback': (code: unknown) => {
+            if (isFinalTurnstileError(code)) fail();
+            else handlers.current.onToken(null);
+          },
         });
       })
       .catch(fail);
@@ -119,11 +137,13 @@ export function turnstileBlocksSubmit(s: {
 export interface TurnstileState {
   /** False when no site key is configured: submit needs no token. */
   required: boolean;
-  /** Submit waits for the widget; false once the check has failed to run. */
+  /** Submit waits for the widget; false once the check has failed for good. */
   blocksSubmit: boolean;
   token: string | null;
   /** The script or the check failed; the form should say so. */
   failed: boolean;
+  /** No token after `TURNSTILE_SLOW_MS`, and the check still runs. */
+  slow: boolean;
   /** Spend the token: clears it and asks the widget for a new one. */
   reset: () => void;
   widget: ReactNode;
@@ -132,6 +152,7 @@ export interface TurnstileState {
 export function useTurnstile(siteKey: string | undefined): TurnstileState {
   const [token, setToken] = useState<string | null>(null);
   const [failed, setFailed] = useState(false);
+  const [slow, setSlow] = useState(false);
   const [resetKey, setResetKey] = useState(0);
   const onToken = useCallback((next: string | null) => {
     setToken(next);
@@ -143,11 +164,21 @@ export function useTurnstile(siteKey: string | undefined): TurnstileState {
     setResetKey((k) => k + 1);
   }, []);
   const required = Boolean(siteKey);
+  const blocksSubmit = turnstileBlocksSubmit({ required, token, failed });
+  useEffect(() => {
+    if (!blocksSubmit) return;
+    const timer = setTimeout(() => setSlow(true), TURNSTILE_SLOW_MS);
+    return () => {
+      clearTimeout(timer);
+      setSlow(false);
+    };
+  }, [blocksSubmit]);
   return {
     required,
-    blocksSubmit: turnstileBlocksSubmit({ required, token, failed }),
+    blocksSubmit,
     token,
     failed,
+    slow,
     reset,
     widget: (
       <TurnstileWidget
