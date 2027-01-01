@@ -25,6 +25,7 @@ comment is deliberately in that position; explanatory prose should not be.
 ### Features
 
 * **payments:** an ended payment can be brought back ([225aa46](https://github.com/MGrin/scani-oss/commit/225aa4609d55f9857bbf8355364fc2f156839bf2))
+* **pricing:** price a share from a broker's CSV by its ISIN ([830ee06](https://github.com/MGrin/scani-oss/commit/830ee069e056de79400a321a715873541e6a3602))
 
 
 ### Bug Fixes
