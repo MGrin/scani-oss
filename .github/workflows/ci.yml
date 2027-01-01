@@ -581,7 +581,7 @@ jobs:
           key: apt-debs-${{ runner.os }}-${{ env.RUNNER_IMAGE }}-${{ hashFiles('apps/e2e/package.json') }}
 
       - name: Trial control, the old drawer on shards 3 and 4
-        if: ${{ matrix.shard > 2 }}
+        if: ${{ matrix.shard > 3 }}
         run: cp .trial/bottom-drawer.old packages/frontend/ui/src/ui/bottom-drawer.tsx
 
       - name: Start stack
@@ -646,7 +646,7 @@ jobs:
       # green, to the new slowest green.
       - name: Run Playwright suite
         timeout-minutes: 25
-        run: cd apps/e2e && bun run test:e2e -- tests/transactions/monthly-budgets.spec.ts --project=iphone --project=ipad --repeat-each=15 --retries=0
+        run: cd apps/e2e && bun run test:e2e -- tests/transactions/monthly-budgets.spec.ts --project=iphone --project=ipad --repeat-each=30 --retries=0 --trace=retain-on-failure
         env:
           CI: "true"
 
