@@ -211,7 +211,8 @@ and Scani converts from that. The currency you paid in plays no part.
 
 The verdict is kept on the token and looked up again after seven days. A
 lookup that fails is no verdict, and is tried again at the next pricing
-run. Yahoo Finance gives both the current price and the history. An
+run. Shares known by their ISIN are priced after everything else, and
+lookups that do not fit in a run wait for the next one. Yahoo Finance gives both the current price and the history. An
 install priced by Scani Cloud has no Yahoo Finance, so such a share
 stays without a price there.
 

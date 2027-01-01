@@ -27,6 +27,7 @@ const YAHOO_SEARCH_URL = 'https://query1.finance.yahoo.com/v1/finance/search';
 const OPENFIGI_URL = 'https://api.openfigi.com/v3/mapping';
 /** What one request may ask without an API key. */
 const OPENFIGI_BATCH = 10;
+const REQUEST_TIMEOUT_MS = 8_000;
 const YAHOO_SECURITY_TYPES: ReadonlySet<string> = new Set(['EQUITY', 'ETF', 'MUTUALFUND']);
 
 export interface FigiListing {
@@ -104,8 +105,15 @@ export class IsinListingProvider implements SecurityListingProvider {
   /**
    * A verdict per ISIN. An ISIN missing from the answer could not be looked
    * up, which says nothing about it: ask again later.
+   *
+   * Yahoo also answers a healthy request with an empty list, so an empty list
+   * alone does not take away a listing in `known`: that one stands while
+   * OpenFIGI still has its ticker under the ISIN.
    */
-  async findListings(isins: readonly string[]): Promise<Map<string, SecurityListing>> {
+  async findListings(
+    isins: readonly string[],
+    known: ReadonlyMap<string, string> = new Map()
+  ): Promise<Map<string, SecurityListing>> {
     const verdicts = new Map<string, SecurityListing>();
     const asked = [...new Set(isins)].filter((isin) => {
       if (isIsin(isin)) return true;
@@ -125,7 +133,11 @@ export class IsinListingProvider implements SecurityListingProvider {
           continue;
         }
         const yahoo = await this.askYahoo(isin);
-        if (yahoo) verdicts.set(isin, { symbol: chooseListing(isin, figi, yahoo) });
+        if (!yahoo) continue;
+        const before = known.get(isin);
+        const quotes =
+          yahoo.length === 0 && before ? [{ symbol: before, quoteType: 'EQUITY' }] : yahoo;
+        verdicts.set(isin, { symbol: chooseListing(isin, figi, quotes) });
       }
     }
     return verdicts;
@@ -157,7 +169,16 @@ export class IsinListingProvider implements SecurityListingProvider {
     init: RequestInit
   ): Promise<unknown> {
     try {
-      const response = await limiter.execute(() => fetchWithTimeout(url, init));
+      // No retries: the limiter counted one request, and the next run asks again.
+      // The signal also bounds the body, which `fetchWithTimeout` does not.
+      const response = await limiter.execute(() =>
+        fetchWithTimeout(
+          url,
+          { ...init, signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) },
+          REQUEST_TIMEOUT_MS,
+          0
+        )
+      );
       return response.ok ? await response.json() : null;
     } catch {
       return null;

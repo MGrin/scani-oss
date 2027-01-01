@@ -156,8 +156,14 @@ export interface SecurityListing {
 }
 
 export interface SecurityListingProvider extends ProviderBase {
-  /** The listing of each ISIN. One that could not be looked up is absent, which is no verdict. */
-  findListings(isins: readonly string[]): Promise<Map<string, SecurityListing>>;
+  /**
+   * The listing of each ISIN. One that could not be looked up is absent, which
+   * is no verdict. `known` holds the symbols of earlier verdicts, by ISIN.
+   */
+  findListings(
+    isins: readonly string[],
+    known?: ReadonlyMap<string, string>
+  ): Promise<Map<string, SecurityListing>>;
 }
 
 /**

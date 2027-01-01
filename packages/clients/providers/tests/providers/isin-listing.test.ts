@@ -139,6 +139,38 @@ describe('IsinListingProvider', () => {
     expect((await provider.findListings(['US0378331005'])).size).toBe(0);
   });
 
+  test('asks a refusing source once a run, as the limiter counted it', async () => {
+    const asked: string[] = [];
+    let status = 429;
+    globalThis.fetch = (async (url: string) => {
+      asked.push(url);
+      return new Response('', { status });
+    }) as unknown as typeof fetch;
+    expect((await provider.findListings(['US0378331005'])).size).toBe(0);
+    status = 503;
+    expect((await provider.findListings(['US0378331005'])).size).toBe(0);
+    expect(asked).toHaveLength(2);
+  });
+
+  test('an empty answer of Yahoo leaves a known listing that OpenFIGI still has', async () => {
+    const shell = 'GB00BP6MXD84';
+    const known = new Map([[shell, 'SHEL.L']]);
+    let listings = figi(['LN', 'SHEL']);
+    answer(
+      () => (listings.length > 0 ? { data: listings } : { warning: 'No identifier found.' }),
+      () => Response.json({ quotes: [] })
+    );
+    const verdict = async (before?: Map<string, string>) =>
+      (await provider.findListings([shell], before)).get(shell);
+
+    expect(await verdict(known)).toEqual({ symbol: 'SHEL.L' });
+    expect(await verdict()).toEqual({ symbol: null });
+    listings = figi(['LN', 'NEWNAME']);
+    expect(await verdict(known)).toEqual({ symbol: null });
+    listings = [];
+    expect(await verdict(known)).toEqual({ symbol: null });
+  });
+
   test('asks OpenFIGI for ten ISINs at a time', async () => {
     const isins = [
       ...['US0378331005', 'US5949181045', 'US67066G1040', 'US0231351067', 'US30303M1027'],

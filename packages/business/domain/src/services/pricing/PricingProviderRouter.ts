@@ -125,9 +125,23 @@ export class PricingProviderRouter {
     timestamp: Date,
     changed?: PairAt[]
   ): Promise<PricingResult[]> {
+    const price = (some: Token[]) => this.fetchRouted(some, baseCurrencyToken, timestamp, changed);
+    // A share known by its ISIN may need a slow lookup first, so it goes last.
+    const priced = await price(tokens.filter((token) => token.marketSegment !== ISIN_SEGMENT));
+    const byIsin = tokens.filter((token) => token.marketSegment === ISIN_SEGMENT);
+    if (byIsin.length === 0) return priced;
+    const listed = await this.isinListings.withListings(byIsin);
+    return [...priced, ...(await price(listed.tokens))];
+  }
+
+  private async fetchRouted(
+    tokens: Token[],
+    baseCurrencyToken: Token,
+    timestamp: Date,
+    changed?: PairAt[]
+  ): Promise<PricingResult[]> {
     if (tokens.length === 0) return [];
-    const listed = await this.isinListings.withListings(tokens);
-    const tokensByProvider = await this.groupTokensByProvider(listed.tokens);
+    const tokensByProvider = await this.groupTokensByProvider(tokens);
     return await this.fetchFromAllProviders(
       tokensByProvider,
       baseCurrencyToken,

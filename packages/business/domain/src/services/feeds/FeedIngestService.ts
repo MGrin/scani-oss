@@ -247,6 +247,13 @@ export class FeedIngestService {
       new Set(sent.map(({ row }) => row.holdingId)),
       tx
     );
+    if (batch.idFromRaw) {
+      await this.ledger.adoptPlainCsvRows(
+        { userId, accountId: batch.input.accountId, idFromRaw: batch.idFromRaw },
+        sent.map(({ row }) => row),
+        tx
+      );
+    }
     // Labelled by the upsert itself, and the legs again once linked (D-5).
     // Keyed by the input, so a re-sent event updates its one row, wherever
     // it is now placed (D-7).

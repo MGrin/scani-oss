@@ -135,7 +135,11 @@ describe('FileImportProcessor: a broker export', () => {
     return { ...owner, isin };
   }
 
-  function upload(owner: { userId: string; accountId: string }, csv: string) {
+  function upload(
+    owner: { userId: string; accountId: string },
+    csv: string,
+    customMapping?: FileImportJob['customMapping']
+  ) {
     const r2Key = `temp/file-import/${owner.userId}/${randomUUID()}.csv`;
     objects.set(r2Key, Buffer.from(csv));
     return new TestableProcessor().run({
@@ -146,6 +150,7 @@ describe('FileImportProcessor: a broker export', () => {
       fileType: 'csv',
       accountId: owner.accountId,
       enrich: false,
+      customMapping,
     });
   }
 
@@ -195,6 +200,42 @@ describe('FileImportProcessor: a broker export', () => {
       expect(await balancesOf(owner.accountId)).toEqual(held);
     }
   );
+
+  // Up to 0.57 the file was read as a bank's CSV, by these columns.
+  test.each([
+    ['with the charge', { fee: 'fee' }],
+    ['without the charge', {}],
+  ])('a Trade Republic file once read as plain cash, %s, is not counted twice', async (_, fee) => {
+    const csvFor = async (isin: string) =>
+      (await Bun.file(join(FIXTURES, 'trade-republic.csv')).text()).replaceAll(FIXTURE_ISIN, isin);
+    const fresh = await seed('EUR');
+    await upload(fresh, await csvFor(fresh.isin));
+    const said = (rows: Awaited<ReturnType<typeof ledgerOf>>) =>
+      rows.map(({ externalId, kind, quantity }) => ({ externalId, kind, quantity }));
+    const expected = said(await ledgerOf(fresh.userId));
+
+    const owner = await seed('EUR');
+    const csv = await csvFor(owner.isin);
+    await upload(owner, csv, {
+      date: 'date',
+      description: 'description',
+      amount: 'amount',
+      currency: 'currency',
+      ...fee,
+    });
+    const before = await ledgerOf(owner.userId);
+    expect(before.every((row) => row.externalId.startsWith('synthetic:'))).toBe(true);
+
+    await upload(owner, `${csv}\n`);
+    const after = await ledgerOf(owner.userId);
+    expect(said(after)).toEqual(expected);
+    const kept = new Set(after.map((row) => row.id));
+    expect(before.filter((row) => !kept.has(row.id))).toEqual([]);
+    expect(await balancesOf(owner.accountId)).toEqual({ EUR: '900', [owner.isin]: '6' });
+
+    await upload(owner, `${csv}\n\n`);
+    expect(await ledgerOf(owner.userId)).toEqual(after);
+  });
 
   test.each(BROKERS)(
     '$file with an unknown column is refused by its name and writes nothing',

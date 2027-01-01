@@ -48,6 +48,18 @@ export const TRADE_REPUBLIC_COLUMNS: ReadonlySet<string> = new Set([
 export const isTradeRepublic = (header: readonly string[]) =>
   SIGNATURE.every((column) => header.includes(column));
 
+/**
+ * The id of a row, from its cells by column name. It also names a row stored
+ * before Scani read this file as a broker's, whose raw cells were kept.
+ */
+export const tradeRepublicId = (row: Readonly<Record<string, unknown>>) => {
+  const cell = (name: string) => String(row[name] ?? '').trim();
+  const own =
+    cell('transaction_id') ||
+    ['datetime', 'type', 'symbol', 'amount', 'shares'].map(cell).join(':');
+  return `trade-republic:${own}`;
+};
+
 const DIVIDENDS = new Set(['DIVIDEND', 'DISTRIBUTION', 'DIVIDEND_EQUIVALENT_PAYMENT']);
 const REWARDS = new Set([
   'ADDITIONAL_INCOME',
@@ -145,9 +157,7 @@ export function parseTradeRepublic(table: BrokerTable): BrokerRows {
     const whole = JSON.stringify(cells);
     if (row.transaction_id && seen.has(whole)) return;
     seen.add(whole);
-    const id = ids(
-      `trade-republic:${row.transaction_id || [row.datetime, type, row.symbol, row.amount, row.shares].join(':')}`
-    );
+    const id = ids(tradeRepublicId(row));
 
     const symbol = row.symbol ?? '';
     const isin = symbol !== '' && row.asset_class !== 'CRYPTO' ? symbol : undefined;
