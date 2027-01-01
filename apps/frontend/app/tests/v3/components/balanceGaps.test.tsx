@@ -39,8 +39,8 @@ import {
  * before it reaches the DOM.
  */
 
-const FIXTURE_PREVIOUS = '10906.066301185';
-const FIXTURE_BALANCE = '232.330106461';
+const FIXTURE_PREVIOUS = '12345.126456789';
+const FIXTURE_BALANCE = '234.567891234';
 
 function gap(over: Partial<BalanceGap> = {}): BalanceGap {
   return {
@@ -56,8 +56,8 @@ function gap(over: Partial<BalanceGap> = {}): BalanceGap {
     // defects reached production on other surfaces.
     previousBalance: FIXTURE_PREVIOUS,
     balance: FIXTURE_BALANCE,
-    drift: '-10673.736194724',
-    baseValue: '10673.736194724',
+    drift: '-12110.558565555',
+    baseValue: '12110.558565555',
     baseCurrency: 'USD',
     transactionsApplied: 0,
     datePrompted: true,
@@ -132,13 +132,13 @@ function textOf(html: string): string {
 describe('BalanceGapList — the figures in the sentence', () => {
   test('a fiat balance is money, at money precision', () => {
     // The whole card describes one movement of one USD balance, so its three
-    // figures have to agree: `−10,673.74` over `10,906.07 → 232.33`. The first
-    // fix rendered `232.33010646` here and was rejected on sight for exactly
+    // figures have to agree: `−12,110.56` over `12,345.13 → 234.57`. The first
+    // fix rendered `234.56789123` here and was rejected on sight for exactly
     // that — a reader seeing two precisions concludes one is wrong.
     const text = textOf(render());
-    expect(text).toContain('10,906.07');
-    expect(text).toContain('232.33');
-    expect(text).not.toContain('232.33010646');
+    expect(text).toContain('12,345.13');
+    expect(text).toContain('234.57');
+    expect(text).not.toContain('234.56789123');
   });
 
   test('a crypto balance keeps the digits it carries', () => {

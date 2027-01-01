@@ -125,7 +125,7 @@ async function withSeededDb(
       const nonZeroRowId = await one(sql`
         INSERT INTO holding_transactions
           (user_id, holding_id, token_id, kind, quantity, occurred_at, external_id, source, transfer_review)
-        VALUES (${userId}, ${holdingId}, ${keptTokenId}, 'transfer_out', '-161.382085',
+        VALUES (${userId}, ${holdingId}, ${keptTokenId}, 'transfer_out', '-150.123456',
                 now(), '0xreal-0x0047real', 'etherscan', 'left_control')
         RETURNING id`);
       // A zero-quantity row from another provider. Two exist on production

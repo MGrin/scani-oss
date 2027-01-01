@@ -44,7 +44,7 @@ const arrival = (over: Partial<TransferLeg> = {}): TransferLeg =>
     tokenId: 'token-usdc-base',
     chainKey: '8453',
     occurredAt: new Date(T0.getTime() + 6_000),
-    quantityAbs: new Decimal('99.987151'),
+    quantityAbs: new Decimal('99.987654'),
     ...over,
   });
 

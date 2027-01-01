@@ -247,15 +247,15 @@ describe('StatementTransactionIngester — positions', () => {
   const asOf = new Date('2026-04-15T23:59:59.999Z');
   const positions = {
     asOf,
-    cash: [{ currency: 'usd', balance: '10901.116301185' }],
-    securities: [{ symbol: 'aapl', quantity: '10.0545' }],
+    cash: [{ currency: 'usd', balance: '12345.123456789' }],
+    securities: [{ symbol: 'aapl', quantity: '10.1234' }],
   };
 
   it('turns ending cash into closes and securities into positions', () => {
     const result = ingest([], { format: 'ib-csv', positions });
     expect(result.lines).toEqual([]);
-    expect(result.closes).toEqual([{ currency: 'USD', at: asOf, balance: '10901.116301185' }]);
-    expect(result.positions).toEqual([{ symbol: 'AAPL', at: asOf, quantity: '10.0545' }]);
+    expect(result.closes).toEqual([{ currency: 'USD', at: asOf, balance: '12345.123456789' }]);
+    expect(result.positions).toEqual([{ symbol: 'AAPL', at: asOf, quantity: '10.1234' }]);
   });
 
   it('imports no position from an undated statement, and says so', () => {

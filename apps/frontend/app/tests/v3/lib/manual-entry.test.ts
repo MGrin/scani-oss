@@ -142,10 +142,10 @@ describe('repeatedHoldingTokenIds', () => {
   // what it asked for.
   test('naming the pots clears the submit blocker', () => {
     const pots = [
-      { uid: 'a', tokenId: 'tok-rub', tokenLabel: 'RUB', balance: '3053.60', label: 'Current' },
-      { uid: 'b', tokenId: 'tok-rub', tokenLabel: 'RUB', balance: '54121.34', label: 'Savings' },
-      { uid: 'c', tokenId: 'tok-rub', tokenLabel: 'RUB', balance: '69428.89', label: 'Deposit' },
-      { uid: 'd', tokenId: 'tok-rub', tokenLabel: 'RUB', balance: '1500.15', label: 'Cashback' },
+      { uid: 'a', tokenId: 'tok-rub', tokenLabel: 'RUB', balance: '3000.50', label: 'Current' },
+      { uid: 'b', tokenId: 'tok-rub', tokenLabel: 'RUB', balance: '54321.12', label: 'Savings' },
+      { uid: 'c', tokenId: 'tok-rub', tokenLabel: 'RUB', balance: '65432.21', label: 'Deposit' },
+      { uid: 'd', tokenId: 'tok-rub', tokenLabel: 'RUB', balance: '1500.25', label: 'Cashback' },
     ];
     expect(describeManualEntryBlockers(t, draft({ holdings: pots }))).toEqual([]);
   });

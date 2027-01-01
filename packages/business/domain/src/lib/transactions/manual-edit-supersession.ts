@@ -5,8 +5,8 @@ import Decimal from 'decimal.js';
  *
  * `amount` is the NET the person entered — the flow row plus its carved-out
  * `:fee` row — because that is the figure they typed and the figure the
- * imported rows must add up to (SC-1468: Airwallex's +5,600.75 edit against an
- * imported 5,617.60 deposit and -16.85 fee).
+ * imported rows must add up to (SC-1468: for example a +5,500.25 edit against an
+ * imported 5,515.50 deposit and -15.25 fee).
  */
 export interface ManualEditCandidate {
   readonly flowId: string;

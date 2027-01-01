@@ -19,13 +19,13 @@ import type { ExitedPosition, HoldingSnapshot } from '@scani/providers/core/type
  *    would otherwise produce two rows with one `externalId`, which is a
  *    duplicate holding rather than a cosmetic one.
  *  - **already excluded.** A token the review OFFERED and the user did not
- *    keep is an ANSWER, not an omission. Measured on production 2026-08-18:
- *    PUNKS is paid for, 107.59 of it is still in the wallet, it was shown at
- *    review and declined. Re-offering it PRE-TICKED — which is what
- *    `initialWalletSelection` does with any row the spam heuristic does not
- *    flag — would let a click-through import something the person had already
- *    said no to. Respecting it costs 162.99 of realized gain, measured by
- *    running the SC-398 dry run with the gate removed.
+ *    keep is an ANSWER, not an omission. For example: PUNKS is paid for,
+ *    100 of it is still in the wallet, it was shown at review and declined.
+ *    Re-offering it PRE-TICKED — which is what `initialWalletSelection` does
+ *    with any row the spam heuristic does not flag — would let a
+ *    click-through import something the person had already said no to.
+ *    Respecting it leaves the realized gain on that token out of
+ *    the ledger, which is the accepted cost.
  *
  * NOTE WHICH ROWS THE SECOND GATE COVERS: only these. A held token the user
  * declined is still re-offered on a re-import, exactly as it is today — that

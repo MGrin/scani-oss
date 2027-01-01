@@ -254,9 +254,9 @@ describe('SolanaProvider', () => {
   }
 
   test('fetchTransactions: a wrap/unwrap round trip books the lamports ONCE', async () => {
-    // `4YzxNz4EiWCs…` in production, trimmed to the accounts that matter.
-    // The wallet spent 0.500005 SOL (0.5 plus the fee) and received
-    // 0.367789122 mSOL. The transfer legs said -1.0 SOL, because the
+    // A round trip, trimmed to the accounts that matter.
+    // The wallet spent 0.700005 SOL (0.7 plus the fee) and received
+    // 0.512345678 mSOL. The transfer legs said -1.4 SOL, because the
     // native leg funding the temp WSOL account and the WSOL leg leaving
     // it are the same money and WSOL is the same token identity as SOL.
     const p = helius();
@@ -265,7 +265,7 @@ describe('SolanaProvider', () => {
         signature: 'WRAP',
         timestamp: 1_700_000_000,
         accountData: [
-          { account: VALID_SOL, nativeBalanceChange: -500_005_000, tokenBalanceChanges: [] },
+          { account: VALID_SOL, nativeBalanceChange: -700_005_000, tokenBalanceChanges: [] },
           {
             // The temp WSOL ATA opened and closed inside the transaction:
             // Helius reports no net change, and there is none.
@@ -281,7 +281,7 @@ describe('SolanaProvider', () => {
                 userAccount: VALID_SOL,
                 tokenAccount: 'MSOLATA',
                 mint: 'mSoLzYCxHdYgdzU16g5QSh3i5K3z3KZK7ytfqcJm7So',
-                rawTokenAmount: { tokenAmount: '367789122', decimals: 9 },
+                rawTokenAmount: { tokenAmount: '512345678', decimals: 9 },
               },
             ],
           },
@@ -296,11 +296,11 @@ describe('SolanaProvider', () => {
       ]);
       const sol = events.find((e) => e.externalId === 'WRAP-net-native');
       expect(sol?.kind).toBe('transfer_out');
-      expect(sol?.primary.quantity).toBe('-0.500005');
+      expect(sol?.primary.quantity).toBe('-0.700005');
       expect(sol?.primary.tokenIdentity.symbol).toBe('SOL');
       expect(sol?.occurredAt.getTime()).toBe(1_700_000_000 * 1000);
       const msol = events.find((e) => e.kind === 'transfer_in');
-      expect(msol?.primary.quantity).toBe('0.367789122');
+      expect(msol?.primary.quantity).toBe('0.512345678');
     } finally {
       restore();
     }
@@ -686,7 +686,7 @@ describe('SolanaProvider', () => {
         signature: 'SWAPSIG',
         timestamp: 1_700_000_000,
         accountData: [
-          { account: VALID_SOL, nativeBalanceChange: -500_005_000, tokenBalanceChanges: [] },
+          { account: VALID_SOL, nativeBalanceChange: -700_005_000, tokenBalanceChanges: [] },
           {
             account: 'UATA',
             nativeBalanceChange: 0,

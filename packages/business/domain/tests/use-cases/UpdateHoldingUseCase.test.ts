@@ -497,14 +497,14 @@ describe('UpdateHoldingUseCase — a name has to tell the rows apart (SC-564)', 
       userId: user.id,
       accountId: account.id,
       tokenId: token.id,
-      balance: '89354.60',
+      balance: '87654.30',
       source: 'manual',
     });
     const second = await makeHolding(tx, {
       userId: user.id,
       accountId: account.id,
       tokenId: token.id,
-      balance: '5675.47',
+      balance: '5678.12',
       source: 'manual',
     });
     return { user, account, token, first, second };

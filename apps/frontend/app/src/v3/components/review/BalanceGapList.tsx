@@ -164,8 +164,8 @@ export function BalanceGapList({ data, query }: BalanceGapListProps) {
  *
  * `<Trans>` because the readings are RENDERED FIGURES inside the sentence
  * (SC-576), each at the precision the holding needs: `balanceDecimals` asks
- * what the holding IS, so a currency reads `10,906.07 → 232.33` beside a
- * `−10,673.74` delta and a coin keeps its digits. Neither branch can render a
+ * what the holding IS, so a currency reads `12,345.13 → 234.57` beside a
+ * `−12,110.56` delta and a coin keeps its digits. Neither branch can render a
  * non-zero balance as `0` (SC-567).
  */
 export function BalanceGapReadings({ gap }: { gap: BalanceGap }) {

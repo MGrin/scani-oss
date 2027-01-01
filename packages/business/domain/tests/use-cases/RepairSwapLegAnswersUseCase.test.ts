@@ -151,13 +151,13 @@ async function insertSwapLeg(
       holdingId: f.holdingId,
       tokenId: f.tokenId,
       kind: opts.kind ?? 'swap_out',
-      quantity: '-0.0863',
+      quantity: '-0.0875',
       occurredAt: new Date('2022-10-15T11:04:23Z'),
       source: 'etherscan',
       externalId: `swap-${randomUUID().slice(0, 8)}`,
-      priceNative: '1274.6264310544611819',
+      priceNative: '1201.4109257142857143',
       counterTokenId: f.counterTokenId,
-      counterQuantity: '110.000261',
+      counterQuantity: '105.123456',
       swapGroupId: opts.swapGroupId === undefined ? randomUUID() : (opts.swapGroupId ?? null),
       rawPayload: {
         to: ZERO_EX,
@@ -209,7 +209,7 @@ describe('RepairSwapLegAnswersUseCase.plansFor', () => {
     expect(plans[0]?.answer).toBe('left_control');
     expect(plans[0]?.kind).toBe('swap_out');
     // Reported as an absolute amount, so the plan reads as what moved.
-    expect(plans[0]?.quantity).toBe('0.0863');
+    expect(plans[0]?.quantity).toBe('0.0875');
     expect(plans[0]?.functionName).toBe('0x415565b0()');
   });
 
@@ -262,7 +262,7 @@ describe('RepairSwapLegAnswersUseCase.plansFor', () => {
     const f = fixture as Fixture;
     await insertSwapLeg(f, {
       review: 'split',
-      reviewSplit: [{ decision: 'left_control', quantity: '0.0863' }],
+      reviewSplit: [{ decision: 'left_control', quantity: '0.0875' }],
     });
 
     const [plan] = await useCase().plansFor(f.userId);

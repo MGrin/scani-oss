@@ -11,17 +11,17 @@ Account Information,Data,Name,Test User
 Account Information,Data,Account,U1234567
 Account Information,Data,Base Currency,USD
 Open Positions,Header,DataDiscriminator,Asset Category,Currency,Symbol,Quantity,Mult,Cost Price,Cost Basis,Close Price,Value,Unrealized P/L,Code
-Open Positions,Data,Summary,Stocks,CAD,XEQT,205.2935,1,32.403637665,6652.256189,42.31,8685.97,2033.713815,
-Open Positions,Data,Summary,Stocks,CAD,XUU,123.4416,1,57.015892122,7038.132949,70.49,8701.4,1663.26705,
-Open Positions,Total,,Stocks,CAD,,,,,13690.389138,,17387.37,3696.980865,
-Open Positions,Data,Summary,Stocks,USD,AAPL,10.0545,1,239.191336715,2404.949295,266.43,2678.82,273.870705,
-Open Positions,Data,Summary,Stocks,USD,AMZN,2,1,171.468619,342.937238,248.5,497,154.062762,
-Open Positions,Data,Summary,Stocks,USD,VOO,9.9394,1,513.287041673,5101.765222,643.45,6395.51,1293.744777,
-Open Positions,Total,,Stocks,USD,,,,,26423.956681,,26837.12,413.163316,
+Open Positions,Data,Summary,Stocks,CAD,XEQT,200.1234,1,30,6003.702,40,8004.94,2001.234,
+Open Positions,Data,Summary,Stocks,CAD,XUU,100.5678,1,50,5028.39,60,6034.07,1005.678,
+Open Positions,Total,,Stocks,CAD,,,,,11032.092,,14039.01,3006.912,
+Open Positions,Data,Summary,Stocks,USD,AAPL,10.1234,1,200,2024.68,250,2530.85,506.17,
+Open Positions,Data,Summary,Stocks,USD,AMZN,2,1,150,300,200,400,100,
+Open Positions,Data,Summary,Stocks,USD,VOO,10.4321,1,500,5216.05,600,6259.26,1043.21,
+Open Positions,Total,,Stocks,USD,,,,,7540.73,,9190.11,1649.38,
 Cash Report,Header,Currency Summary,Currency,Total,Securities,Futures,Month to Date,Year to Date,
-Cash Report,Data,Ending Cash,Base Currency Summary,10922.372709939,10922.372709939,0,,,
-Cash Report,Data,Ending Cash,CAD,29.209999525,29.209999525,0,,,
-Cash Report,Data,Ending Cash,USD,10901.116301185,10901.116301185,0,,,`;
+Cash Report,Data,Ending Cash,Base Currency Summary,12363.212345678,12363.212345678,0,,,
+Cash Report,Data,Ending Cash,CAD,25.123456789,25.123456789,0,,,
+Cash Report,Data,Ending Cash,USD,12345.123456789,12345.123456789,0,,,`;
 
 describe('parseIbCsvStatement', () => {
   it('should extract stock positions from Open Positions section', () => {
@@ -30,11 +30,11 @@ describe('parseIbCsvStatement', () => {
 
     const xeqt = result.holdings.find((h) => h.symbol === 'XEQT');
     expect(xeqt).toBeDefined();
-    expect(xeqt!.balance).toBe('205.2935');
+    expect(xeqt!.balance).toBe('200.1234');
 
     const aapl = result.holdings.find((h) => h.symbol === 'AAPL');
     expect(aapl).toBeDefined();
-    expect(aapl!.balance).toBe('10.0545');
+    expect(aapl!.balance).toBe('10.1234');
   });
 
   it('should extract all stock symbols', () => {
@@ -51,11 +51,11 @@ describe('parseIbCsvStatement', () => {
 
     const usdCash = result.holdings.find((h) => h.symbol === 'USD');
     expect(usdCash).toBeDefined();
-    expect(Number(usdCash!.balance)).toBeCloseTo(10901.116, 2);
+    expect(Number(usdCash!.balance)).toBeCloseTo(12345.123, 2);
 
     const cadCash = result.holdings.find((h) => h.symbol === 'CAD');
     expect(cadCash).toBeDefined();
-    expect(Number(cadCash!.balance)).toBeCloseTo(29.21, 2);
+    expect(Number(cadCash!.balance)).toBeCloseTo(25.12, 2);
   });
 
   it('should skip Total and Base Currency Summary rows', () => {
@@ -95,8 +95,8 @@ describe('parseIbCsvStatement', () => {
       'VOO',
     ]);
     expect(result.positions?.cash).toEqual([
-      { currency: 'CAD', balance: '29.209999525' },
-      { currency: 'USD', balance: '10901.116301185' },
+      { currency: 'CAD', balance: '25.123456789' },
+      { currency: 'USD', balance: '12345.123456789' },
     ]);
   });
 

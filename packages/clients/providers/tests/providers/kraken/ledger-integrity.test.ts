@@ -42,18 +42,18 @@ describe('auditKrakenLedger — balance chains', () => {
   });
 
   test('the fee is subtracted, not ignored', () => {
-    // Production 2022-04-13: `receive ZUSD` of 908.64 with a 13.43 fee
-    // moved the balance from 0.0044 to 895.2144. Ignoring the fee would
-    // read that as a 13.43 break.
+    // For example, `receive ZUSD` of 900.50 with a 13.50 fee
+    // moved the balance from 0.0044 to 887.0044. Ignoring the fee would
+    // read that as a 13.50 break.
     const audit = auditKrakenLedger([
       row('L1', { refid: 'A', asset: 'ZUSD', amount: '0.0044', balance: '0.0044', time: 100 }),
       row('L2', {
         refid: 'B',
         asset: 'ZUSD',
         type: 'receive',
-        amount: '908.6400',
-        fee: '13.4300',
-        balance: '895.2144',
+        amount: '900.5000',
+        fee: '13.5000',
+        balance: '887.0044',
         time: 200,
       }),
     ]);
@@ -61,18 +61,18 @@ describe('auditKrakenLedger — balance chains', () => {
   });
 
   test('a break names the asset, the instant and the size of what is missing', () => {
-    // Production 2026-06-01 07:56:57: the chain stood at 56.99715, the
-    // entry adds 1.86530 net of a 0.55959 fee — and Kraken reported
-    // 60.89355, which is 2.59069 more than that accounts for.
+    // For example: the chain stood at 50.12345, the
+    // entry adds 1.50000 net of a 0.45000 fee — and Kraken reported
+    // 53.51912, which is 2.34567 more than that accounts for.
     const audit = auditKrakenLedger([
-      row('L1', { refid: 'A', asset: 'BABY', amount: '1.00000', balance: '56.99715', time: 100 }),
+      row('L1', { refid: 'A', asset: 'BABY', amount: '1.00000', balance: '50.12345', time: 100 }),
       row('L2', {
         refid: 'B',
         asset: 'BABY',
         type: 'staking',
-        amount: '1.86530',
-        fee: '0.55959',
-        balance: '60.89355',
+        amount: '1.50000',
+        fee: '0.45000',
+        balance: '53.51912',
         time: 200,
       }),
     ]);
@@ -81,7 +81,7 @@ describe('auditKrakenLedger — balance chains', () => {
     const [gap] = audit.balanceChainBreaks;
     expect(gap?.asset).toBe('BABY');
     expect(gap?.ledgerId).toBe('L2');
-    expect(gap?.missing).toBe('2.59069');
+    expect(gap?.missing).toBe('2.34567');
     expect(gap?.at).toEqual(new Date(200_000));
   });
 
@@ -135,20 +135,20 @@ describe('auditKrakenLedger — balance chains', () => {
 describe('auditKrakenLedger — two-legged operations', () => {
   const paired: KrakenLedgerRow[] = [
     row('L1', {
-      refid: 'TSK77T5-WIB3P-UHEIPJ',
+      refid: 'TSAAAAA-AAAAA-AAAAA1',
       type: 'spend',
       asset: 'XETH',
-      amount: '-0.2973100000',
-      balance: '0.1957000000',
+      amount: '-0.2500000000',
+      balance: '0.2000000000',
       time: 100,
     }),
     row('L2', {
-      refid: 'TSK77T5-WIB3P-UHEIPJ',
+      refid: 'TSAAAAA-AAAAA-AAAAA1',
       type: 'receive',
       asset: 'ZUSD',
-      amount: '908.6400',
-      fee: '13.4300',
-      balance: '895.2144',
+      amount: '900.5000',
+      fee: '13.5000',
+      balance: '887.0044',
       time: 100,
     }),
   ];
@@ -162,20 +162,20 @@ describe('auditKrakenLedger — two-legged operations', () => {
     // landed on-chain. No USDC row exists on either side of it.
     const audit = auditKrakenLedger([
       row('L1', {
-        refid: 'TS6JBSQ-MTBTI-4B3RF7',
+        refid: 'TSBBBBB-BBBBB-BBBBB2',
         type: 'spend',
         asset: 'XXBT',
-        amount: '-0.0539012900',
+        amount: '-0.0512345600',
         balance: '0.0000000000',
       }),
     ]);
     expect(audit.isComplete).toBe(false);
     expect(audit.unpairedOperations).toHaveLength(1);
     expect(audit.unpairedOperations[0]).toMatchObject({
-      refid: 'TS6JBSQ-MTBTI-4B3RF7',
+      refid: 'TSBBBBB-BBBBB-BBBBB2',
       type: 'spend',
       asset: 'XXBT',
-      amount: '-0.0539012900',
+      amount: '-0.0512345600',
     });
   });
 
@@ -185,8 +185,8 @@ describe('auditKrakenLedger — two-legged operations', () => {
         refid: 'TSXXXXX-XXXXX-XXXXXX',
         type: 'receive',
         asset: 'XETH',
-        amount: '0.0263902500',
-        balance: '0.0263902500',
+        amount: '0.0234567800',
+        balance: '0.0234567800',
       }),
     ]);
     expect(audit.unpairedOperations).toHaveLength(1);
@@ -194,15 +194,15 @@ describe('auditKrakenLedger — two-legged operations', () => {
   });
 
   test('a spot trade with one leg is reported — its quote asset is invisible', () => {
-    // Production T2N4XY-L2QPM-UY7N6R credited 0.15977714 XETH with no
+    // For example, a trade credited 0.15123456 XETH with no
     // quote leg, at a moment ZUSD stood at 0.0044.
     const audit = auditKrakenLedger([
       row('L1', {
-        refid: 'T2N4XY-L2QPM-UY7N6R',
+        refid: 'TCCCCC-CCCCC-CCCCC3',
         type: 'trade',
         asset: 'XETH',
-        amount: '0.1597771400',
-        balance: '1.6463123961',
+        amount: '0.1512345600',
+        balance: '1.6123456789',
       }),
     ]);
     expect(audit.unpairedOperations).toHaveLength(1);
@@ -215,14 +215,14 @@ describe('auditKrakenLedger — two-legged operations', () => {
         refid: 'TT1',
         type: 'trade',
         asset: 'XETH',
-        amount: '0.1597771400',
-        balance: '0.1597771400',
+        amount: '0.1512345600',
+        balance: '0.1512345600',
       }),
       row('L2', {
         refid: 'TT1',
         type: 'trade',
         asset: 'ZUSD',
-        amount: '-501.8400',
+        amount: '-500.2500',
         balance: '0.0044',
       }),
     ]);
@@ -246,7 +246,7 @@ describe('auditKrakenLedger — two-legged operations', () => {
         time: 300,
       }),
       row('L4', {
-        refid: 'FTWSLv3-cMCGvmAuDyx1Nv068cUnkm',
+        refid: 'FTDDDDD-DDDDDDDDDDDDDDDDDDDDDD',
         type: 'transfer',
         subtype: 'spottostaking',
         amount: '-1.0000',
@@ -320,10 +320,10 @@ describe('KrakenProvider coverage claim', () => {
     expect(
       await walk({
         L1: row('L1', {
-          refid: 'TS6JBSQ-MTBTI-4B3RF7',
+          refid: 'TSBBBBB-BBBBB-BBBBB2',
           type: 'spend',
           asset: 'XXBT',
-          amount: '-0.0539012900',
+          amount: '-0.0512345600',
           balance: '0.0000000000',
         }).entry,
       })

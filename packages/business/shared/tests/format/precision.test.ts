@@ -174,10 +174,10 @@ describe('isDustQuantity', () => {
 
 describe('balanceDecimals', () => {
   test('a fiat balance is money', () => {
-    // SC-576. `232.330106461 USD` under a delta of `−10,673.74` is one
+    // SC-576. `234.567891234 USD` under a delta of `−12,110.56` is one
     // movement of one balance described at two precisions.
-    expect(balanceDecimals('232.330106461', 'fiat')).toBe(2);
-    expect(balanceDecimals('10906.066301185', 'fiat')).toBe(2);
+    expect(balanceDecimals('234.567891234', 'fiat')).toBe(2);
+    expect(balanceDecimals('12345.126456789', 'fiat')).toBe(2);
   });
 
   test('a crypto or stock balance is a count', () => {

@@ -81,9 +81,9 @@ describe('ManualEditSupersessionService', () => {
       await t
         .insert(schema.holdingTransactions)
         .values([
-          edit(a, '5600.75'),
-          tx(a, { quantity: '5617.60', occurredAt: new Date('2026-08-28T03:00:00Z') }),
-          tx(a, { kind: 'fee', quantity: '-16.85', occurredAt: new Date('2026-08-28T03:00:00Z') }),
+          edit(a, '5500.25'),
+          tx(a, { quantity: '5515.50', occurredAt: new Date('2026-08-28T03:00:00Z') }),
+          tx(a, { kind: 'fee', quantity: '-15.25', occurredAt: new Date('2026-08-28T03:00:00Z') }),
         ]);
 
       const out = await service().supersede(a.userId, [a.holdingId], t);
@@ -154,13 +154,13 @@ describe('ManualEditSupersessionService', () => {
       await t
         .insert(schema.holdingTransactions)
         .values([
-          edit(a, '5600.75'),
-          tx(a, { quantity: '5617.60', occurredAt: new Date('2026-08-28T03:00:00Z') }),
-          tx(a, { kind: 'fee', quantity: '-16.85', occurredAt: new Date('2026-08-28T03:00:00Z') }),
+          edit(a, '5500.25'),
+          tx(a, { quantity: '5515.50', occurredAt: new Date('2026-08-28T03:00:00Z') }),
+          tx(a, { kind: 'fee', quantity: '-15.25', occurredAt: new Date('2026-08-28T03:00:00Z') }),
         ]);
       // The cache as an ingest leaves it: the edit and the imported rows both counted.
       await Container.get(HoldingCacheWriter).refresh(a.userId, [a.holdingId], t);
-      expect(await cached(t, a.holdingId)).toBe('12201.5');
+      expect(await cached(t, a.holdingId)).toBe('12000.5');
 
       await service().supersede(a.userId, [a.holdingId], t);
 
@@ -169,7 +169,7 @@ describe('ManualEditSupersessionService', () => {
         a.holdingId,
         t
       );
-      expect(engine).toBe('6600.75');
+      expect(engine).toBe('6500.25');
       expect(await cached(t, a.holdingId)).toBe(engine);
     });
   });

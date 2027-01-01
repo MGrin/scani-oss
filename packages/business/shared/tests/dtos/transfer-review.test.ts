@@ -692,7 +692,7 @@ describe('feeShareOf', () => {
   });
 
   test('a whole answer of `fee` is the whole row', () => {
-    expect(feeShareOf(TRANSFER_REVIEW_FEE, null, '-16.85').toString()).toBe('16.85');
+    expect(feeShareOf(TRANSFER_REVIEW_FEE, null, '-15.25').toString()).toBe('15.25');
   });
 
   test('an unanswered row has no fee', () => {

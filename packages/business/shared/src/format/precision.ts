@@ -137,8 +137,8 @@ const MONEY_TOKEN_TYPE_CODES: ReadonlySet<string> = new Set(['fiat']);
 /**
  * The decimals to show a HOLDING BALANCE at, chosen from what the holding is.
  *
- * SC-576 — the balance-review card rendered `10,906.06630119 → 232.33010646
- * USD` directly under a delta of `−10,673.74`, three figures describing one
+ * SC-576 — the balance-review card rendered `12,345.12645679 → 234.56789123
+ * USD` directly under a delta of `−12,110.56`, three figures describing one
  * movement of one USD balance at two different precisions. A reader seeing
  * that concludes one of them is lying, and they are right to.
  *

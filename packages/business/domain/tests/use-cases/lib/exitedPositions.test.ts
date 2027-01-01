@@ -41,7 +41,7 @@ describe('what a wallet review offers beyond current balances (SC-398)', () => {
   });
 
   // The second gate, and it is the one that is easy to leave out. PUNKS is
-  // paid for, 107.59 of it is still in the wallet, it WAS shown at review and
+  // paid for, 100 of it is still in the wallet, it WAS shown at review and
   // the user did not keep it. Re-offering it PRE-TICKED — which is what
   // `initialWalletSelection` does to any row the spam heuristic does not flag
   // — would let a click-through import an answer somebody already gave.
