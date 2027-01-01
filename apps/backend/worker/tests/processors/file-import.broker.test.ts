@@ -202,8 +202,13 @@ describe('FileImportProcessor: a broker export', () => {
     }
   );
 
-  const said = (rows: Awaited<ReturnType<typeof ledgerOf>>) =>
-    rows.map(({ externalId, kind, quantity }) => ({ externalId, kind, quantity }));
+  /** The rows without what differs by account: a dividend's id can hold the ISIN. */
+  const said = (rows: Awaited<ReturnType<typeof ledgerOf>>, isin: string) =>
+    rows.map(({ externalId, kind, quantity }) => ({
+      externalId: externalId.replace(isin, FIXTURE_ISIN),
+      kind,
+      quantity,
+    }));
 
   /** The columns a Trade Republic file was read by as a bank's CSV, before 0.57. */
   const PLAIN = {
@@ -333,7 +338,7 @@ describe('FileImportProcessor: a broker export', () => {
     async ({ csvFor, currency, mapping, cash, shares }) => {
       const fresh = await seed(currency);
       await upload(fresh, await csvFor(fresh.isin));
-      const expected = said(await ledgerOf(fresh.userId));
+      const expected = said(await ledgerOf(fresh.userId), fresh.isin);
       expect(await balancesOf(fresh.accountId)).toEqual({ [currency]: cash, [fresh.isin]: shares });
 
       const owner = await seed(currency);
@@ -346,7 +351,7 @@ describe('FileImportProcessor: a broker export', () => {
       const { warnings } = await upload(owner, `${csv}\n`);
       expect(warnings.filter((warning) => warning.includes('counted twice'))).toEqual([]);
       const after = await ledgerOf(owner.userId);
-      expect(said(after)).toEqual(expected);
+      expect(said(after, owner.isin)).toEqual(expected);
       const kept = new Set(after.map((row) => row.id));
       expect(before.filter((row) => !kept.has(row.id))).toEqual([]);
       expect(await balancesOf(owner.accountId)).toEqual({ [currency]: cash, [owner.isin]: shares });
@@ -398,7 +403,7 @@ describe('FileImportProcessor: a broker export', () => {
         const { id } = await rowOf(quantity);
         expect(
           await Container.get(TransferReviewService).resolve(owner.userId, id, 'internal', {
-            destination: { accountId: savings.id },
+            destination: { accountId: savings.id, holdingId: null },
           })
         ).toEqual({ ok: true });
       }
