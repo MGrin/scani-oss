@@ -15,6 +15,7 @@
 
 import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import { randomUUID } from 'node:crypto';
+import type { DatabaseTransaction } from '@scani/db';
 import { db } from '@scani/db/connection';
 import * as schema from '@scani/db/schema';
 import { counterpartyFromPayload, normalizeCounterparty, undoEntriesFor } from '@scani/shared';
@@ -2692,6 +2693,37 @@ describe('TransferReviewService — reopening an answer that had to create its d
     await answerInto(f, outId, true);
     expect(await balanceIn(f)).toEqual(['230']);
   });
+
+  test.each(['whole', 'divided'] as const)(
+    'of two equal answers given at once, %s, the second is refused and the amount goes in once',
+    async (kind) => {
+      const f = fixture!;
+      const { outId, holdingId } = await undoneBesideAnother(f, `at-once-${kind}`);
+      const destination = { accountId: f.emptyAccountId, holdingId };
+      const results: unknown[] = [];
+      const give = async (tx: DatabaseTransaction) => {
+        results.push(
+          kind === 'whole'
+            ? await service().resolve(f.userId, outId, 'internal', { destination, transaction: tx })
+            : await service().resolveSplit(
+                f.userId,
+                outId,
+                [
+                  { decision: 'internal', quantity: '150', destination },
+                  { decision: 'left_control', quantity: '50' },
+                ],
+                { transaction: tx }
+              )
+        );
+      };
+
+      expect(await raceBehind(give, give)).toBe(true);
+      expect(results).toEqual([{ ok: true }, { ok: false, reason: 'gone' }]);
+      expect(await balanceIn(f)).toEqual([kind === 'whole' ? '230' : '180']);
+      expect(await service().reopen(f.userId, outId)).toBe(true);
+      expect(await balanceIn(f)).toEqual(['30']);
+    }
+  );
 
   test('an undo from a version that noted nothing is answered again as it always was', async () => {
     const f = fixture!;

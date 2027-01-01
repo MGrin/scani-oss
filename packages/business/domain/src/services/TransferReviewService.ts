@@ -853,11 +853,14 @@ export class TransferReviewService {
     }
 
     const run = async (tx: DatabaseTransaction) => {
+      // Locked, so of two answers given at once the second waits, then finds
+      // the withdrawal answered and is refused. `resolveSplit` does the same.
       const [outflow] = await tx
         .select()
         .from(schema.holdingTransactions)
         .where(and(eq(schema.holdingTransactions.id, transactionId), pendingPredicate(userId)))
-        .limit(1);
+        .limit(1)
+        .for('update');
       if (!outflow) return { ok: false, reason: 'gone' } as const;
 
       const refused = await this.refuseOwnWalletDisposal(userId, outflow, [decision]);
@@ -1172,7 +1175,8 @@ export class TransferReviewService {
         .select()
         .from(schema.holdingTransactions)
         .where(and(eq(schema.holdingTransactions.id, transactionId), pendingPredicate(userId)))
-        .limit(1);
+        .limit(1)
+        .for('update');
       if (!outflow) return { ok: false, reason: 'gone' } as const;
 
       const expected = new Decimal(outflow.quantity).abs();
