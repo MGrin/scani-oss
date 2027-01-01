@@ -35,6 +35,8 @@ export interface BalanceRefreshReport {
   missingSymbols?: string[];
   /** Absent because the position left the account, measured at zero. */
   exitedSymbols?: string[];
+  /** The job did nothing: another run still holds the account. */
+  skipped?: boolean;
 }
 
 export interface BalanceRefreshOutcome {
@@ -60,6 +62,15 @@ export function describeBalanceRefresh(
   report: BalanceRefreshReport | null | undefined,
   symbol: string
 ): BalanceRefreshOutcome {
+  // A worker that died mid-refresh leaves its hold on the account, so the run
+  // that replaces it ends as `completed` without having asked anyone.
+  if (report?.skipped) {
+    return {
+      kind: 'unresolved',
+      message: t('v3.holdings.refresh.skipped'),
+      title: t('v3.holdings.refresh.balance'),
+    };
+  }
   const upper = (list: string[] | undefined) => (list ?? []).map((s) => s.toUpperCase());
   const synced = upper(report?.syncedSymbols);
   const missing = upper(report?.missingSymbols);

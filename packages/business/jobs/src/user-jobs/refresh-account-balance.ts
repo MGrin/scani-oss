@@ -17,6 +17,12 @@ export interface RefreshAccountBalanceJob extends UserJobBase {
   holdingId?: string;
   /** The account whose balance should be re-fetched. */
   accountId: string;
+  /**
+   * Set when an app open queued this rather than a person. Such a refresh is
+   * redone by the hourly wallet and exchange syncs, so an upstream timeout on
+   * its last attempt is not dead-lettered (SC-1779).
+   */
+  trigger?: 'app-open';
 }
 
 const refreshAccountBalanceSchema: z.ZodType<RefreshAccountBalanceJob> = z.object({
@@ -24,6 +30,7 @@ const refreshAccountBalanceSchema: z.ZodType<RefreshAccountBalanceJob> = z.objec
   requestId: z.string().min(1),
   holdingId: z.string().min(1).optional(),
   accountId: z.string().min(1),
+  trigger: z.literal('app-open').optional(),
 });
 
 export const REFRESH_ACCOUNT_BALANCE: UserJobDescriptor<RefreshAccountBalanceJob> = {

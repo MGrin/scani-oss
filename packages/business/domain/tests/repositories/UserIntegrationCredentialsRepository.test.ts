@@ -135,3 +135,23 @@ describe('a refused key (SC-1686)', () => {
     });
   });
 });
+
+test('an earlier successful request cannot clear a newer concurrent refusal (SC-1782)', async () => {
+  await withTestDb(async (tx) => {
+    const user = await makeUser(tx);
+    const institution = await makeInstitution(tx);
+    const cred = await makeCredential(tx, { userId: user.id, institutionId: institution.id });
+    const observed = await repo().markSyncRefused(cred.id, 'old', new Date(0), 'rate-limited', tx);
+    if (!observed) throw new Error('Missing fixture');
+    const deadline = new Date(Date.now() + 86_400_000);
+    await repo().markSyncRefused(cred.id, 'new lockout', deadline, 'rate-limited', tx);
+    const cleared = await repo().clearSyncRefusal(cred.id, tx, observed);
+    expect(cleared).toBeUndefined();
+    const current = await repo().findByUserAndInstitution(user.id, institution.id, tx);
+    expect(current?.syncLastError).toBe('new lockout');
+    expect(current?.syncBlockedUntil?.getTime()).toBe(deadline.getTime());
+    expect(current?.syncFailureCount).toBe(2);
+    if (!current) throw new Error('Missing fixture');
+    expect((await repo().clearSyncRefusal(cred.id, tx, current))?.syncFailureCount).toBe(0);
+  });
+});

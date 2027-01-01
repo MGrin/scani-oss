@@ -525,7 +525,7 @@ describe('IbkrProvider — poll exhaustion', () => {
     };
   }
 
-  test.each([['1001'], ['1019']])(
+  test.each([['1001'], ['1004'], ['1019']])(
     'SendRequest still answering %s after the whole budget is retryable, not unrecoverable',
     async (code) => {
       const stub = alwaysFlexError(code, 'Statement could not be generated at this time.');
@@ -540,6 +540,7 @@ describe('IbkrProvider — poll exhaustion', () => {
         // No window: the queue decides when to try again, and `retryAfterMs`
         // would tell the caller not to contact IBKR at all.
         expect(error?.retryAfterMs).toBeUndefined();
+        expect(error?.reportPending).toBe(true);
         expect(error?.message).toBe(
           `IBKR SendRequest still transient after 6 retries (last: code ${code}: Statement could not be generated at this time.)`
         );
@@ -552,7 +553,7 @@ describe('IbkrProvider — poll exhaustion', () => {
     }
   );
 
-  test.each([['1001'], ['1019']])(
+  test.each([['1001'], ['1004'], ['1019']])(
     'GetStatement still answering %s after the whole budget is retryable, not unrecoverable',
     async (code) => {
       const originalFetch = globalThis.fetch;
@@ -585,6 +586,7 @@ describe('IbkrProvider — poll exhaustion', () => {
         expect(error).toBeInstanceOf(ProviderError);
         expect(error?.kind).toBe('retryable');
         expect(error?.retryAfterMs).toBeUndefined();
+        expect(error?.reportPending).toBe(true);
         expect(error?.message).toBe(
           `IBKR report still generating after 24 retries (last: code ${code}: Statement generation in progress)`
         );
@@ -617,4 +619,42 @@ describe('IbkrProvider — poll exhaustion', () => {
       stub.restore();
     }
   });
+});
+
+describe('IbkrProvider — incomplete statements (SC-1786)', () => {
+  test.each(['SendRequest', 'GetStatement'])(
+    '%s recovers from 1004 within the existing budget',
+    async (stage) => {
+      const originalFetch = globalThis.fetch;
+      let refused = false;
+      let calls = 0;
+      globalThis.fetch = (async (input: string | URL | Request) => {
+        calls++;
+        const url = String(input instanceof Request ? input.url : input);
+        if (!refused && url.includes(stage)) {
+          refused = true;
+          return new Response(
+            '<FlexStatementResponse><Status>Fail</Status><ErrorCode>1004</ErrorCode><ErrorMessage>Statement is incomplete at this time.</ErrorMessage></FlexStatementResponse>'
+          );
+        }
+        if (url.includes('SendRequest'))
+          return new Response(
+            '<FlexStatementResponse><Status>Success</Status><ReferenceCode>REF1</ReferenceCode></FlexStatementResponse>'
+          );
+        return new Response(
+          '<FlexQueryResponse><CashReportCurrency currency="USD" endingCash="25" /></FlexQueryResponse>'
+        );
+      }) as typeof fetch;
+      try {
+        const balances = await new IbkrProvider(passthroughLimiter(), noSleep).fetchBalances(
+          ctx as never
+        );
+        expect(balances.find((b) => b.tokenIdentity.symbol === 'USD')?.balance).toBe('25');
+        expect(refused).toBe(true);
+        expect(calls).toBe(3);
+      } finally {
+        globalThis.fetch = originalFetch;
+      }
+    }
+  );
 });

@@ -1007,6 +1007,7 @@
       "refresh": {
         "balance": "Actualizando el saldo",
         "balanceFailed": "La tarea de actualización ha fallado",
+        "skipped": "No se ha actualizado nada: una actualización anterior de esta cuenta no ha terminado. Inténtalo de nuevo en diez minutos.",
         "manyBalances_many": "{{count}} saldos actualizados en esta cuenta",
         "manyBalances_one": "{{count}} saldo actualizado en esta cuenta",
         "manyBalances_other": "{{count}} saldos actualizados en esta cuenta",

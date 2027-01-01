@@ -71,15 +71,13 @@ export async function fetchWithTimeout(
     try {
       let timer: ReturnType<typeof setTimeout> | undefined;
       const timeoutPromise = new Promise<Response>((_, reject) => {
-        timer = setTimeout(
-          () =>
-            reject(
-              new Error(
-                `Request timeout after ${timeoutMs}ms (attempt ${attempt + 1}/${maxRetries + 1})`
-              )
-            ),
-          timeoutMs
-        );
+        timer = setTimeout(() => {
+          const timedOut = new Error(
+            `Request timeout after ${timeoutMs}ms (attempt ${attempt + 1}/${maxRetries + 1})`
+          );
+          timedOut.name = REQUEST_TIMEOUT_ERROR;
+          reject(timedOut);
+        }, timeoutMs);
       });
       const fetchPromise = fetch(url, init);
 
@@ -128,6 +126,13 @@ export async function fetchWithTimeout(
 
   throw lastError || new Error(`Max retries (${maxRetries}) exceeded for URL: ${safeUrl}`);
 }
+
+/**
+ * The name of the error a request that never answered fails with. Kept when
+ * the URL is added, so a caller can tell an upstream that did not answer from
+ * one that answered badly (SC-1779).
+ */
+export const REQUEST_TIMEOUT_ERROR = 'RequestTimeoutError';
 
 function shouldRetry(response: Response): boolean {
   if (response.status === 429) return true;

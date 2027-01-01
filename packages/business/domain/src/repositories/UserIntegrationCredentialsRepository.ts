@@ -328,7 +328,8 @@ export class UserIntegrationCredentialsRepository extends BaseRepository<
    */
   async clearSyncRefusal(
     id: string,
-    transaction?: DatabaseTransaction
+    transaction?: DatabaseTransaction,
+    observed?: Pick<UserIntegrationCredentials, 'syncFailureCount' | 'updatedAt'>
   ): Promise<UserIntegrationCredentials | undefined> {
     const database = this.getDb(transaction);
     const results = await database
@@ -344,6 +345,13 @@ export class UserIntegrationCredentialsRepository extends BaseRepository<
       .where(
         and(
           eq(schema.userIntegrationCredentials.id, id),
+          // A success that started earlier must not erase another request's refusal.
+          observed
+            ? eq(schema.userIntegrationCredentials.syncFailureCount, observed.syncFailureCount)
+            : undefined,
+          observed
+            ? eq(schema.userIntegrationCredentials.updatedAt, observed.updatedAt)
+            : undefined,
           or(
             isNotNull(schema.userIntegrationCredentials.syncBlockedUntil),
             isNotNull(schema.userIntegrationCredentials.syncLastError),

@@ -1024,6 +1024,7 @@
         "priceFailed": "Proses penyegaran harga gagal",
         "balance": "Menyegarkan saldo",
         "balanceFailed": "Proses penyegaran gagal",
+        "skipped": "Tidak ada yang disegarkan: penyegaran akun ini sebelumnya belum selesai. Coba lagi dalam sepuluh menit.",
         "partialTitle": "Penyegaran saldo — sebagian",
         "partial_other": "{{symbol}} tidak dikembalikan oleh penyedia — {{count}} saldo Anda yang lain berhasil disegarkan. Coba lagi sebentar lagi, atau impor ulang akunnya jika ini terus terjadi.",
         "exited": "{{symbol}} sudah keluar dari dompet ini — rantainya menyatakan 0, jadi saldo di layar sekarang 0.",

@@ -226,9 +226,12 @@ export class IntegrationCredentialsService extends BaseService {
   }
 
   /** A scheduled sync succeeded — stop the row claiming a refusal. */
-  async clearSyncRefusal(id: string): Promise<void> {
+  async clearSyncRefusal(
+    id: string,
+    observed: Pick<UserIntegrationCredentials, 'syncFailureCount' | 'updatedAt'>
+  ): Promise<void> {
     try {
-      await this.credentialsRepository.clearSyncRefusal(id);
+      await this.credentialsRepository.clearSyncRefusal(id, undefined, observed);
     } catch (error) {
       throw this.handleError(error, 'clearSyncRefusal');
     }

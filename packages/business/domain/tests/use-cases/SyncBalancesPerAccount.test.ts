@@ -293,6 +293,7 @@ async function refresh(
   let fetched = 0;
   stubInstitutionCode('zz-refresh');
   Container.set(IntegrationCredentialsService, {
+    getCredentials: async () => null,
     getDecryptedCredentials: async (userId: string, institutionId: string) => {
       const credentials = schema.userIntegrationCredentials;
       const [active] = await getDb()

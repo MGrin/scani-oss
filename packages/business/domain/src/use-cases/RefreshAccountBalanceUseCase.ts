@@ -1,8 +1,9 @@
 import { db, STATEMENT_TIMEOUT_MS, withTransaction } from '@scani/db';
-import type { FeedInput } from '@scani/db/schema';
+import type { FeedInput, UserIntegrationCredentials } from '@scani/db/schema';
 import * as schema from '@scani/db/schema';
 import { createComponentLogger } from '@scani/logging';
 import type { BalanceProvider } from '@scani/providers/core/capabilities';
+import { ProviderError } from '@scani/providers/core/errors';
 import { ProviderRegistry } from '@scani/providers/core/registry';
 import type { HoldingSnapshot, ProviderContext } from '@scani/providers/core/types';
 import { and, eq } from 'drizzle-orm';
@@ -33,6 +34,8 @@ import type { TransactionImportResult } from '../services/transactions/Transacti
 import { ledgerSourceOf } from '../services/transactions/transaction-source';
 import { IntegrationCredentialsService } from '../services/users/IntegrationCredentialsService';
 import { WalletDiscoveryService } from '../services/users/WalletDiscoveryService';
+
+import { syncRefusalKind } from './sync-refusal-kind';
 
 const logger = createComponentLogger('use-case:refresh-account-balance');
 
@@ -140,6 +143,7 @@ export class RefreshAccountBalanceUseCase {
       resolveCredentials: NonNullable<ProviderContext['resolveCredentials']>;
     };
     const source = feed.kind;
+    let credential: UserIntegrationCredentials | null = null;
 
     if (source === 'wallet') {
       // Wallet-backed account: provider gets the public chain address.
@@ -163,6 +167,23 @@ export class RefreshAccountBalanceUseCase {
       // Exchange/brokerage account: pull decrypted credentials by
       // (userId, institutionId). If the user revoked or expired their
       // creds, surface an error to the UI rather than silently no-op.
+      credential = await this.credentialsService.getCredentials(input.userId, institutionId);
+      if (credential?.syncRefusalKind === 'auth-failed') {
+        throw new ProviderError(
+          'Reconnect this integration before refreshing.',
+          'auth-failed',
+          institutionCode
+        );
+      }
+      const remaining = (credential?.syncBlockedUntil?.getTime() ?? 0) - Date.now();
+      if (remaining > 0) {
+        throw new ProviderError(
+          'The provider cooldown has not expired.',
+          'rate-limited',
+          institutionCode,
+          { retryAfterMs: remaining }
+        );
+      }
       const decryptedCredentials = await this.credentialsService.getDecryptedCredentials(
         input.userId,
         institutionId
@@ -190,7 +211,13 @@ export class RefreshAccountBalanceUseCase {
     }
 
     // External fetch happens outside the DB transaction below.
-    const snapshots = await provider.fetchBalances(ctx);
+    let snapshots: HoldingSnapshot[];
+    try {
+      snapshots = await provider.fetchBalances(ctx);
+    } catch (error) {
+      if (credential) await this.recordRefusal(credential, error);
+      throw error;
+    }
 
     // If the provider returned ZERO snapshots, treat it as a transient
     // failure rather than "user moved everything out." Without this
@@ -275,6 +302,10 @@ export class RefreshAccountBalanceUseCase {
       accountId: account.id,
       source: ledgerSourceOf(await this.institutionNameOf(institutionId), meta),
     });
+
+    if (credential && ledgerRead.kind === 'failed') {
+      await this.recordRefusal(credential, ledgerRead.error);
+    }
 
     const { result, ingested } = await withTransaction(
       async (tx) => ({
@@ -376,6 +407,19 @@ export class RefreshAccountBalanceUseCase {
       },
       'Refresh-balance complete'
     );
+    if (
+      credential &&
+      ledgerRead.kind !== 'failed' &&
+      (credential.syncBlockedUntil || credential.syncLastError || credential.syncFailureCount > 0)
+    ) {
+      await this.credentialsService.clearSyncRefusal(credential.id, credential).catch(() => {
+        logger.warn(
+          { accountId: account.id },
+          'Could not clear provider refusal after successful refresh'
+        );
+      });
+    }
+
     return {
       accountId: account.id,
       source,
@@ -396,6 +440,24 @@ export class RefreshAccountBalanceUseCase {
    * hourly unattended sync since SC-872 — one implementation, because the
    * whole point is a distinction that must not collapse in either caller.
    */
+  private async recordRefusal(
+    credential: UserIntegrationCredentials,
+    error: unknown
+  ): Promise<void> {
+    const now = new Date();
+    const retryAfterMs = error instanceof ProviderError ? error.retryAfterMs : undefined;
+    await this.credentialsService
+      .recordSyncRefusal(
+        credential.id,
+        error instanceof Error ? error.message : String(error),
+        retryAfterMs ? new Date(now.getTime() + retryAfterMs) : null,
+        syncRefusalKind(error, credential, now)
+      )
+      .catch(() => {
+        logger.warn({ credentialId: credential.id }, 'Could not record provider refusal');
+      });
+  }
+
   private async probeExitedPositions(args: {
     provider: Pick<BalanceProvider, 'probePositions'>;
     ctx: Parameters<NonNullable<BalanceProvider['probePositions']>>[0];

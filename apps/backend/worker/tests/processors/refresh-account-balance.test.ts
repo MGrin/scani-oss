@@ -14,8 +14,10 @@ import { PortfolioValueCache } from '@scani/domain/services';
 import { restoreContainerAfterAll } from '@scani/domain/test-helpers';
 import { ReconcilePaymentsUseCase } from '@scani/domain/use-cases';
 import type { RefreshAccountBalanceJob } from '@scani/jobs';
+import { ProviderError, REQUEST_TIMEOUT_ERROR } from '@scani/providers/core';
 import {
   BullMqEnqueueService,
+  jobDeathReason,
   PostgresResourceLock,
   type ProcessorContext,
   QueueClient,
@@ -100,6 +102,92 @@ describe('RefreshAccountBalanceProcessor error classification', () => {
 });
 
 /**
+ * SC-1779. An app open refreshes every account, and the hourly sync reads each
+ * of them again. So an app-open refresh that times out upstream on its last
+ * attempt ends user-facing, with a warning, and is not dead-lettered. A
+ * user's own click still is.
+ */
+describe('an upstream timeout on an app-open refresh (SC-1779)', () => {
+  function timeout(): Error {
+    const err = new Error(
+      'Request timeout after 8000ms (attempt 3/3) - URL: https://api.etherscan.io/v2/api (attempt 3/3)'
+    );
+    err.name = REQUEST_TIMEOUT_ERROR;
+    return err;
+  }
+
+  async function failureAt(
+    data: RefreshAccountBalanceJob,
+    attemptsMade: number,
+    error: unknown = timeout()
+  ): Promise<unknown> {
+    Container.set(PostgresResourceLock, {
+      acquire: async () => ({ ok: true, release: async () => undefined }),
+    } as unknown as PostgresResourceLock);
+    Container.set(RefreshAccountBalanceUseCase, {
+      execute: async () => {
+        throw error;
+      },
+    } as unknown as RefreshAccountBalanceUseCase);
+    const ctx = {
+      job: { id: 'job-1', attemptsMade, opts: { attempts: 2 } },
+    } as unknown as ProcessorContext;
+    try {
+      await new (class extends RefreshAccountBalanceProcessor {
+        run() {
+          return this.handle(data, ctx);
+        }
+      })().run();
+    } catch (err) {
+      return err;
+    }
+    throw new Error('expected the processor to throw');
+  }
+
+  const APP_OPEN: RefreshAccountBalanceJob = {
+    userId: 'user-1',
+    requestId: 'req-1',
+    accountId: 'acct-1',
+    trigger: 'app-open',
+  };
+
+  test('on its last attempt it ends user-facing, so it is not dead-lettered', async () => {
+    const err = await failureAt(APP_OPEN, 1);
+    expect(err).toBeInstanceOf(UnrecoverableError);
+    expect(userFacingMessage(err)).toContain('hourly sync');
+    expect(jobDeathReason(err, true)).toBe('source_unavailable');
+  });
+
+  test('an earlier attempt keeps the timeout, so the job is still retried', async () => {
+    const err = await failureAt(APP_OPEN, 0);
+    expect(err).not.toBeInstanceOf(UnrecoverableError);
+    expect((err as Error).name).toBe(REQUEST_TIMEOUT_ERROR);
+  });
+
+  test("CONTROL: a user's own click that times out is still dead-lettered", async () => {
+    const err = await failureAt({ ...APP_OPEN, trigger: undefined, holdingId: 'holding-1' }, 1);
+    expect(err).not.toBeInstanceOf(UnrecoverableError);
+  });
+
+  test.each([['app-open' as const], [undefined]])(
+    'a report still being built on the last attempt reads as try later (trigger %s)',
+    async (trigger) => {
+      const pending = new ProviderError('generating', 'retryable', 'ibkr', { reportPending: true });
+      const err = await failureAt({ ...APP_OPEN, trigger }, 1, pending);
+      expect(err).toBeInstanceOf(UnrecoverableError);
+      expect(jobDeathReason(err, true)).toBe('source_unavailable');
+      expect(userFacingMessage(err)).toContain('balances are unchanged');
+      expect(await failureAt({ ...APP_OPEN, trigger }, 0, pending)).toBe(pending);
+    }
+  );
+
+  test('CONTROL: another failure on an app-open refresh is still dead-lettered', async () => {
+    const err = await failureAt(APP_OPEN, 1, new Error('HTTP 500: upstream broke'));
+    expect(err).not.toBeInstanceOf(UnrecoverableError);
+  });
+});
+
+/**
  * SC-1665. A refresh that read the ledger with the balance and wrote rows is
  * followed exactly as an import that wrote them: the chart rebuild is queued
  * and the bills those rows pay are matched.
@@ -163,5 +251,25 @@ describe('a refresh whose ledger read wrote rows', () => {
     await run();
     expect(queued).toEqual([]);
     expect(reconciled).toEqual([]);
+  });
+});
+
+describe('RefreshAccountBalanceProcessor — provider refusal (SC-1782)', () => {
+  test('a cooldown stops queue retries and tells the user to wait', async () => {
+    const err = await failureOf(
+      new ProviderError('locked', 'rate-limited', 'ibkr', { retryAfterMs: 86_400_000 })
+    );
+    expect(err).toBeInstanceOf(UnrecoverableError);
+    expect(userFacingMessage(err)).toContain('wait');
+    expect(released).toBe(1);
+  });
+  test('a rejected key stops retries and asks for reconnection', async () => {
+    const err = await failureOf(new ProviderError('key refused', 'auth-failed', 'ibkr'));
+    expect(err).toBeInstanceOf(UnrecoverableError);
+    expect(userFacingMessage(err)).toContain('reconnect');
+  });
+  test('a transient provider failure remains retryable', async () => {
+    const error = new ProviderError('generating', 'retryable', 'ibkr');
+    expect(await failureOf(error)).toBe(error);
   });
 });
