@@ -17,9 +17,12 @@ interface FakeRequest {
   mode: string;
 }
 
-type FetchStub = (request: FakeRequest, init?: RequestInit) => Promise<Response>;
+type FetchStub = (request: FakeRequest | string, init?: RequestInit) => Promise<Response>;
 
 interface Harness {
+  install: () => Promise<unknown>;
+  /** Ends every wait the worker has started. */
+  runTimers: () => void;
   dispatchFetch: (request: FakeRequest) => Promise<Response> | undefined;
   setFetch: (stub: FetchStub) => void;
   cache: Map<string, Response>;
@@ -42,6 +45,7 @@ function loadServiceWorker(): Harness {
   const cachePutFailure: { value: Error | null } = { value: null };
   const cacheMatchFailure: { value: Error | null } = { value: null };
   const posted: unknown[] = [];
+  const timers: (() => void)[] = [];
 
   let fetchStub: FetchStub = async () => {
     throw new TypeError('Load failed');
@@ -57,6 +61,9 @@ function loadServiceWorker(): Harness {
         async put(request: FakeRequest | string, response: Response) {
           if (cachePutFailure.value) throw cachePutFailure.value;
           cache.set(keyOf(request), response);
+        },
+        async addAll(paths: string[]) {
+          for (const path of paths) cache.set(path, await fetchStub(path));
         },
       };
     },
@@ -90,22 +97,36 @@ function loadServiceWorker(): Harness {
     'Response',
     'URL',
     'console',
+    'setTimeout',
     SW_SOURCE
   );
   factory(
     self,
     cacheStorage,
     self.clients,
-    (request: FakeRequest, init?: RequestInit) => fetchStub(request, init),
+    (request: FakeRequest | string, init?: RequestInit) => fetchStub(request, init),
     Response,
     URL,
-    console
+    console,
+    (run: () => void) => timers.push(run)
   );
 
   const onFetch = listeners.get('fetch');
   if (!onFetch) throw new Error('sw.js registered no fetch listener');
 
   return {
+    async install() {
+      let installed: Promise<unknown> | undefined;
+      listeners.get('install')?.({
+        waitUntil(value: Promise<unknown>) {
+          installed = value;
+        },
+      });
+      return installed;
+    },
+    runTimers() {
+      for (const run of timers.splice(0)) run();
+    },
     dispatchFetch(request) {
       let responded: Promise<Response> | undefined;
       onFetch({
@@ -405,5 +426,77 @@ describe('cross-origin subresources', () => {
       makeRequest('https://app.scani.xyz/icons/apple-touch-icon.png', { destination: 'image' })
     ) as Promise<Response>);
     expect(response).toBeDefined();
+  });
+});
+
+/**
+ * `sw.js` is the same file in most releases, so an installed app keeps its
+ * worker and that worker's precache. What it stored for boot-recovery.js must
+ * not decide what the page gets.
+ */
+describe('/boot-recovery.js in an installed app', () => {
+  const script = (body: string) =>
+    new Response(body, { headers: { 'content-type': 'application/javascript' } });
+  const shell = () =>
+    new Response('<!doctype html>', { headers: { 'content-type': 'text/html; charset=utf-8' } });
+  const load = () =>
+    sw.dispatchFetch(
+      makeRequest('https://app.scani.xyz/boot-recovery.js', { destination: 'script' })
+    ) as Promise<Response>;
+  const offline: FetchStub = async () => {
+    throw new TypeError('Load failed');
+  };
+
+  test('the first load after a release gets the new file, past the HTTP cache', async () => {
+    sw.setFetch(async () => script('old'));
+    await sw.install();
+
+    sw.setFetch(async (_request, init) => script(init?.cache === 'reload' ? 'new' : 'old'));
+    expect(await (await load()).text()).toBe('new');
+
+    sw.setFetch(offline);
+    expect(await (await load()).text()).toBe('new');
+  });
+
+  test('the SPA shell is not stored when the worker installs on the old release', async () => {
+    sw.setFetch(async () => shell());
+    await sw.install();
+    expect(sw.cache.has('/')).toBe(true);
+    expect(sw.cache.has('/boot-recovery.js')).toBe(false);
+
+    sw.setFetch(async () => script('new'));
+    expect(await (await load()).text()).toBe('new');
+  });
+
+  test('a shell that an earlier worker stored is not served, also offline', async () => {
+    sw.cache.set('/boot-recovery.js', shell());
+    sw.setFetch(offline);
+    expect((await load()).type).toBe('error');
+  });
+
+  test('the stored script serves while the host answers with the shell or an error', async () => {
+    for (const answer of [shell, () => new Response('', { status: 503 })]) {
+      sw.cache.set('/boot-recovery.js', script('stored'));
+      sw.setFetch(async () => answer());
+      expect(await (await load()).text()).toBe('stored');
+    }
+  });
+
+  test('a network that does not answer holds the page only for the set time', async () => {
+    sw.cache.set('/boot-recovery.js', script('stored'));
+    sw.setFetch(() => new Promise(() => {}));
+    const response = load();
+    await Bun.sleep(0);
+    sw.runTimers();
+    expect(await (await response).text()).toBe('stored');
+  });
+
+  test('a worker still installs when the file cannot be fetched', async () => {
+    sw.setFetch(async (request) => {
+      if (request === '/boot-recovery.js') throw new TypeError('Load failed');
+      return shell();
+    });
+    await sw.install();
+    expect(sw.cache.has('/')).toBe(true);
   });
 });

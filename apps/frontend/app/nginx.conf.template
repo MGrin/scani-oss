@@ -75,6 +75,20 @@ server {
         try_files $uri =404;
     }
 
+    # No hash in these names, so the year-long rule for `.js` below would pin
+    # one release's copy in the browser. Same rule as `public/_headers`.
+    location = /boot-recovery.js {
+        include /etc/nginx/conf.d/security-headers.inc;
+        add_header Cache-Control "no-cache, no-store, must-revalidate";
+        try_files $uri =404;
+    }
+
+    location = /sw.js {
+        include /etc/nginx/conf.d/security-headers.inc;
+        add_header Cache-Control "no-cache, no-store, must-revalidate";
+        try_files $uri =404;
+    }
+
     # SPA history routing — any path that doesn't match a real file
     # falls back to index.html so React Router takes over.
     location / {
