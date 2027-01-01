@@ -1,6 +1,7 @@
 import type { Decimal } from '@scani/shared';
 import type { ParsedTransaction, TradedSecurity } from '../types';
 import {
+  amountNotAdded,
   type BrokerRows,
   type BrokerTable,
   eachRow,
@@ -136,6 +137,7 @@ export function parseTradeRepublic(table: BrokerTable): BrokerRows {
   const plain = new TypeTally();
   const unread = new TypeTally();
   const costless = new TypeTally();
+  const valued = new TypeTally();
   const ids = uniqueIds();
   const seen = new Set<string>();
 
@@ -204,7 +206,10 @@ export function parseTradeRepublic(table: BrokerTable): BrokerRows {
       return;
     }
     const arrives = shares.isPositive();
-    const pays = amount !== null && !amount.isZero();
+    const stated = amount !== null && !amount.isZero();
+    // Money in beside delivered shares may only be what they are worth.
+    const onlyValued = category === 'DELIVERY' && stated && amount.isPositive();
+    const pays = stated && !onlyValued;
     const bothWays = pays && amount.isPositive() !== arrives;
     if (isTrade && pays && !bothWays) {
       unread.add(`${category} ${type}`);
@@ -228,7 +233,8 @@ export function parseTradeRepublic(table: BrokerTable): BrokerRows {
       ...(bothWays && fee?.isNegative() ? { fee: { amount: fee.abs().toFixed(), currency } } : {}),
       raw: row,
     });
-    if (!bothWays) costless.add(type);
+    if (onlyValued) valued.add(type);
+    else if (!bothWays) costless.add(type);
     if (pays && !bothWays) cash(':cash', amount, amount.isNegative() ? 'fee' : 'reward');
     // Ingest writes the fee of a trade that has a payment; any other fee is a row here.
     if (fee && !(bothWays && fee.isNegative())) {
@@ -240,7 +246,8 @@ export function parseTradeRepublic(table: BrokerTable): BrokerRows {
   result.warnings.push(
     ...plain.warnings(importedAsPlainCash),
     ...unread.warnings(notImported),
-    ...costless.warnings(sharesWithoutCost)
+    ...costless.warnings(sharesWithoutCost),
+    ...valued.warnings(amountNotAdded)
   );
   return result;
 }

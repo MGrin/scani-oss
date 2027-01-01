@@ -271,6 +271,33 @@ describe('FileImportProcessor: a broker export', () => {
     description: 'To my savings',
   };
 
+  test.each([
+    { type: 'TRANSFER_IN', moved: '4', shares: '14' },
+    { type: 'TRANSFER_OUT', moved: '-4', shares: '6' },
+  ])(
+    'an amount beside delivered shares adds no cash, and the import says so: $type',
+    async (row) => {
+      const owner = await seed('EUR');
+      const csv = await tradeRepublic(owner.isin, [
+        DEPOSIT,
+        BUY,
+        { category: 'DELIVERY', type: row.type, shares: row.moved, amount: '200.00' },
+      ]);
+      const held = { EUR: '799', [owner.isin]: row.shares };
+      for (const file of [csv, `${csv}\n`]) {
+        const { warnings } = await upload(owner, file);
+        expect(await balancesOf(owner.accountId)).toEqual(held);
+        expect(warnings).toContainEqual(
+          expect.stringMatching(new RegExp(`'${row.type}' .* not added to your cash`))
+        );
+      }
+      const ledger = await ledgerOf(owner.userId);
+      expect(ledger.filter((entry) => entry.externalId.startsWith('trade-republic:row-2'))).toEqual(
+        [expect.objectContaining({ externalId: 'trade-republic:row-2', quantity: row.moved })]
+      );
+    }
+  );
+
   const REREAD: Array<{
     what: string;
     csvFor: (isin: string) => Promise<string>;

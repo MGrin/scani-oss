@@ -102,10 +102,16 @@ describe('Trade Republic', () => {
     expect(result.warnings).toEqual([expect.stringContaining("'SPLIT' moved shares")]);
   });
 
-  const move = async (type: string, shares: string, amount: string, fee = '') => {
+  const move = async (
+    type: string,
+    shares: string,
+    amount: string,
+    fee = '',
+    category = 'CORPORATE_ACTION'
+  ) => {
     const [header] = (await fixture('trade-republic.csv')).split('\n');
     return parse(
-      `${header}\n"2026-06-01T00:00:00Z","2026-06-01","DEFAULT","CORPORATE_ACTION","${type}","STOCK","Example Corp","XX0000000019","${shares}","","${amount}","${fee}","","EUR","","","","${type}","m-1","","","",""`
+      `${header}\n"2026-06-01T00:00:00Z","2026-06-01","DEFAULT","${category}","${type}","STOCK","Example Corp","XX0000000019","${shares}","","${amount}","${fee}","","EUR","","","","${type}","m-1","","","",""`
     );
   };
 
@@ -126,6 +132,29 @@ describe('Trade Republic', () => {
       ['trade-republic:m-1:charge', 'fee', -1],
     ]);
     expect(result.warnings).toEqual([expect.stringContaining("'SPINOFF' moved shares")]);
+  });
+
+  test.each([
+    { type: 'TRANSFER_IN', shares: '10.00', kind: 'transfer_in' },
+    { type: 'TRANSFER_OUT', shares: '-10.00', kind: 'transfer_out' },
+  ])('an amount beside delivered shares is not taken for money: $type', async (row) => {
+    const result = await move(row.type, row.shares, '200.00', '-1.00', 'DELIVERY');
+    expect(result.trades).toMatchObject([{ kind: row.kind, quantity: String(Number(row.shares)) }]);
+    expect(result.trades?.[0]?.cash).toBeUndefined();
+    expect(totals(result)).toEqual({ EUR: '-1', XX0000000019: String(Number(row.shares)) });
+    expect(result.warnings).toEqual([
+      expect.stringMatching(
+        new RegExp(`'${row.type}' .* not added to your cash.* Check your cash against the broker`)
+      ),
+    ]);
+  });
+
+  test('shares delivered against a payment are still bought for it', async () => {
+    const result = await move('TRANSFER_IN', '10.00', '-200.00', '', 'DELIVERY');
+    expect(result.trades).toMatchObject([
+      { kind: 'buy', quantity: '10', cash: { amount: '-200', currency: 'EUR' } },
+    ]);
+    expect(result.warnings).toEqual([]);
   });
 });
 
