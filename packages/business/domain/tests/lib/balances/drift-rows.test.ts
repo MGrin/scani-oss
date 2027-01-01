@@ -119,29 +119,29 @@ describe('an unexplained balance change becomes rows that follow the engine (SC-
   test('a holding with no ledger opens as money in just before its first reading, ahead of any gap', () => {
     const rows = rowsOf({
       readings: [
-        ['2026-05-01T09:00:00Z', '41648.49'],
-        ['2026-05-01T21:00:00Z', '22379.37'],
+        ['2026-05-01T09:00:00Z', '40000.75'],
+        ['2026-05-01T21:00:00Z', '15000.14'],
       ],
     });
     expect(shape(rows)).toEqual([
-      [DRIFT_IN_KIND, '41648.49', '2026-05-01T08:59:59.999Z'],
-      [DRIFT_OUT_KIND, '-19269.12', '2026-05-01T21:00:00.000Z'],
+      [DRIFT_IN_KIND, '40000.75', '2026-05-01T08:59:59.999Z'],
+      [DRIFT_OUT_KIND, '-25000.61', '2026-05-01T21:00:00.000Z'],
     ]);
     expect(new Set(rows.map((r) => r.id)).size).toBe(2);
   });
 
   test('a ledger that starts later than the money still opens with what it leaves unexplained', () => {
-    // Edge Capital after the owner's withdrawal answer: the ledger's one row
-    // is after the first reading, so the 41,749.85 it opened with is still
+    // An account after its owner's withdrawal answer: the ledger's one row
+    // is after the first reading, so the 40,000.25 it opened with is still
     // nobody's transaction.
     const rows = rowsOf({
       readings: [
-        ['2026-05-17T15:07:54Z', '41749.85'],
-        ['2026-07-27T23:47:01Z', '22174.58'],
+        ['2026-05-17T15:07:54Z', '40000.25'],
+        ['2026-07-27T23:47:01Z', '15000.14'],
       ],
-      ledger: [['2026-07-27T23:47:01Z', '-19575.27']],
+      ledger: [['2026-07-27T23:47:01Z', '-25000.11']],
     });
-    expect(rows.map((r) => [r.kind, r.quantity])).toEqual([[DRIFT_IN_KIND, '41749.85']]);
+    expect(rows.map((r) => [r.kind, r.quantity])).toEqual([[DRIFT_IN_KIND, '40000.25']]);
   });
 
   test("the opening is never booked before the first record's own day", () => {

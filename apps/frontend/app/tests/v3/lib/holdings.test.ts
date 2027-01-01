@@ -866,7 +866,7 @@ describe('amount as a decimal string', () => {
     expect(
       compareHoldings(
         holding({ amount: '12500' }),
-        holding({ amount: '143.59' }),
+        holding({ amount: '140.50' }),
         'amount',
         'asc',
         'USD'

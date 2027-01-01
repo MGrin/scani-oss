@@ -1198,15 +1198,15 @@ describe('UpdateHoldingUseCase — one edit, one question (SC-606)', () => {
       await useCase().execute(
         holding.id,
         {
-          // 4,000 -> 3,748.67. The owner states what LEFT their account,
+          // 4,000 -> 3,748.75. The owner states what LEFT their account,
           // which is the only figure their statement shows.
-          balance: '3748.67',
+          balance: '3748.75',
           editCause: 'flow',
           editOccurredAt: backdatedBeforeLastObservation(),
           editOutflow: {
             decision: 'internal',
             destination: { accountId: other.id, holdingId: destination.id },
-            feeQuantity: '1.33',
+            feeQuantity: '1.25',
           },
         },
         user.id,
@@ -1222,10 +1222,10 @@ describe('UpdateHoldingUseCase — one edit, one question (SC-606)', () => {
         .from(schema.holdings)
         .where(eq(schema.holdings.id, holding.id));
 
-      // THE assertion. 500 + 250.00, not 500 + 251.33. Against the one-amount
-      // model this reads 751.33 — the overstatement the owner had to undo.
+      // THE assertion. 500 + 250.00, not 500 + 251.25. Against the one-amount
+      // model this reads 751.25 — the overstatement the owner had to undo.
       expect(arrived?.balance).toBe('750');
-      expect(left?.balance).toBe('3748.67');
+      expect(left?.balance).toBe('3748.75');
 
       const sourceLedger = await ledgerFor(tx, holding.id);
       const withdrawal = sourceLedger.find((row) => row.kind === 'withdraw');
@@ -1235,7 +1235,7 @@ describe('UpdateHoldingUseCase — one edit, one question (SC-606)', () => {
       // Two rows on the source, and the split between them is what makes the
       // fee sayable at all.
       expect(withdrawal?.quantity).toBe('-250');
-      expect(fee?.quantity).toBe('-1.33');
+      expect(fee?.quantity).toBe('-1.25');
       expect(arrival?.quantity).toBe('250');
 
       // The invariant this design cannot survive losing: what the rows sum to
@@ -1243,9 +1243,9 @@ describe('UpdateHoldingUseCase — one edit, one question (SC-606)', () => {
       // computes `holdings.balance - sum(real txs)` and synthesizes an
       // `opening_balance` for the difference, so a fee row added BESIDE a
       // full-amount withdrawal — rather than carved out of it — would
-      // manufacture a phantom 1.33 opening on this holding.
+      // manufacture a phantom 1.25 opening on this holding.
       const summed = sourceLedger.reduce((total, row) => total.add(row.quantity), new Decimal(0));
-      expect(summed.toString()).toBe('-251.33');
+      expect(summed.toString()).toBe('-251.25');
 
       // The fee is not a leg of the transfer and must never be linked as one:
       // `CostBasisService`'s inflow branch hands the FIRST `transfer_in` every
@@ -1291,13 +1291,13 @@ describe('UpdateHoldingUseCase — one edit, one question (SC-606)', () => {
         useCase().execute(
           holding.id,
           {
-            balance: '3748.67',
+            balance: '3748.75',
             editCause: 'flow',
             editOccurredAt: backdatedBeforeLastObservation(),
             editOutflow: {
               decision: 'internal',
               destination: { accountId: other.id, holdingId: destination.id },
-              feeQuantity: '251.33',
+              feeQuantity: '251.25',
             },
           },
           user.id,

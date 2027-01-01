@@ -586,7 +586,7 @@ export class BalanceGapService {
   /**
    * Does the next interval on this holding take the drift straight back?
    *
-   * Checked in both directions, so the +172.85 and the −172.85 both leave the
+   * Checked in both directions, so the +150.25 and the −150.25 both leave the
    * queue. Suppressing only the second would leave the first sitting at the
    * top of the list as the largest thing in it, which is the failure the rule
    * exists to prevent rather than half of it.

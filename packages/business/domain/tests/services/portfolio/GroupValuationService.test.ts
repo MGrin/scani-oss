@@ -126,8 +126,8 @@ describe('GroupValuationService.valueByGroup', () => {
     const holdings = [
       holding('h1', 'acc', 'AAPL', '232.7765'),
       holding('h2', 'acc', 'EUR', '250'),
-      // Airwallex USD, created 2026-06-28, in `g1` by its account's rule.
-      holding('h-new', 'acc', 'USD', '6218.75'),
+      // Created after the account joined, in `g1` by its account's rule.
+      holding('h-new', 'acc', 'USD', '6000.50'),
     ];
     const service = makeService(['g1', 'g2'], membership);
 
@@ -142,7 +142,7 @@ describe('GroupValuationService.valueByGroup', () => {
     // Stated absolutely as well, so the pairing cannot pass by both sides being
     // wrong in the same direction: the pre-existing total plus what the account
     // rule pulls in.
-    expect(groups.map((entry) => entry.total.value)).toEqual(['53024.05', '250']);
+    expect(groups.map((entry) => entry.total.value)).toEqual(['52805.8', '250']);
     expect(ungrouped.value).toBe('0');
   });
 

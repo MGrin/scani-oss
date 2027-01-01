@@ -266,13 +266,13 @@ describe('the transfer fee', () => {
   const transfer = {
     holdingId: 'kraken-btc',
     direction: 'transfer' as const,
-    amount: '251.33',
+    amount: '251.25',
     destination: 'transfer' as const,
   };
 
   test('what arrives is what left minus the fee', () => {
-    expect(movementFeeArrival({ ...transfer, fee: '1.33' })).toBe('250');
-    expect(movementBlockerKeys({ ...transfer, fee: '1.33' })).toEqual([]);
+    expect(movementFeeArrival({ ...transfer, fee: '1.25' })).toBe('250');
+    expect(movementBlockerKeys({ ...transfer, fee: '1.25' })).toEqual([]);
   });
 
   test('no fee stated is not a fee of zero — there is no arrival figure to show', () => {
@@ -291,13 +291,13 @@ describe('the transfer fee', () => {
    * leaves nothing to transfer.
    */
   test('a fee that is not smaller than the movement blocks the submit', () => {
-    expect(movementBlockerKeys({ ...transfer, fee: '251.33' })).toEqual([
+    expect(movementBlockerKeys({ ...transfer, fee: '251.25' })).toEqual([
       'v3.holdings.movement.blocker.fee',
     ]);
     expect(movementBlockerKeys({ ...transfer, fee: '300' })).toEqual([
       'v3.holdings.movement.blocker.fee',
     ]);
-    expect(movementFeeArrival({ ...transfer, fee: '251.33' })).toBeNull();
+    expect(movementFeeArrival({ ...transfer, fee: '251.25' })).toBeNull();
   });
 
   /**
@@ -321,9 +321,9 @@ describe('the transfer fee', () => {
 
   /** An unparseable amount has no arrival to compute, and must not throw. */
   test('a fee against an amount that is not a number is refused, not thrown on', () => {
-    expect(movementFeeArrival({ ...transfer, amount: '', fee: '1.33' })).toBeNull();
-    expect(movementFeeArrival({ ...transfer, amount: 'abc', fee: '1.33' })).toBeNull();
-    expect(movementFeeArrival({ ...transfer, amount: '251.33', fee: 'abc' })).toBeNull();
+    expect(movementFeeArrival({ ...transfer, amount: '', fee: '1.25' })).toBeNull();
+    expect(movementFeeArrival({ ...transfer, amount: 'abc', fee: '1.25' })).toBeNull();
+    expect(movementFeeArrival({ ...transfer, amount: '251.25', fee: 'abc' })).toBeNull();
   });
 });
 

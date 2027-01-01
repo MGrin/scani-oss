@@ -507,7 +507,7 @@ When genuinely unsure, pick the most likely type and lower "confidence".
 Extract EVERY balance line — be exhaustive:
   • Include named savings pockets, vaults, "pots", "spaces", goals and
     sub-accounts, not only rows that show an explicit ticker. A line like
-    "Savings  $7,040.50" is a holding.
+    "Savings  $7,000.50" is a holding.
   • Each distinct balance line is its OWN holding, even when several lines
     share the same currency. Never merge, deduplicate, or skip a balance
     because that currency already appeared in another row.

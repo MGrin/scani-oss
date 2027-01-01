@@ -241,7 +241,7 @@ describe('CreateHoldingsWithDependenciesUseCase', () => {
       });
 
       const result = await useCase().execute(
-        { accountId: account.id, holdings: [{ tokenId: usd.id, balance: '6217.15' }] },
+        { accountId: account.id, holdings: [{ tokenId: usd.id, balance: '6000.50' }] },
         user,
         tx
       );

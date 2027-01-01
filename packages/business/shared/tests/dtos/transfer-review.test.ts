@@ -306,9 +306,9 @@ describe('manualOutflowAnswerSchema — the fee (SC-857)', () => {
     const parsed = manualOutflowAnswerSchema.parse({
       decision: 'internal',
       destination: DESTINATION,
-      feeQuantity: '1.33',
+      feeQuantity: '1.25',
     });
-    expect(parsed.feeQuantity).toBe('1.33');
+    expect(parsed.feeQuantity).toBe('1.25');
   });
 
   test('no fee at all is the common answer and stays valid', () => {
@@ -339,7 +339,7 @@ describe('manualOutflowAnswerSchema — the fee (SC-857)', () => {
       // Neither has a second leg for a fee to be the difference between.
       // Refused, because dropping it silently leaves the owner believing they
       // recorded a charge.
-      expect(manualOutflowAnswerSchema.safeParse({ decision, feeQuantity: '1.33' }).success).toBe(
+      expect(manualOutflowAnswerSchema.safeParse({ decision, feeQuantity: '1.25' }).success).toBe(
         false
       );
     });
@@ -350,17 +350,17 @@ describe('feeFitsMovement', () => {
   test('is strict, not merely no-larger', () => {
     // A fee equal to the whole movement leaves nothing to transfer, and a
     // declared transfer of zero is not a transfer.
-    expect(feeFitsMovement('1.33', '251.33')).toBe(true);
-    expect(feeFitsMovement('251.33', '251.33')).toBe(false);
-    expect(feeFitsMovement('251.34', '251.33')).toBe(false);
+    expect(feeFitsMovement('1.25', '251.25')).toBe(true);
+    expect(feeFitsMovement('251.25', '251.25')).toBe(false);
+    expect(feeFitsMovement('251.26', '251.25')).toBe(false);
   });
 
   test('reads the movement as a magnitude, so a stored outflow works unchanged', () => {
     // Outflow quantities are stored negative and the fee is unsigned — the
     // same asymmetry `splitSumMatches` handles, and the reason the sign is
     // taken off here rather than at each caller.
-    expect(feeFitsMovement('1.33', '-251.33')).toBe(true);
-    expect(feeFitsMovement('300', '-251.33')).toBe(false);
+    expect(feeFitsMovement('1.25', '-251.25')).toBe(true);
+    expect(feeFitsMovement('300', '-251.25')).toBe(false);
   });
 
   test('compares in Decimal, not in floats', () => {

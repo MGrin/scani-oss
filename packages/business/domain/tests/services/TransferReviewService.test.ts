@@ -4902,10 +4902,10 @@ describe('TransferReviewService — reopening a transfer the OWNER declared (SC-
 
   test('a declared transfer that stated a fee gives all three rows back (SC-857)', async () => {
     // The undo has to be the exact inverse of the declaration, and a
-    // declaration that named a fee wrote THREE rows: a 250 withdrawal, a 1.33
+    // declaration that named a fee wrote THREE rows: a 250 withdrawal, a 1.25
     // fee, and a 250 arrival. Leaving the fee behind would strand a charge
     // explaining nothing against a source anchor restored as though it had
-    // never been paid — the ledger and the balance disagreeing by 1.33, which
+    // never been paid — the ledger and the balance disagreeing by 1.25, which
     // is the shape `OpeningBalanceReconciliationService` turns into a phantom
     // opening.
     const f = fixture!;
@@ -4915,13 +4915,13 @@ describe('TransferReviewService — reopening a transfer the OWNER declared (SC-
     await Container.get(UpdateHoldingUseCase).execute(
       f.outHoldingId,
       {
-        balance: '3748.67',
+        balance: '3748.75',
         editCause: 'flow',
         editOccurredAt: anchor(),
         editOutflow: {
           decision: 'internal',
           destination: { accountId: f.inAccountId, holdingId: f.inHoldingId },
-          feeQuantity: '1.33',
+          feeQuantity: '1.25',
         },
       },
       f.userId
@@ -4939,7 +4939,7 @@ describe('TransferReviewService — reopening a transfer the OWNER declared (SC-
     expect(await service().reopen(f.userId, outflowId ?? '')).toBe(true);
 
     expect(await ledgerRows(f)).toHaveLength(0);
-    // The whole 251.33 back, fee included — not 250.
+    // The whole 251.25 back, fee included — not 250.
     expect(await balance(f.outHoldingId)).toBe('4000');
     expect(await balance(f.inHoldingId)).toBe('500');
   });

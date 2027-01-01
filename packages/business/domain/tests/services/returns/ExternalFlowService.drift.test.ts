@@ -61,12 +61,12 @@ const total = (flows: { baseAmount: string }[]) =>
 describe('ExternalFlowService — an unexplained balance change (SC-1470)', () => {
   test('an unanswered fall is money out, and a holding with no ledger arrived as money in', async () => {
     const series = await makeService([
-      reading('2026-03-02T10:00:00Z', '41648.49'),
-      reading('2026-05-02T10:00:00Z', '22379.37'),
+      reading('2026-03-02T10:00:00Z', '40000.75'),
+      reading('2026-05-02T10:00:00Z', '15000.14'),
     ]).forHoldings(SCOPE, USD, FROM, TO);
-    expect(total(series.flows)).toBe('22379.37');
+    expect(total(series.flows)).toBe('15000.14');
     expect(series.flows.filter((f) => f.kind === 'drift_in').length).toBe(1);
-    expect(total(series.flows.filter((f) => f.kind === 'drift_out'))).toBe('-19269.12');
+    expect(total(series.flows.filter((f) => f.kind === 'drift_out'))).toBe('-25000.61');
   });
 
   test('"unknown" is still money in or out', async () => {

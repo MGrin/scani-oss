@@ -164,12 +164,12 @@ async function afterAnAnchor(): Promise<Date> {
 describe('a refresh writes the balance and its ledger together (SC-1665)', () => {
   test('the rows that explain a balance land with it, and the gap reads zero', async () => {
     const owner = await seedAccount();
-    await refresh(owner, '406.98', null);
+    await refresh(owner, '400.50', null);
     const paidOut = await afterAnAnchor();
-    const result = await refresh(owner, '320.52', () => [usdEvent('ftx-out', '-86.46', paidOut)]);
+    const result = await refresh(owner, '320.25', () => [usdEvent('ftx-out', '-80.25', paidOut)]);
 
     expect(result.ledger?.transactions).toBe(1);
-    expect(await balanceOf(owner.accountId)).toBe('320.52');
+    expect(await balanceOf(owner.accountId)).toBe('320.25');
     // The ledger already moved the engine to the new balance, so the refresh
     // sees no change to observe: there is no interval left to ask about.
     expect(await unexplained(owner.userId)).toEqual([]);
@@ -177,23 +177,23 @@ describe('a refresh writes the balance and its ledger together (SC-1665)', () =>
 
   test('a row posted between the two reads counts once, never twice (Q-1)', async () => {
     const owner = await seedAccount();
-    await refresh(owner, '406.98', null);
+    await refresh(owner, '400.50', null);
     const paidOut = await afterAnAnchor();
     let late: Date | undefined;
     // The ledger is read AFTER the balance, so this deposit is dated after the
     // balance anchor that does not yet include it.
-    await refresh(owner, '320.52', () => {
+    await refresh(owner, '320.25', () => {
       late = new Date();
-      return [usdEvent('ftx-out', '-86.46', paidOut), usdEvent('ftx-late', '100', late)];
+      return [usdEvent('ftx-out', '-80.25', paidOut), usdEvent('ftx-late', '100', late)];
     });
     await afterAnAnchor();
     // The next hour's balance includes the deposit, and its overlap re-reads both rows.
-    await refresh(owner, '420.52', () => [
-      usdEvent('ftx-out', '-86.46', paidOut),
+    await refresh(owner, '420.25', () => [
+      usdEvent('ftx-out', '-80.25', paidOut),
       usdEvent('ftx-late', '100', late ?? new Date()),
     ]);
 
-    expect(await balanceOf(owner.accountId)).toBe('420.52');
+    expect(await balanceOf(owner.accountId)).toBe('420.25');
     expect(await unexplained(owner.userId)).toEqual([]);
     const rows = await db
       .select({ id: schema.holdingTransactions.id })
@@ -210,8 +210,8 @@ describe('a refresh writes the balance and its ledger together (SC-1665)', () =>
 
   test('control: with no ledger read, the same balance leaves the gap open', async () => {
     const owner = await seedAccount();
-    await refresh(owner, '406.98', null);
-    await refresh(owner, '320.52', null);
-    expect(await unexplained(owner.userId)).toEqual(['-86.46']);
+    await refresh(owner, '400.50', null);
+    await refresh(owner, '320.25', null);
+    expect(await unexplained(owner.userId)).toEqual(['-80.25']);
   });
 });
