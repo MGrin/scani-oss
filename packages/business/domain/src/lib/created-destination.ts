@@ -78,6 +78,13 @@ const MOVED_ANCHOR_KEY = 'movedDestinationAnchor';
  *  whole so a reopen can put it back exactly as the person wrote it. */
 const ADOPTED_EDIT_KEY = 'adoptedBalanceEdit';
 
+/**
+ * On a balance observation: a transfer's arrival, or taking one back, moved the
+ * balance, and no person typed it. One written before this mark existed is told
+ * by its arrival row, which the same transaction wrote.
+ */
+export const MOVED_BY_TRANSFER = { movedBy: 'transfer' } as const;
+
 export type CreatedDestination = 'created' | 'reused' | 'unrecorded';
 
 export type MovedDestinationAnchor = 'moved' | 'not_moved' | 'unrecorded';

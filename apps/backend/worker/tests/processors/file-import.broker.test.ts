@@ -25,6 +25,7 @@ import {
   makeUser,
   restoreContainerAfterAll,
 } from '@scani/domain/test-helpers';
+import { UpdateHoldingUseCase } from '@scani/domain/use-cases';
 import type { FileImportJob } from '@scani/jobs';
 import { BullMqEnqueueService, type ProcessorContext, userFacingMessage } from '@scani/queue';
 import { RedisRealtimeUpdatesService } from '@scani/realtime';
@@ -378,12 +379,14 @@ describe('FileImportProcessor: a broker export', () => {
   });
 
   describe('where the old reading had been told where the money went', () => {
-    async function readAsPlainCash() {
+    const SECOND_BUY = { ...BUY, shares: '5.00', amount: '-300.00', fee: '' };
+
+    async function readAsPlainCash(rows = [DEPOSIT, PAID_OUT, BUY]) {
       const owner = await seed('EUR');
       const savings = await getDb().transaction((tx) =>
         makeAccount(tx, { userId: owner.userId, institutionId: owner.institutionId })
       );
-      const csv = await tradeRepublic(owner.isin, [DEPOSIT, PAID_OUT, BUY]);
+      const csv = await tradeRepublic(owner.isin, rows);
       await upload(owner, csv, PLAIN);
       const rowOf = async (quantity: string) => {
         const rows = await getDb()
@@ -394,34 +397,139 @@ describe('FileImportProcessor: a broker export', () => {
         if (!row) throw new Error(`no row of ${quantity}`);
         return row;
       };
-      return { owner, savings, csv, rowOf };
-    }
-
-    test('a payment for shares takes its arrival back, and a real transfer keeps its own', async () => {
-      const { owner, savings, csv, rowOf } = await readAsPlainCash();
-      for (const quantity of ['-30', '-200']) {
+      const toSavings = async (quantity: string) => {
         const { id } = await rowOf(quantity);
         expect(
           await Container.get(TransferReviewService).resolve(owner.userId, id, 'internal', {
             destination: { accountId: savings.id, holdingId: null },
           })
         ).toEqual({ ok: true });
+      };
+      return { owner, savings, csv, rowOf, toSavings };
+    }
+
+    test.each([
+      { order: ['-30', '-200'], opened: 'the real transfer' },
+      { order: ['-200', '-30'], opened: 'the payment' },
+    ])(
+      'a payment for shares takes its arrival back and a real transfer keeps its own, when $opened opened the holding',
+      async ({ order }) => {
+        const { owner, savings, csv, rowOf, toSavings } = await readAsPlainCash();
+        for (const quantity of order) await toSavings(quantity);
+        expect(await balancesOf(savings.id)).toEqual({ EUR: '230' });
+
+        const { warnings } = await upload(owner, `${csv}\n`);
+        expect(warnings).toEqual([
+          expect.stringMatching(/^1 answer or rule .* was taken off again/),
+        ]);
+        expect(warnings[0]).toContain(`"${savings.name}"`);
+        expect(await balancesOf(savings.id)).toEqual({ EUR: '30' });
+        expect(await balancesOf(owner.accountId)).toEqual({ EUR: '769', [owner.isin]: '10' });
+        expect(await rowOf('-30')).toMatchObject({ transferReview: 'internal' });
+        expect(await rowOf('-200')).toMatchObject({
+          kind: 'settle_out',
+          transferReview: null,
+          transferGroupId: null,
+        });
       }
-      expect(await balancesOf(savings.id)).toEqual({ EUR: '230' });
+    );
+
+    test('two payments answered into one new account leave nothing in it', async () => {
+      const { owner, savings, csv, toSavings } = await readAsPlainCash([DEPOSIT, BUY, SECOND_BUY]);
+      for (const quantity of ['-200', '-300']) await toSavings(quantity);
+      expect(await balancesOf(savings.id)).toEqual({ EUR: '500' });
+
+      const { warnings } = await upload(owner, `${csv}\n`);
+      expect(warnings).toEqual([expect.stringMatching(/^2 answers or rules /)]);
+      expect(await balancesOf(savings.id)).toEqual({ EUR: '0' });
+    });
+
+    test('a balance typed after the answer stays, and the import says so', async () => {
+      const { owner, savings, csv, toSavings } = await readAsPlainCash();
+      for (const quantity of ['-30', '-200']) await toSavings(quantity);
+      const [held] = await getDb()
+        .select({ id: schema.holdings.id })
+        .from(schema.holdings)
+        .where(eq(schema.holdings.accountId, savings.id));
+      if (!held) throw new Error('the answers opened no holding');
+      await Container.get(UpdateHoldingUseCase).execute(held.id, { balance: '30' }, owner.userId);
+
+      const { warnings } = await upload(owner, `${csv}\n`);
+      expect(await balancesOf(savings.id)).toEqual({ EUR: '30' });
+      expect(warnings).toEqual([
+        expect.stringMatching(/^1 answer or rule .*took them back\.$/),
+        expect.stringContaining(`The balance in "${savings.name}" may still hold`),
+      ]);
+    });
+
+    test('shares once stored as moved out, and answered so, come back when they were sold', async () => {
+      const owner = await seed('EUR');
+      const savings = await getDb().transaction((tx) =>
+        makeAccount(tx, { userId: owner.userId, institutionId: owner.institutionId })
+      );
+      const redeemed = { category: 'CORPORATE_ACTION', type: 'REDEMPTION' };
+      const csv = await tradeRepublic(owner.isin, [
+        DEPOSIT,
+        BUY,
+        { ...redeemed, shares: '-4.00', amount: '300.00' },
+      ]);
+      await upload(owner, csv);
+      // As 0.57.0 to 0.58.1 stored it: shares that left, and no money for them.
+      const t = schema.holdingTransactions;
+      const key = and(eq(t.userId, owner.userId), eq(t.externalId, 'trade-republic:row-2'));
+      await getDb()
+        .delete(t)
+        .where(and(eq(t.userId, owner.userId), eq(t.externalId, 'trade-republic:row-2:settle')));
+      const [row] = await getDb()
+        .update(t)
+        .set({
+          kind: 'transfer_out',
+          ledgerKind: 'transfer_out',
+          groupId: null,
+          counterTokenId: null,
+          counterQuantity: null,
+        })
+        .where(key)
+        .returning({ id: t.id });
+      if (!row) throw new Error('the redemption was not stored');
+      expect(
+        await Container.get(TransferReviewService).resolve(owner.userId, row.id, 'internal', {
+          destination: { accountId: savings.id, holdingId: null },
+        })
+      ).toEqual({ ok: true });
+      expect(await balancesOf(savings.id)).toEqual({ [owner.isin]: '4' });
 
       await upload(owner, `${csv}\n`);
-      expect(await balancesOf(savings.id)).toEqual({ EUR: '30' });
-      expect(await balancesOf(owner.accountId)).toEqual({ EUR: '769', [owner.isin]: '10' });
-      expect(await rowOf('-30')).toMatchObject({ transferReview: 'internal' });
-      expect(await rowOf('-200')).toMatchObject({
-        kind: 'settle_out',
+      expect(await balancesOf(savings.id)).toEqual({});
+      expect(await balancesOf(owner.accountId)).toEqual({ EUR: '1099', [owner.isin]: '6' });
+      const [after] = await getDb().select().from(t).where(key);
+      expect(after).toMatchObject({
+        kind: 'sell',
         transferReview: null,
         transferGroupId: null,
+        ledgerKind: 'trade_leg',
       });
     });
 
-    test('the arrival a feed rule wrote goes, with the holding it opened', async () => {
-      const { owner, savings, csv, rowOf } = await readAsPlainCash();
+    test.each([
+      {
+        payments: 'one payment',
+        rows: [DEPOSIT, BUY],
+        added: '200',
+        left: {},
+        cash: '799',
+        shares: '10',
+      },
+      {
+        payments: 'two payments',
+        rows: [DEPOSIT, BUY, SECOND_BUY],
+        added: '500',
+        left: { EUR: '0' },
+        cash: '499',
+        shares: '15',
+      },
+    ])('what a feed rule added for $payments goes', async ({ rows, added, left, cash, shares }) => {
+      const { owner, savings, csv, rowOf } = await readAsPlainCash(rows);
       const { inputId, counterparty } = await rowOf('-200');
       if (!inputId || !counterparty) throw new Error('the row has no input or no counterparty');
       await getDb().insert(schema.feedMatchRules).values({
@@ -433,11 +541,11 @@ describe('FileImportProcessor: a broker export', () => {
         createdBy: 'person',
       });
       await upload(owner, `${csv}\n`, PLAIN);
-      expect(await balancesOf(savings.id)).toEqual({ EUR: '200' });
+      expect(await balancesOf(savings.id)).toEqual({ EUR: added });
 
       await upload(owner, `${csv}\n\n`);
-      expect(await balancesOf(savings.id)).toEqual({});
-      expect(await balancesOf(owner.accountId)).toEqual({ EUR: '769', [owner.isin]: '10' });
+      expect(await balancesOf(savings.id)).toEqual(left);
+      expect(await balancesOf(owner.accountId)).toEqual({ EUR: cash, [owner.isin]: shares });
     });
 
     test('the label a feed rule gave the payment does not stay on it', async () => {

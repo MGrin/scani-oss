@@ -58,6 +58,7 @@ import type { HoldingKind } from '../engine/types';
 import { movedBalance } from '../lib/balances/moved-balance';
 import {
   arrivalMetadata,
+  MOVED_BY_TRANSFER,
   readAdoptedBalanceEdit,
   readCreatedDestination,
   readMovedDestinationAnchor,
@@ -103,10 +104,36 @@ import { HoldingTransactionRepository } from '../repositories/HoldingTransaction
 import { UpdateHoldingUseCase } from '../use-cases/UpdateHoldingUseCase';
 import { BalanceSyncOwnershipService } from './accounts/BalanceSyncOwnershipService';
 import { HoldingCacheWriter } from './feeds/HoldingCacheWriter';
+import { holdingKindOf } from './holdings/balance-sync-sources';
+import { HOLDING_OPEN_OBSERVATION_SOURCE } from './holdings/HoldingService';
 import { manualEditFeeExternalId } from './holdings/ManualBalanceEditService';
 import { PriceReader, type PriceSeries } from './pricing/PriceReader';
 import { TransferDestinationOpener } from './TransferDestinationOpener';
 import { adoptTypedDeposit, anchorIsUnobserved, MIRROR_LEG_SOURCE } from './transfer-arrival';
+
+/** What taking back an answer, or a feed rule's arrival, did to other accounts. */
+export interface TakenBack {
+  /** The instants the ledger changed at. */
+  changedAt: Date[];
+  /**
+   * Each account whose balance lost the arrival's amount again, or kept it:
+   * `left` is a balance nothing says how to take it out of, such as one a
+   * person typed after the arrival.
+   */
+  accounts: Array<{ name: string; balance: 'lowered' | 'left' }>;
+}
+
+/**
+ * What an undo does with a moved balance a person typed over since. A reopen
+ * (`move`) takes the amount off, since answering again adds it back; an import
+ * (`leave`) leaves what was typed and warns, since no answer follows it.
+ */
+type TypedBalance = 'move' | 'leave';
+
+const together = (parts: readonly TakenBack[]): TakenBack => ({
+  changedAt: parts.flatMap((part) => part.changedAt),
+  accounts: parts.flatMap((part) => part.accounts),
+});
 
 /**
  * Why an answer was refused, in terms the API can turn into the right status.
@@ -1215,7 +1242,7 @@ export class TransferReviewService {
     const parsed = transferReviewSplitSchema.safeParse(split);
     if (!parsed.success || !splitSumMatches(parsed.data, outflow.quantity)) return false;
 
-    await this.withdrawArrivals(tx, userId, transactionId, holdingId);
+    await this.withdrawArrivals(tx, userId, transactionId, { holdingId });
     if (opts.claim) {
       const claimed = await tx
         .update(t)
@@ -2081,9 +2108,10 @@ export class TransferReviewService {
     tx: DatabaseTransaction,
     userId: string,
     transactionId: string,
-    attribution: AnswerAttribution | null
-  ): Promise<Date[]> {
-    const changedAt = await this.withdrawArrivals(tx, userId, transactionId);
+    attribution: AnswerAttribution | null,
+    typed: TypedBalance = 'move'
+  ): Promise<TakenBack> {
+    const taken = await this.withdrawArrivals(tx, userId, transactionId, { typed });
 
     await tx
       .update(schema.holdingTransactions)
@@ -2100,7 +2128,7 @@ export class TransferReviewService {
         updatedAt: sql`now()`,
       })
       .where(eq(schema.holdingTransactions.id, transactionId));
-    return changedAt;
+    return taken;
   }
 
   /**
@@ -2108,13 +2136,13 @@ export class TransferReviewService {
    * taken for, such as a trade's payment: takes back every answer and link
    * about where its money went, and what they wrote into other accounts, the
    * arrival of a feed's rule included. The row the money was linked to goes
-   * back to the queue. Returns the instants the ledger changed at.
+   * back to the queue. `answers` counts the answers and rule arrivals taken back.
    */
   async withdrawForNewReading(
     tx: DatabaseTransaction,
     userId: string,
     row: { id: string; externalId: string; inputId: string | null }
-  ): Promise<Date[]> {
+  ): Promise<TakenBack & { answers: number }> {
     const t = schema.holdingTransactions;
     const facts = {
       id: t.id,
@@ -2127,7 +2155,7 @@ export class TransferReviewService {
       .from(t)
       .where(and(eq(t.id, row.id), eq(t.userId, userId)))
       .limit(1);
-    if (!own) return [];
+    if (!own) return { ...together([]), answers: 0 };
     const groupId = own.transferGroupId;
     const partners = groupId
       ? await tx
@@ -2136,24 +2164,32 @@ export class TransferReviewService {
           .where(and(eq(t.userId, userId), eq(t.transferGroupId, groupId), ne(t.id, own.id)))
       : [];
 
-    const changedAt = partners.map((partner) => partner.occurredAt);
+    const taken: TakenBack[] = [];
     for (const leg of [own, ...partners]) {
       if (leg.transferReview === null) continue;
-      changedAt.push(
-        ...(await this.clearAnswer(tx, userId, leg.id, leg.id === own.id ? null : 'repair'))
-      );
+      const attribution = leg.id === own.id ? null : 'repair';
+      taken.push(await this.clearAnswer(tx, userId, leg.id, attribution, 'leave'));
     }
     if (row.inputId) {
-      changedAt.push(
-        ...(await this.withdrawArrivalRows(tx, userId, [
+      const ruled = await this.withdrawArrivalRows(
+        tx,
+        userId,
+        [
           eq(t.source, MIRROR_LEG_SOURCE),
           eq(t.inputId, row.inputId),
           eq(t.externalId, `${row.externalId}:mirror`),
-        ]))
+        ],
+        'leave'
       );
+      if (ruled.changedAt.length > 0) taken.push(ruled);
     }
     if (groupId) await this.ledger.releaseTransferGroup(userId, groupId, tx);
-    return changedAt;
+    const { changedAt, accounts } = together(taken);
+    return {
+      changedAt: [...partners.map((partner) => partner.occurredAt), ...changedAt],
+      accounts,
+      answers: taken.length,
+    };
   }
 
   /**
@@ -2165,30 +2201,123 @@ export class TransferReviewService {
     tx: DatabaseTransaction,
     userId: string,
     transactionId: string,
-    holdingId?: string
-  ): Promise<Date[]> {
-    return await this.withdrawArrivalRows(tx, userId, [
-      eq(schema.holdingTransactions.source, TRANSFER_REVIEW_CREATED_SOURCE),
-      eq(schema.holdingTransactions.externalId, transactionId),
-      ...(holdingId ? [eq(schema.holdingTransactions.holdingId, holdingId)] : []),
-    ]);
+    { holdingId, typed = 'move' }: { holdingId?: string; typed?: TypedBalance } = {}
+  ): Promise<TakenBack> {
+    return await this.withdrawArrivalRows(
+      tx,
+      userId,
+      [
+        eq(schema.holdingTransactions.source, TRANSFER_REVIEW_CREATED_SOURCE),
+        eq(schema.holdingTransactions.externalId, transactionId),
+        ...(holdingId ? [eq(schema.holdingTransactions.holdingId, holdingId)] : []),
+      ],
+      typed
+    );
+  }
+
+  /**
+   * What the undo of these arrivals has to know of their holdings, read before
+   * they are deleted and with the holdings locked, so a balance typed at the
+   * same moment is seen. An arrival and the observation its writer recorded
+   * share one transaction and so one `created_at`, compared in SQL because a
+   * `Date` drops its microseconds. Each such observation is marked here, for
+   * once its arrival is gone nothing else says that no person typed it.
+   */
+  private async arrivalFacts(
+    tx: DatabaseTransaction,
+    userId: string,
+    arrivals: ReadonlyArray<{ id: string; holdingId: string }>
+  ): Promise<
+    Map<string, { account: string; kind: HoldingKind; opening: string | null; typedSince: boolean }>
+  > {
+    if (arrivals.length === 0) return new Map();
+    await this.holdings.lockInIdOrder(
+      userId,
+      arrivals.map((arrival) => arrival.holdingId),
+      new Set(),
+      tx
+    );
+    const ids = sql.join(
+      arrivals.map((arrival) => sql`${arrival.id}::uuid`),
+      sql`, `
+    );
+    const rows = (await tx.execute(sql`
+      SELECT a.id, acc.name AS account, h.kind, h.source,
+        (SELECT o.balance FROM holding_balance_observations o
+          WHERE o.holding_id = a.holding_id
+            AND o.created_at = a.created_at
+            AND o.source = ${HOLDING_OPEN_OBSERVATION_SOURCE}
+          LIMIT 1) AS opening,
+        EXISTS (SELECT 1 FROM holding_balance_observations o
+          WHERE o.holding_id = a.holding_id
+            AND o.created_at > a.created_at
+            AND o.source_metadata->>'movedBy' IS DISTINCT FROM ${MOVED_BY_TRANSFER.movedBy}
+            AND NOT EXISTS (SELECT 1 FROM holding_transactions m
+              WHERE m.holding_id = o.holding_id
+                AND m.created_at = o.created_at
+                AND m.source_metadata ? 'movedDestinationAnchor')) AS typed_since
+      FROM holding_transactions a
+      JOIN holdings h ON h.id = a.holding_id
+      JOIN accounts acc ON acc.id = h.account_id
+      WHERE a.id IN (${ids}) AND a.user_id = ${userId}
+    `)) as unknown as Array<{
+      id: string;
+      account: string;
+      kind: HoldingKind | null;
+      source: string;
+      opening: string | null;
+      typed_since: boolean;
+    }>;
+    await tx.execute(sql`
+      UPDATE holding_balance_observations o
+      SET source_metadata = o.source_metadata || jsonb_build_object('movedBy', ${MOVED_BY_TRANSFER.movedBy}::text)
+      FROM holding_transactions a
+      WHERE a.id IN (${ids}) AND a.user_id = ${userId}
+        AND o.holding_id = a.holding_id
+        AND o.created_at = a.created_at
+        AND o.source <> ${HOLDING_OPEN_OBSERVATION_SOURCE}
+    `);
+    return new Map(
+      rows.map((row) => [
+        row.id,
+        {
+          account: row.account,
+          kind: holdingKindOf(row),
+          opening: row.opening,
+          typedSince: row.typed_since,
+        },
+      ])
+    );
   }
 
   /**
    * Delete the arrivals `which` names, of an answer or of a feed's rule, and
    * undo what each one did to its holding: the holding it opened, the anchor
    * it moved, the balance edit it adopted. Both writers record those on the
-   * arrival alike (`arrivalMetadata`). Returns the instants the ledger changed at.
+   * arrival alike (`arrivalMetadata`).
    */
   private async withdrawArrivalRows(
     tx: DatabaseTransaction,
     userId: string,
-    which: readonly [SQL, ...SQL[]]
-  ): Promise<Date[]> {
+    which: readonly [SQL, ...SQL[]],
+    typed: TypedBalance
+  ): Promise<TakenBack> {
+    const facts = await this.arrivalFacts(
+      tx,
+      userId,
+      await tx
+        .select({
+          id: schema.holdingTransactions.id,
+          holdingId: schema.holdingTransactions.holdingId,
+        })
+        .from(schema.holdingTransactions)
+        .where(and(eq(schema.holdingTransactions.userId, userId), ...which))
+    );
     const removed = await tx
       .delete(schema.holdingTransactions)
       .where(and(eq(schema.holdingTransactions.userId, userId), ...which))
       .returning({
+        id: schema.holdingTransactions.id,
         holdingId: schema.holdingTransactions.holdingId,
         occurredAt: schema.holdingTransactions.occurredAt,
         quantity: schema.holdingTransactions.quantity,
@@ -2212,14 +2341,18 @@ export class TransferReviewService {
     //
     // The arrival is already gone by this point, so it does not count itself.
     const changedAt = removed.map((row) => row.occurredAt);
+    const accounts: TakenBack['accounts'] = [];
     const survivors: string[] = [];
     const putBackHoldings: string[] = [];
     const restore: { holdingId: string; quantity: string }[] = [];
     for (const row of removed) {
-      if (
-        readCreatedDestination(row.sourceMetadata) === 'created' &&
-        (await holdingIsUntouched(tx, userId, row.holdingId))
-      ) {
+      const fact = facts.get(row.id);
+      const tell = (balance: 'lowered' | 'left') => {
+        if (fact) accounts.push({ name: fact.account, balance });
+      };
+      const created = readCreatedDestination(row.sourceMetadata) === 'created';
+      if (created && (await holdingIsUntouched(tx, userId, row.holdingId))) {
+        tell('lowered');
         await tx
           .delete(schema.holdings)
           .where(and(eq(schema.holdings.id, row.holdingId), eq(schema.holdings.userId, userId)));
@@ -2239,7 +2372,21 @@ export class TransferReviewService {
       // SC-856 — both would be a guess about somebody's money, and both are
       // already correct with no anchor to put back.
       if (readMovedDestinationAnchor(row.sourceMetadata) === 'moved') {
-        restore.push({ holdingId: row.holdingId, quantity: row.quantity });
+        if (typed === 'leave' && fact?.typedSince) tell('left');
+        else {
+          restore.push({ holdingId: row.holdingId, quantity: row.quantity });
+          tell('lowered');
+        }
+      } else if (created && fact?.kind === 'snapshot') {
+        // The holding this answer opened stays, because something else is on it
+        // by now, a second arrival for one. It was opened AT the amount, which
+        // moved no anchor and so has no mark of its own; its opening says it.
+        // A balance typed since replaced that opening.
+        if (fact.opening === null || fact.typedSince) tell('left');
+        else {
+          restore.push({ holdingId: row.holdingId, quantity: fact.opening });
+          tell('lowered');
+        }
       }
       const adoptedEdit = readAdoptedBalanceEdit(row.sourceMetadata);
       if (adoptedEdit) {
@@ -2285,7 +2432,7 @@ export class TransferReviewService {
       const now = await this.cacheWriter.engineBalance(userId, entry.holdingId, tx);
       await Container.get(UpdateHoldingUseCase).execute(
         entry.holdingId,
-        { balance: movedBalance(now, new Decimal(entry.quantity).neg()) },
+        { balance: movedBalance(now, new Decimal(entry.quantity).neg()), movedByTransfer: true },
         userId,
         tx
       );
@@ -2296,7 +2443,7 @@ export class TransferReviewService {
     // The arrivals are gone and any adopted edit is back, so the engine's
     // balance moved without a balance stated for it (A5 D-18).
     await this.cacheWriter.refresh(userId, [...new Set([...survivors, ...putBackHoldings])], tx);
-    return changedAt;
+    return { changedAt, accounts };
   }
 
   /**
@@ -3113,7 +3260,7 @@ export class TransferReviewService {
     );
     await Container.get(UpdateHoldingUseCase).execute(
       holding.id,
-      { balance: movedBalance(now, quantity) },
+      { balance: movedBalance(now, quantity), movedByTransfer: true },
       userId,
       tx
     );

@@ -4,10 +4,11 @@ import { Decimal } from '@scani/shared';
 import { Container, Service } from 'typedi';
 import { INFLOW_KINDS, OUTFLOW_KINDS } from '../../../lib/transfer-matching';
 import {
+  type HeldRow,
   HoldingTransactionRepository,
   type PlainCsvRow,
 } from '../../../repositories/HoldingTransactionRepository';
-import { TransferReviewService } from '../../TransferReviewService';
+import { type TakenBack, TransferReviewService } from '../../TransferReviewService';
 import type { FeedEntry } from '../feed-batch';
 import type { LedgerRow } from './ledger-rows';
 
@@ -34,6 +35,10 @@ export interface PlainCsvAdoption {
   holdingIds: string[];
   /** When the ledger changed outside the batch's own rows. */
   changedAt: Date[];
+  /** Answers and feed rules' arrivals that no longer fit their row and were taken back. */
+  answersTakenBack: number;
+  /** The accounts those had put money or shares into. */
+  accounts: TakenBack['accounts'];
 }
 
 /** The suffixes a file's own rows put behind the id of the row they come from. */
@@ -81,18 +86,27 @@ export class PlainCsvAdopter {
     tx: DatabaseTransaction
   ): Promise<PlainCsvAdoption> {
     const { userId, accountId, idFromRaw } = from;
-    const result: PlainCsvAdoption = { unmatched: 0, holdingIds: [], changedAt: [] };
+    const result: PlainCsvAdoption = {
+      unmatched: 0,
+      holdingIds: [],
+      changedAt: [],
+      answersTakenBack: 0,
+      accounts: [],
+    };
+    const sent = [...entries, ...legs].map(({ row }) => row);
+    const held = await this.ledger.findHeldByExternalId(
+      userId,
+      accountId,
+      sent.map((row) => row.externalId),
+      tx
+    );
+    await this.releaseChangedKinds(userId, held, sent, result, tx);
     const plain = await this.ledger.findPlainCsvRows(userId, accountId, tx);
     if (plain.length === 0) return result;
 
     const stored = this.storedRows(plain, idFromRaw);
     const file = this.fileRows(entries, legs, idFromRaw);
-    const taken = await this.ledger.findHeldExternalIds(
-      userId,
-      accountId,
-      [...file.values()].flat().flatMap((row) => [...row.money.values()].map((m) => m.externalId)),
-      tx
-    );
+    const taken = new Set(held.map((row) => row.externalId));
 
     for (const [base, olds] of stored) {
       const candidates = file.get(base);
@@ -123,6 +137,42 @@ export class PlainCsvAdopter {
   }
 
   /**
+   * A row stored under its key already, by an earlier reading that took it for
+   * a transfer, such as shares paid out in a corporate action. The upsert
+   * changes its kind and keeps its answer, so the answer goes here.
+   */
+  private async releaseChangedKinds(
+    userId: string,
+    held: readonly HeldRow[],
+    sent: readonly NewHoldingTransaction[],
+    result: PlainCsvAdoption,
+    tx: DatabaseTransaction
+  ): Promise<void> {
+    const kinds = new Map(sent.map((row) => [row.externalId, row.kind]));
+    for (const row of held) {
+      const kind = kinds.get(row.externalId);
+      const decided =
+        row.transferReview !== null || row.transferGroupId !== null || row.kindOrigin === 'rule';
+      if (!decided || kind === undefined) continue;
+      if (!TRANSFER_KINDS.includes(row.kind) || TRANSFER_KINDS.includes(kind)) continue;
+      await this.takeBack(userId, row, result, tx);
+      await this.ledger.clearTransferDecision(row.id, tx);
+    }
+  }
+
+  private async takeBack(
+    userId: string,
+    row: { id: string; externalId: string; inputId: string | null },
+    result: PlainCsvAdoption,
+    tx: DatabaseTransaction
+  ): Promise<void> {
+    const taken = await this.reviews.withdrawForNewReading(tx, userId, row);
+    result.changedAt.push(...taken.changedAt);
+    result.accounts.push(...taken.accounts);
+    result.answersTakenBack += taken.answers;
+  }
+
+  /**
    * An answer or a link about where the money went stands only while the row is
    * the same movement. One that is a trade's payment now, or another amount,
    * has no such question, so what the answer wrote elsewhere goes with it.
@@ -138,9 +188,7 @@ export class PlainCsvAdopter {
       TRANSFER_KINDS.includes(now.kind) &&
       now.tokenId === row.tokenId &&
       new Decimal(now.quantity).eq(row.quantity);
-    if (!sameMovement) {
-      result.changedAt.push(...(await this.reviews.withdrawForNewReading(tx, userId, row)));
-    }
+    if (!sameMovement) await this.takeBack(userId, row, result, tx);
     if (now.holdingId !== row.holdingId) result.holdingIds.push(row.holdingId);
     await this.ledger.adoptPlainCsvRow(row, now, sameMovement, tx);
   }

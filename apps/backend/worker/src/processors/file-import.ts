@@ -143,6 +143,34 @@ function describeBrokerRefusal(refusal: BrokerRefusal): string {
   return `This ${broker} file has ${refusal.columns.length === 1 ? 'a column' : 'columns'} Scani does not know: ${columns}. Reading it could miss money or shares.`;
 }
 
+/** What reading a broker's file anew left unsure or changed elsewhere, for the person to check. */
+function rereadWarnings({ unmatched, answersTakenBack, accounts }: IngestResult['reread']) {
+  const warnings: string[] = [];
+  if (unmatched > 0) {
+    warnings.push(
+      `${unmatched} ${unmatched === 1 ? 'entry' : 'entries'} from an earlier upload of this broker's file, when Scani read it as plain money, could not be matched with certainty and stayed as they were. Their money may be counted twice. Check your cash balance against the broker`
+    );
+  }
+  const named = (balance: 'lowered' | 'left') =>
+    [...new Set(accounts.filter((a) => a.balance === balance).map((a) => `"${a.name}"`))].join(
+      ', '
+    );
+  const [lowered, left] = [named('lowered'), named('left')];
+  if (answersTakenBack > 0) {
+    const count =
+      answersTakenBack === 1 ? '1 answer or rule' : `${answersTakenBack} answers or rules`;
+    warnings.push(
+      `${count} about where money or shares went no longer fit, because the file says those entries are something else, such as payments for shares. Scani took them back.${lowered ? ` What they had added to ${lowered} was taken off again` : ''}`
+    );
+  }
+  if (left) {
+    warnings.push(
+      `The balance in ${left} may still hold an amount that never arrived there. It was entered after one of those answers, so Scani left it as it is. Check it`
+    );
+  }
+  return warnings;
+}
+
 @Service()
 export class FileImportProcessor extends UserJobProcessor<FileImportJob, FileImportResult> {
   readonly descriptor = FILE_IMPORT;
@@ -371,12 +399,7 @@ export class FileImportProcessor extends UserJobProcessor<FileImportJob, FileImp
     if (merged) {
       warnings.push(`${merged} Check the statement for genuinely repeated entries.`);
     }
-    const left = ingested?.unmatchedPlainRows ?? 0;
-    if (left > 0) {
-      warnings.push(
-        `${left} ${left === 1 ? 'entry' : 'entries'} from an earlier upload of this broker's file, when Scani read it as plain money, could not be matched with certainty and stayed as they were. Their money may be counted twice. Check your cash balance against the broker`
-      );
-    }
+    if (ingested) warnings.push(...rereadWarnings(ingested.reread));
     // A statement's payments carry the counterparty a destination rule is keyed
     // on, so an outflow to a marked destination is answered here, when it is
     // written, rather than by whoever reads the queue next (SC-1071).

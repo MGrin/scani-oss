@@ -12,6 +12,7 @@ import Decimal from 'decimal.js';
 import { and, eq } from 'drizzle-orm';
 import Container, { Service } from 'typedi';
 import { movedBalance } from '../lib/balances/moved-balance';
+import { MOVED_BY_TRANSFER } from '../lib/created-destination';
 import { HoldingRepository } from '../repositories/HoldingRepository';
 import { VaultService } from '../services';
 import { HoldingCacheWriter } from '../services/feeds/HoldingCacheWriter';
@@ -130,6 +131,11 @@ export interface UpdateHoldingInput {
    * same single `fee` below rather than into a second argument.
    */
   editFee?: Decimal;
+  /**
+   * The balance is moved by a transfer's arrival or its undo, and nobody typed
+   * it. Recorded, so a later undo can tell it from a balance a person stated.
+   */
+  movedByTransfer?: true;
 }
 
 /**
@@ -322,6 +328,7 @@ export class UpdateHoldingUseCase {
         editedAt: requestedEditedAt,
         editOutflow,
         editFee,
+        movedByTransfer,
         label: requestedLabel,
         balance,
         lastUpdated: statedLastUpdated,
@@ -548,7 +555,10 @@ export class UpdateHoldingUseCase {
             at: new Date(),
             cause: editCause ?? null,
             legacySource: 'sync-capture',
-            legacyMeta: { origin: 'updateHolding' },
+            legacyMeta: {
+              origin: 'updateHolding',
+              ...(movedByTransfer ? MOVED_BY_TRANSFER : {}),
+            },
             // The person said what this change was, so the interval closing on
             // this observation is answered and the balance-gap queue must not
             // ask again (SC-606).

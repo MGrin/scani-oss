@@ -207,6 +207,24 @@ export type PlainCsvRow = Pick<
   'id' | 'externalId' | 'inputId' | 'holdingId' | 'tokenId' | 'quantity' | 'rawPayload'
 >;
 
+/** A row that already carries a key a file writes, with what was decided about it. */
+export type HeldRow = Pick<
+  HoldingTransaction,
+  'id' | 'externalId' | 'inputId' | 'kind' | 'transferReview' | 'transferGroupId' | 'kindOrigin'
+>;
+
+/** What was decided about a row as a transfer, and the label it gave, cleared. */
+const NOT_A_TRANSFER = {
+  transferReview: null,
+  transferReviewedAt: null,
+  transferReviewSource: null,
+  transferReviewRuleId: null,
+  transferReviewSplit: null,
+  ledgerKind: null,
+  kindOrigin: null,
+  groupId: null,
+};
+
 export interface BulkUpsertResult {
   /** As the upsert returned them: their label columns predate the re-label. */
   rows: HoldingTransaction[];
@@ -981,21 +999,30 @@ export class HoldingTransactionRepository extends BaseRepository<
       .orderBy(asc(t.createdAt), asc(t.id));
   }
 
-  /** Those of `externalIds` a row of the account already carries. */
-  async findHeldExternalIds(
+  /** The account's rows that already carry one of `externalIds`. */
+  async findHeldByExternalId(
     userId: string,
     accountId: string,
     externalIds: readonly string[],
     tx: DatabaseTransaction
-  ): Promise<Set<string>> {
+  ): Promise<HeldRow[]> {
     const t = schema.holdingTransactions;
-    const held = new Set<string>();
+    const held: HeldRow[] = [];
     for (const part of inStatements(externalIds)) {
-      const rows = await tx
-        .select({ externalId: t.externalId })
-        .from(t)
-        .where(and(this.ofAccount(userId, accountId, tx), inArray(t.externalId, part)));
-      for (const { externalId } of rows) held.add(externalId);
+      held.push(
+        ...(await tx
+          .select({
+            id: t.id,
+            externalId: t.externalId,
+            inputId: t.inputId,
+            kind: t.kind,
+            transferReview: t.transferReview,
+            transferGroupId: t.transferGroupId,
+            kindOrigin: t.kindOrigin,
+          })
+          .from(t)
+          .where(and(this.ofAccount(userId, accountId, tx), inArray(t.externalId, part))))
+      );
     }
     return held;
   }
@@ -1034,18 +1061,7 @@ export class HoldingTransactionRepository extends BaseRepository<
         inputId: now.inputId,
         // The upsert merges this column, so what only the old reading wrote goes here.
         sourceMetadata: sql`${t.sourceMetadata} - ARRAY['description', 'counterpartyFrom', 'feeForExternalId']`,
-        ...(sameMovement
-          ? {}
-          : {
-              transferReview: null,
-              transferReviewedAt: null,
-              transferReviewSource: null,
-              transferReviewRuleId: null,
-              transferReviewSplit: null,
-              ledgerKind: null,
-              kindOrigin: null,
-              groupId: null,
-            }),
+        ...(sameMovement ? {} : NOT_A_TRANSFER),
         updatedAt: sql`now()`,
       })
       .where(eq(t.id, row.id));
@@ -1056,6 +1072,14 @@ export class HoldingTransactionRepository extends BaseRepository<
         .set({ externalId: `${now.externalId}:mirror` })
         .where(and(eq(t.inputId, row.inputId), eq(t.externalId, `${row.externalId}:mirror`)));
     }
+  }
+
+  /** Clears what was decided about a row as a transfer; the upsert after it labels it again. */
+  async clearTransferDecision(rowId: string, tx: DatabaseTransaction): Promise<void> {
+    await tx
+      .update(schema.holdingTransactions)
+      .set({ ...NOT_A_TRANSFER, updatedAt: sql`now()` })
+      .where(eq(schema.holdingTransactions.id, rowId));
   }
 
   /**

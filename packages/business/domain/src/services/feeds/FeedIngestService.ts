@@ -39,7 +39,7 @@ import {
   unheldCheckpointNotice,
   unresolvedLegsNotice,
 } from './ingest/notices';
-import { PlainCsvAdopter } from './ingest/PlainCsvAdopter';
+import { PlainCsvAdopter, type PlainCsvAdoption } from './ingest/PlainCsvAdopter';
 import type { IngestOutcome } from './ingest-outcome';
 import { balanceWithoutClose } from './legacy/balance-without-close';
 
@@ -56,11 +56,8 @@ export interface IngestResult extends IngestOutcome {
   /** The ledger rows this batch inserted, a re-sent row excluded: what its undo removes (SC-1649). */
   insertedEntryIds: string[];
   merges: BulkUpsertMerge[];
-  /**
-   * Rows of this broker's file, stored when it was read as plain money, that
-   * fit no row of it surely and so stay beside what the file writes now.
-   */
-  unmatchedPlainRows: number;
+  /** What reading a broker's file anew did to rows an earlier reading stored. */
+  reread: Pick<PlainCsvAdoption, 'unmatched' | 'answersTakenBack' | 'accounts'>;
   /** A checkpoint whose (holding, instant, source) is already held is not appended. */
   checkpointsWritten: number;
   /** False when this fetch's window was already recorded. */
@@ -469,7 +466,11 @@ export class FeedIngestService {
       entriesWritten: written.rows.length,
       insertedEntryIds: written.inserted,
       merges: written.merges,
-      unmatchedPlainRows: adopted?.unmatched ?? 0,
+      reread: {
+        unmatched: adopted?.unmatched ?? 0,
+        answersTakenBack: adopted?.answersTakenBack ?? 0,
+        accounts: adopted?.accounts ?? [],
+      },
       checkpointsWritten,
       windowRecorded,
       mirrorHoldingIds: [...new Set(classified.mirrorLegs.map((leg) => leg.holdingId))],
