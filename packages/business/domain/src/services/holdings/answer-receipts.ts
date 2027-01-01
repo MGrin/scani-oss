@@ -1,11 +1,52 @@
 import type { DatabaseTransaction, getDb } from '@scani/db';
+import type { HoldingBalanceObservation } from '@scani/db/schema';
 import * as schema from '@scani/db/schema';
+import type { TransferDestinationRef } from '@scani/shared';
 import { and, eq, inArray } from 'drizzle-orm';
+import { Container } from 'typedi';
 import {
   GAP_ANSWER_ROW_SOURCES,
   type GapAnswerReceipt,
+  gapAnswerRowIds,
   readGapAnswerReceipt,
 } from '../../lib/balances/gap-answer-receipt';
+import { HoldingBalanceObservationRepository } from '../../repositories/HoldingBalanceObservationRepository';
+import { HoldingRepository } from '../../repositories/HoldingRepository';
+
+/**
+ * The answered or asked observation, locked, after every holding its answer's
+ * rows and transfer reach, and `reaches`, which a new answer names
+ * (`HoldingRepository.lockInIdOrder` has the order). `writesRows` is for an
+ * answer that will write ledger rows into the observation's own holding.
+ */
+export async function lockAnswer(
+  transaction: DatabaseTransaction,
+  userId: string,
+  observationId: string,
+  next: { reaches?: readonly TransferDestinationRef[]; writesRows?: boolean } = {}
+): Promise<HoldingBalanceObservation | null> {
+  const observations = Container.get(HoldingBalanceObservationRepository);
+  const holdings = Container.get(HoldingRepository);
+  const seen = await observations.findById(observationId, transaction);
+  if (!seen || seen.userId !== userId) return null;
+  const receipt = (await answerReceipts(transaction, userId, [seen])).get(observationId);
+  await holdings.lockInIdOrder(
+    userId,
+    [
+      seen.holdingId,
+      ...(await holdings.findIdsOfTransfers(userId, gapAnswerRowIds(receipt), transaction)),
+      ...(await holdings.findIdsAtDestinations(
+        userId,
+        seen.holdingId,
+        next.reaches ?? [],
+        transaction
+      )),
+    ],
+    new Set(next.writesRows ? [seen.holdingId] : []),
+    transaction
+  );
+  return observations.lockForGapAnswer(observationId, userId, transaction);
+}
 
 /** The external id a balance edit gave its row before answers kept a receipt. */
 const legacyAnswerExternalId = (observedAt: Date) => `manual-edit:${observedAt.toISOString()}`;

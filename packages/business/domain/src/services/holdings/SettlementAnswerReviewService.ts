@@ -15,11 +15,12 @@ import { unexplainedDrift } from '../../lib/balances/unexplained-drift';
 import { readCreatedDestination } from '../../lib/created-destination';
 import { HoldingBalanceObservationRepository } from '../../repositories/HoldingBalanceObservationRepository';
 import { HoldingCoverageRepository } from '../../repositories/HoldingCoverageRepository';
+import { HoldingRepository } from '../../repositories/HoldingRepository';
 import { HoldingTransactionRepository } from '../../repositories/HoldingTransactionRepository';
 import { type CacheWrite, HoldingCacheWriter } from '../feeds/HoldingCacheWriter';
 import { FoundationClassificationService } from '../foundation/FoundationClassificationService';
 import { TransferReviewService } from '../TransferReviewService';
-import { answerReceipts } from './answer-receipts';
+import { answerReceipts, lockAnswer } from './answer-receipts';
 import { BalanceGapService } from './BalanceGapService';
 
 type Database = DatabaseTransaction | ReturnType<typeof getDb>;
@@ -106,6 +107,7 @@ interface ObservationSnapshot {
 @Service()
 export class SettlementAnswerReviewService {
   private readonly observations = Container.get(HoldingBalanceObservationRepository);
+  private readonly holdings = Container.get(HoldingRepository);
   private readonly gaps = Container.get(BalanceGapService);
   private readonly transfers = Container.get(TransferReviewService);
   private readonly coverage = Container.get(HoldingCoverageRepository);
@@ -157,11 +159,7 @@ export class SettlementAnswerReviewService {
   > {
     if (!transaction)
       return getDb().transaction((tx) => this.retire(userId, observationId, opts, tx));
-    const observation = await this.observations.lockForGapAnswer(
-      observationId,
-      userId,
-      transaction
-    );
+    const observation = await lockAnswer(transaction, userId, observationId);
     if (!observation?.gapReview) return { refusal: 'gone' };
     const [assessed] = await this.assess(userId, transaction, observationId);
     if (!assessed) return { refusal: 'not-redundant' };
@@ -263,11 +261,7 @@ export class SettlementAnswerReviewService {
     transaction?: DatabaseTransaction
   ): Promise<boolean> {
     if (!transaction) return getDb().transaction((tx) => this.keep(userId, observationId, now, tx));
-    const observation = await this.observations.lockForGapAnswer(
-      observationId,
-      userId,
-      transaction
-    );
+    const observation = await lockAnswer(transaction, userId, observationId);
     if (!observation?.gapReview) return false;
     const metadata = (observation.sourceMetadata ?? {}) as Record<string, unknown>;
     const receipt = (await answerReceipts(transaction, userId, [observation])).get(observationId);
@@ -316,17 +310,23 @@ export class SettlementAnswerReviewService {
     if (!retired) return { refusal: 'gone' };
     if (retired.restoredAt) return { refusal: 'already-restored' };
 
-    const observation = retired.observationId
-      ? await this.observations.lockForGapAnswer(retired.observationId, userId, transaction)
-      : null;
-    if (observation?.gapReview) return { refusal: 'answered-since' };
-
     const rows = retired.rows as Record<string, unknown>[];
     const bundles = retired.removedHoldings as RemovedHolding[];
     const bundled = new Set(bundles.map((bundle) => String(bundle.holding.id)));
     const needed = [...new Set(rows.map((row) => String(row.holding_id)))].filter(
       (id) => !bundled.has(id)
     );
+    await this.holdings.lockInIdOrder(
+      userId,
+      [...(retired.holdingId ? [retired.holdingId] : []), ...needed, ...bundled],
+      new Set(),
+      transaction
+    );
+    const observation = retired.observationId
+      ? await this.observations.lockForGapAnswer(retired.observationId, userId, transaction)
+      : null;
+    if (observation?.gapReview) return { refusal: 'answered-since' };
+
     if (needed.length) {
       const present = await transaction
         .select({ id: schema.holdings.id })

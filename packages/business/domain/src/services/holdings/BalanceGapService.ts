@@ -29,7 +29,7 @@ import { InTransitService } from '../portfolio/InTransitService';
 import { PriceReader, type PriceSeries } from '../pricing/PriceReader';
 import { type TransferResolveResult, TransferReviewService } from '../TransferReviewService';
 import { AWAITING_LEDGER_MAX_MS, NIGHTLY_LEDGER_SOURCES } from '../transactions/ledger-cadence';
-import { answerReceipts } from './answer-receipts';
+import { answerReceipts, lockAnswer } from './answer-receipts';
 import {
   BalanceGapListingCache,
   balanceGapListingKey,
@@ -309,11 +309,12 @@ export class BalanceGapService {
     transaction?: DatabaseTransaction
   ): Promise<{ result: AnswerBalanceGapResult } | { refusal: BalanceGapAnswerRefusal }> {
     if (!transaction) return getDb().transaction((tx) => this.answer(userId, input, now, tx));
-    const observation = await this.observations.lockForGapAnswer(
-      input.observationId,
-      userId,
-      transaction
-    );
+    const observation = await lockAnswer(transaction, userId, input.observationId, {
+      reaches: [input.editOutflow, ...(input.parts ?? [])].flatMap((to) =>
+        to?.destination ? [to.destination] : []
+      ),
+      writesRows: isLedgerWritingAnswer(input.answer),
+    });
     if (!observation) return { refusal: 'no-longer-a-gap' };
     const metadata = (observation.sourceMetadata ?? {}) as Record<string, unknown>;
     const receipt = metadata.gapAnswer as
@@ -526,11 +527,7 @@ export class BalanceGapService {
     transaction?: DatabaseTransaction
   ): Promise<boolean> {
     if (!transaction) return getDb().transaction((tx) => this.undo(userId, observationId, tx));
-    const observation = await this.observations.lockForGapAnswer(
-      observationId,
-      userId,
-      transaction
-    );
+    const observation = await lockAnswer(transaction, userId, observationId);
     if (!observation?.gapReview) return false;
     const metadata = (observation.sourceMetadata ?? {}) as Record<string, unknown>;
     const receipts = await answerReceipts(transaction, userId, [observation]);

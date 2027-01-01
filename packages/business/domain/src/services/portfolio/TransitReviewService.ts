@@ -137,7 +137,7 @@ export class TransitReviewService {
       const sent = new Decimal(open.transit.sent);
       const arrived = new Decimal(inflow.quantity);
       const fee = { decision: 'fee' as const, quantity: sent.minus(arrived).toString() };
-      const outflow = await this.outflow(t, userId, key.outflowId);
+      const outflow = await this.outflow(t, userId, open);
       if (severalHoldings(outflow)) {
         // The inflow becomes this part's arrival, as a provider takeover leaves
         // it: a split holds one `paired` part, and each part that arrives needs one.
@@ -168,7 +168,7 @@ export class TransitReviewService {
   ): Promise<TransitAnswerResult> {
     return this.write(tx, async (t) => {
       const open = await this.travelling(userId, key, t);
-      const outflow = await this.outflow(t, userId, key.outflowId);
+      const outflow = await this.outflow(t, userId, open);
       const replace = (travelled: TransferReviewSplitPortion) => [
         { decision, quantity: travelled.quantity },
       ];
@@ -192,7 +192,7 @@ export class TransitReviewService {
       const open = await this.travelling(userId, key, t);
       const refund = (await this.offered(userId, open, t)).refunds.find((r) => r.id === refundId);
       if (!refund) throw new Refused('not_candidate');
-      const outflow = await this.outflow(t, userId, key.outflowId);
+      const outflow = await this.outflow(t, userId, open);
       if (severalHoldings(outflow)) {
         await this.answerPart(
           t,
@@ -354,12 +354,23 @@ export class TransitReviewService {
     return new Map(rows.map((row) => [row.id, { account: row.account, symbol: row.symbol }]));
   }
 
+  /**
+   * The outflow, locked for its answer, after the holdings the answer reaches.
+   * An arrival or refund it may claim sits in one of the transit's own two.
+   */
   private async outflow(
     tx: DatabaseTransaction,
     userId: string,
-    outflowId: string
+    open: OpenTransit
   ): Promise<Outflow> {
     const ht = schema.holdingTransactions;
+    const { outflowId, sourceHoldingId, destinationHoldingId } = open;
+    await this.reviews.lockTransfers(
+      tx,
+      userId,
+      [outflowId],
+      [sourceHoldingId, destinationHoldingId]
+    );
     const [row] = await tx
       .select({
         transferReview: ht.transferReview,

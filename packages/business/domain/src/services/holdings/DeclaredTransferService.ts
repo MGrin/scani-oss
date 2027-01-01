@@ -49,6 +49,29 @@ export class DeclaredTransferService {
   private readonly opener = Container.get(TransferDestinationOpener);
 
   /**
+   * Locks both ends of a declared transfer before either is written
+   * (`HoldingRepository.lockInIdOrder` has the order). FOR UPDATE, as both take
+   * a ledger row.
+   */
+  async lockEnds(
+    sourceHoldingId: string,
+    destination: TransferDestinationRef,
+    userId: string,
+    tx: DatabaseTransaction
+  ): Promise<void> {
+    const ends = [
+      sourceHoldingId,
+      ...(await this.holdingRepository.findIdsAtDestinations(
+        userId,
+        sourceHoldingId,
+        [destination],
+        tx
+      )),
+    ];
+    await this.holdingRepository.lockInIdOrder(userId, ends, new Set(ends), tx);
+  }
+
+  /**
    * The holding a declared transfer arrives in — named, found, or opened.
    *
    * `null` means the destination cannot be honoured: gone, hidden, somebody

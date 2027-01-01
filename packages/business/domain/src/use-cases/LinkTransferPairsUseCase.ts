@@ -66,6 +66,7 @@ import {
   QTY_MATCH_EPSILON,
   type TransferLeg,
 } from '../lib/transfer-matching';
+import { HoldingRepository } from '../repositories/HoldingRepository';
 import { HoldingTransactionRepository } from '../repositories/HoldingTransactionRepository';
 
 const logger = createComponentLogger('use-case:link-transfer-pairs');
@@ -137,6 +138,7 @@ function toLeg(row: LegRow): TransferLeg {
 @Service()
 export class LinkTransferPairsUseCase {
   private readonly transactions = Container.get(HoldingTransactionRepository);
+  private readonly holdings = Container.get(HoldingRepository);
 
   /**
    * Link two legs the OWNER declared, rather than two this pass guessed at
@@ -389,7 +391,11 @@ export class LinkTransferPairsUseCase {
       // more than not linking at all.
       const viable = candidates
         .map((c) => ({
-          row: { id: c.leg.transactionId, occurredAt: c.leg.occurredAt },
+          row: {
+            id: c.leg.transactionId,
+            holdingId: c.leg.holdingId,
+            occurredAt: c.leg.occurredAt,
+          },
           bridge: c.bridge,
           qtyDelta: outQty.sub(c.leg.quantityAbs).abs(),
           timeDelta: Math.abs(c.leg.occurredAt.getTime() - out.occurredAt.getTime()),
@@ -417,6 +423,12 @@ export class LinkTransferPairsUseCase {
       // returns 0 affected rows and we skip — both legs stay linked to
       // whichever run got there first.
       const paired = await db.transaction(async (tx) => {
+        await this.holdings.lockInIdOrder(
+          opts.userId,
+          [out.holdingId, best.row.holdingId],
+          new Set(),
+          tx
+        );
         const updated = await tx
           .update(schema.holdingTransactions)
           .set({ transferGroupId: groupId, updatedAt: sql`now()` })

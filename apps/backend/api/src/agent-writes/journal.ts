@@ -1,6 +1,7 @@
 import { isDeepStrictEqual } from 'node:util';
 import { db } from '@scani/db/connection';
 import { agentWrites } from '@scani/db/schema';
+import { HoldingRepository } from '@scani/domain/repositories';
 import { HoldingCacheWriter } from '@scani/domain/services/feeds/HoldingCacheWriter';
 import { and, desc, eq, type SQL, sql } from 'drizzle-orm';
 import { Container, Service } from 'typedi';
@@ -146,6 +147,7 @@ const id = (name: string) => sql.raw(`"${name}"`);
 @Service()
 export class AgentWriteJournal {
   private readonly cacheWriter = Container.get(HoldingCacheWriter);
+  private readonly holdings = Container.get(HoldingRepository);
   private readonly columnCache = new Map<string, string[]>();
 
   /**
@@ -288,6 +290,16 @@ export class AgentWriteJournal {
           list.push(change);
           byTable.set(change.table_name, list);
         }
+
+        // A holding the write created goes, which takes the stronger lock.
+        await this.holdings.lockInIdOrder(
+          userId,
+          await this.holdingsTouched(tx, userId, changes),
+          new Set(
+            (byTable.get('holdings') ?? []).filter((c) => c.before === null).map((c) => c.row_key)
+          ),
+          tx
+        );
 
         const edited = await this.countEditedSince(tx, byTable);
         if (edited > 0) {

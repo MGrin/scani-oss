@@ -853,14 +853,13 @@ export class TransferReviewService {
     }
 
     const run = async (tx: DatabaseTransaction) => {
-      // Locked, so of two answers given at once the second waits, then finds
-      // the withdrawal answered and is refused. `resolveSplit` does the same.
-      const [outflow] = await tx
-        .select()
-        .from(schema.holdingTransactions)
-        .where(and(eq(schema.holdingTransactions.id, transactionId), pendingPredicate(userId)))
-        .limit(1)
-        .for('update');
+      const outflow = await this.lockPending(tx, userId, transactionId, {
+        destinations: opts.destination ? [opts.destination] : [],
+        matches: [
+          ...(opts.matchTransactionId ? [opts.matchTransactionId] : []),
+          ...(opts.alsoMatchTransactionIds ?? []),
+        ],
+      });
       if (!outflow) return { ok: false, reason: 'gone' } as const;
 
       const refused = await this.refuseOwnWalletDisposal(userId, outflow, [decision]);
@@ -925,6 +924,53 @@ export class TransferReviewService {
     };
 
     return opts.transaction ? run(opts.transaction) : db.transaction(run);
+  }
+
+  /**
+   * The unanswered withdrawal, locked for its answer, after the holdings that
+   * answer reaches (`HoldingRepository.lockInIdOrder` has the order). Of two
+   * answers given at once the second waits here, then finds it answered.
+   */
+  private async lockPending(
+    tx: DatabaseTransaction,
+    userId: string,
+    transactionId: string,
+    reaches: { destinations: readonly TransferDestinationRef[]; matches: readonly string[] }
+  ): Promise<HoldingTransaction | undefined> {
+    const t = schema.holdingTransactions;
+    const [seen] = await tx
+      .select({ holdingId: t.holdingId })
+      .from(t)
+      .where(and(eq(t.id, transactionId), pendingPredicate(userId)))
+      .limit(1);
+    if (!seen) return undefined;
+    await this.lockTransfers(
+      tx,
+      userId,
+      [transactionId, ...reaches.matches],
+      await this.holdings.findIdsAtDestinations(userId, seen.holdingId, reaches.destinations, tx)
+    );
+    const [outflow] = await tx
+      .select()
+      .from(t)
+      .where(and(eq(t.id, transactionId), pendingPredicate(userId)))
+      .limit(1)
+      .for('update');
+    return outflow;
+  }
+
+  /**
+   * Locks every holding these rows' transfers reach, and `also`, before any of
+   * their records is: step 2 of the order `HoldingRepository.lockInIdOrder` has.
+   */
+  async lockTransfers(
+    tx: DatabaseTransaction,
+    userId: string,
+    transactionIds: readonly string[],
+    also: readonly string[] = []
+  ): Promise<void> {
+    const reached = await this.holdings.findIdsOfTransfers(userId, transactionIds, tx);
+    await this.holdings.lockInIdOrder(userId, [...reached, ...also], new Set(), tx);
   }
 
   async listDestinations(userId: string, transactionId: string): Promise<TransferDestination[]> {
@@ -1171,12 +1217,10 @@ export class TransferReviewService {
     // A refusal after an earlier part's write is thrown, so the transaction
     // rolls back and no part of the answer lands alone (SC-1665).
     const write = async (tx: DatabaseTransaction): Promise<SplitResolveResult> => {
-      const [outflow] = await tx
-        .select()
-        .from(schema.holdingTransactions)
-        .where(and(eq(schema.holdingTransactions.id, transactionId), pendingPredicate(userId)))
-        .limit(1)
-        .for('update');
+      const outflow = await this.lockPending(tx, userId, transactionId, {
+        destinations: portions.flatMap((p) => (p.destination ? [p.destination] : [])),
+        matches: portions.flatMap((p) => (p.matchTransactionId ? [p.matchTransactionId] : [])),
+      });
       if (!outflow) return { ok: false, reason: 'gone' } as const;
 
       const expected = new Decimal(outflow.quantity).abs();
@@ -1275,6 +1319,12 @@ export class TransferReviewService {
   ): Promise<boolean> {
     const tx = opts.transaction;
     const t = schema.holdingTransactions;
+    await this.lockTransfers(
+      tx,
+      userId,
+      [transactionId, ...(opts.claim ? [opts.claim] : [])],
+      [holdingId]
+    );
     const [outflow] = await tx
       .select({ quantity: t.quantity, review: t.transferReview, groupId: t.transferGroupId })
       .from(t)
@@ -1508,6 +1558,7 @@ export class TransferReviewService {
     transaction?: DatabaseTransaction
   ): Promise<boolean> {
     const run = async (tx: DatabaseTransaction) => {
+      await this.lockTransfers(tx, userId, [transactionId]);
       const [row] = await tx
         .select()
         .from(schema.holdingTransactions)
@@ -1517,7 +1568,8 @@ export class TransferReviewService {
             eq(schema.holdingTransactions.userId, userId)
           )
         )
-        .limit(1);
+        .limit(1)
+        .for('update');
       if (!row?.transferReview) return false;
 
       if (row.transferGroupId) {
@@ -2097,6 +2149,7 @@ export class TransferReviewService {
     transactionId: string
   ): Promise<{ ok: true } | { ok: false; reason: string }> {
     return db.transaction(async (tx) => {
+      await this.lockTransfers(tx, userId, [transactionId]);
       const [row] = await tx
         .select()
         .from(schema.holdingTransactions)
@@ -2575,6 +2628,7 @@ export class TransferReviewService {
    */
   async unlinkPair(userId: string, transactionId: string): Promise<UnlinkPairResult> {
     const result = await db.transaction(async (tx) => {
+      await this.lockTransfers(tx, userId, [transactionId]);
       const [row] = await tx
         .select()
         .from(schema.holdingTransactions)
@@ -2621,6 +2675,7 @@ export class TransferReviewService {
     transactionId: string
   ): Promise<WithdrawPairingResult> {
     return db.transaction(async (tx) => {
+      await this.lockTransfers(tx, userId, [transactionId]);
       const [row] = await tx
         .select()
         .from(schema.holdingTransactions)

@@ -335,6 +335,9 @@ export class UpdateHoldingUseCase {
         ...columns
       } = data;
       const editedAt = requestedEditedAt ?? new Date();
+      if (editOutflow?.decision === 'internal' && editOutflow.destination) {
+        await this.declaredTransfers.lockEnds(holdingId, editOutflow.destination, userId, tx);
+      }
 
       // One fee, whichever surface stated it (SC-889). The balance editor
       // carries it inside the outflow answer it is already sending; the

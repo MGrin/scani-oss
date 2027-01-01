@@ -3,6 +3,7 @@ import { counterpartyFromPayload, Decimal, normalizeCounterparty } from '@scani/
 import { Container, Service } from 'typedi';
 import { AccountRepository } from '../../../repositories/AccountRepository';
 import { FeedMatchRuleRepository } from '../../../repositories/FeedMatchRuleRepository';
+import { HoldingRepository } from '../../../repositories/HoldingRepository';
 import { HoldingTransactionRepository } from '../../../repositories/HoldingTransactionRepository';
 import { UserWalletRepository } from '../../../repositories/UserWalletRepository';
 import { MirrorLegWriter } from './MirrorLegWriter';
@@ -30,6 +31,32 @@ export class FeedClassifier {
   private readonly wallets = Container.get(UserWalletRepository);
   private readonly ledger = Container.get(HoldingTransactionRepository);
   private readonly mirror = Container.get(MirrorLegWriter);
+  private readonly holdings = Container.get(HoldingRepository);
+
+  /**
+   * The holdings of `tokenIds` a mirror leg of this input could land in, for the
+   * batch to lock with its own. Only a rule can name one: an own wallet takes no
+   * leg (`MirrorLegWriter.eligibleDestination`).
+   */
+  async legHoldings(
+    userId: string,
+    inputId: string,
+    tokenIds: readonly string[],
+    tx: DatabaseTransaction
+  ): Promise<string[]> {
+    if (tokenIds.length === 0) return [];
+    const accountIds = new Set(
+      (await this.rules.findForInput(userId, inputId, tx)).flatMap((rule) =>
+        rule.destinationAccountId === null ? [] : [rule.destinationAccountId]
+      )
+    );
+    const ids: string[] = [];
+    for (const accountId of accountIds) {
+      if ((await this.mirror.eligibleDestination(userId, accountId, tx)) === null) continue;
+      ids.push(...(await this.holdings.findIdsInAccount(userId, accountId, tx, tokenIds)));
+    }
+    return ids;
+  }
 
   /**
    * Run after the batch's rows are re-labelled. A verdict naming a destination

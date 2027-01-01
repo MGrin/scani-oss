@@ -17,6 +17,7 @@ import {
   type ManualEditCandidate,
   type RowAnswer,
 } from '../../lib/transactions/manual-edit-supersession';
+import { HoldingRepository } from '../../repositories/HoldingRepository';
 import { HoldingCacheWriter } from '../feeds/HoldingCacheWriter';
 
 export interface SupersessionOutcome {
@@ -44,6 +45,7 @@ export interface SupersessionOutcome {
 export class ManualEditSupersessionService {
   private readonly logger = createComponentLogger('service:ManualEditSupersession');
   private readonly cache = Container.get(HoldingCacheWriter);
+  private readonly holdings = Container.get(HoldingRepository);
 
   async supersede(
     userId: string,
@@ -86,6 +88,7 @@ export class ManualEditSupersessionService {
       // A delete is an evidence write (A5 D-18): a holding with no anchor after
       // the edit kept counting it until its next write (SC-1666).
       const removeAndRefresh = async (tx: DatabaseTransaction) => {
+        await this.holdings.lockInIdOrder(userId, touched, new Set(), tx);
         await tx
           .delete(schema.holdingTransactions)
           .where(

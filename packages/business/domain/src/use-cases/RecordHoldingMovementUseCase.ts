@@ -124,6 +124,17 @@ export class RecordHoldingMovementUseCase {
     const occurredAt = new Date(input.occurredAt);
 
     const run = async (tx: DatabaseTransaction) => {
+      if (input.direction === 'transfer') {
+        await this.declaredTransfers.lockEnds(
+          input.holdingId,
+          {
+            accountId: input.destinationAccountId,
+            holdingId: input.destinationHoldingId ?? null,
+          },
+          userId,
+          tx
+        );
+      }
       const owned = await this.ownedHolding(input.holdingId, userId, tx);
       if (!owned) throw new MovementHoldingNotFoundError(input.holdingId);
       // The engine's balance, which the flow edit sizes against, not the

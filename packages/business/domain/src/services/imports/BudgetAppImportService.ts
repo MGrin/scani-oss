@@ -11,6 +11,7 @@ import {
 } from '../../repositories/EnumRepositories';
 import { FeedInputRepository } from '../../repositories/FeedInputRepository';
 import { HoldingCoverageRepository } from '../../repositories/HoldingCoverageRepository';
+import { HoldingRepository } from '../../repositories/HoldingRepository';
 import { HoldingTransactionRepository } from '../../repositories/HoldingTransactionRepository';
 import { LinkTransferPairsUseCase } from '../../use-cases/LinkTransferPairsUseCase';
 import { AccountService } from '../accounts/AccountService';
@@ -146,6 +147,7 @@ export class BudgetAppImportService {
   private readonly syncOwnership = Container.get(BalanceSyncOwnershipService);
   private readonly links = Container.get(LinkTransferPairsUseCase);
   private readonly ledger = Container.get(HoldingTransactionRepository);
+  private readonly holdings = Container.get(HoldingRepository);
   private readonly coverage = Container.get(HoldingCoverageRepository);
   private readonly cacheWriter = Container.get(HoldingCacheWriter);
   private readonly categoryAssigner = Container.get(ImportedCategoryAssigner);
@@ -307,6 +309,14 @@ export class BudgetAppImportService {
       )
       .where(and(eq(schema.budgetAppImportEntries.importId, importId), eq(t.userId, userId)));
     const ids = rows.map((r) => r.id);
+    const holdingIds = [...new Set(rows.map((r) => r.holdingId))];
+    const paired = rows.filter((r) => r.transferGroupId).map((r) => r.id);
+    await this.holdings.lockInIdOrder(
+      userId,
+      [...holdingIds, ...(await this.holdings.findIdsOfTransfers(userId, paired, tx))],
+      new Set(),
+      tx
+    );
     for (const groupId of new Set(
       rows.flatMap((r) => (r.transferGroupId ? [r.transferGroupId] : []))
     )) {
@@ -315,7 +325,6 @@ export class BudgetAppImportService {
     for (let i = 0; i < ids.length; i += ENTRY_CHUNK) {
       await tx.delete(t).where(inArray(t.id, ids.slice(i, i + ENTRY_CHUNK)));
     }
-    const holdingIds = [...new Set(rows.map((r) => r.holdingId))];
     await this.coverage.syncTxBoundsFromLedger(holdingIds, tx);
 
     const inputIds = (await this.inputs.findByUser(userId, tx))

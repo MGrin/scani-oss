@@ -31,6 +31,7 @@ import { BalanceSyncOwnershipService } from '../../src/services/accounts/Balance
 import { MirrorLegWriter } from '../../src/services/feeds/classification/MirrorLegWriter';
 import { HoldingCacheWriter } from '../../src/services/feeds/HoldingCacheWriter';
 import { FoundationClassificationService } from '../../src/services/foundation/FoundationClassificationService';
+import { BalanceGapService } from '../../src/services/holdings/BalanceGapService';
 import { HOLDING_OPEN_OBSERVATION_SOURCE } from '../../src/services/holdings/HoldingService';
 import {
   MalformedCursorError,
@@ -44,7 +45,13 @@ import { seedHoldingCache } from '../../test/helpers/engine-guard';
 import { seedReading } from '../../test/helpers/factories-extra';
 import { expectHistoryUnchanged, type HistoryReading } from '../../test/helpers/history-neutrality';
 import { expectLabelsSettled } from '../../test/helpers/labels-settled';
-import { raceBehind } from '../../test/helpers/lock-wait';
+import {
+  backendPid,
+  latch,
+  outcomeOf,
+  raceBehind,
+  waitUntilBlocked,
+} from '../../test/helpers/lock-wait';
 
 // Container stubs are process-global; put back whatever this file changes
 // so no later test file resolves them (SC-448).
@@ -2724,6 +2731,135 @@ describe('TransferReviewService — reopening an answer that had to create its d
       expect(await balanceIn(f)).toEqual(['30']);
     }
   );
+
+  /** A balance typed with no reason, then explained in Review as money in or out. */
+  async function explainedTo(holdingId: string, balance: string) {
+    await typed(holdingId, balance);
+    const [newest] = await db
+      .select({ id: schema.holdingBalanceObservations.id })
+      .from(schema.holdingBalanceObservations)
+      .where(eq(schema.holdingBalanceObservations.holdingId, holdingId))
+      .orderBy(desc(schema.holdingBalanceObservations.createdAt))
+      .limit(1);
+    const answered = await new BalanceGapService().answer(fixture!.userId, {
+      observationId: newest!.id,
+      answer: 'flow',
+    });
+    expect(answered).toMatchObject({ result: { wroteKind: 'deposit' } });
+    return newest!.id;
+  }
+
+  test('an explanation undone while a transfer into its holding is undone: both are, with no deadlock', async () => {
+    const f = fixture!;
+    const { outId, holdingId } = await answerIntoEmptyAccount(f, {
+      quantity: '200',
+      externalId: 'order-held',
+    });
+    const observationId = await explainedTo(holdingId, '250');
+
+    // Held once the explanation's record is locked, until the other undo waits.
+    const atRecord = latch();
+    const proceed = latch();
+    const observations = Container.get(HoldingBalanceObservationRepository);
+    const lock = observations.lockForGapAnswer.bind(observations);
+    const gate = spyOn(observations, 'lockForGapAnswer').mockImplementation(async (...args) => {
+      const row = await lock(...args);
+      atRecord.open();
+      await proceed.passed;
+      return row;
+    });
+    let gapPid: number | undefined;
+    let transferPid: number | undefined;
+    const gap = db.transaction(async (tx) => {
+      gapPid = await backendPid(tx);
+      return await new BalanceGapService().undo(f.userId, observationId, tx);
+    });
+    let transfer: Promise<unknown> = Promise.resolve();
+    let blocked = false;
+    try {
+      await Promise.race([atRecord.passed, gap]);
+      transfer = db.transaction(async (tx) => {
+        transferPid = await backendPid(tx);
+        return await service().reopen(f.userId, outId, tx);
+      });
+      blocked = await waitUntilBlocked({ pid: () => transferPid, settled: transfer }, gapPid!);
+    } finally {
+      proceed.open();
+      gate.mockRestore();
+    }
+    const outcomes = await Promise.allSettled([gap, transfer]);
+
+    expect({ blocked, outcomes: outcomes.map(outcomeOf) }).toEqual({
+      blocked: true,
+      outcomes: ['fulfilled', 'fulfilled'],
+    });
+    expect(await balanceIn(f)).toEqual(['250']);
+  });
+
+  test('explanations and transfers undone at once in one holding, 20 rounds, never deadlock', async () => {
+    const f = fixture!;
+    const { outId, holdingId } = await answerIntoEmptyAccount(f, {
+      quantity: '200',
+      externalId: 'order-rounds',
+    });
+    const outcomes: string[] = [];
+    for (let round = 0; round < 20; round++) {
+      if (round > 0) await answerInto(f, outId);
+      const observationId = await explainedTo(holdingId, String(300 + round));
+      const undoGap = () => new BalanceGapService().undo(f.userId, observationId);
+      const undoTransfer = () => service().reopen(f.userId, outId);
+      const both = round % 2 ? [undoGap(), undoTransfer()] : [undoTransfer(), undoGap()];
+      outcomes.push(...(await Promise.allSettled(both)).map(outcomeOf));
+      expect(await balanceIn(f)).toEqual([String(300 + round)]);
+    }
+    expect(outcomes).toEqual(outcomes.map(() => 'fulfilled'));
+  }, 60_000);
+
+  test('an answer waiting for the holding the money goes to does not hold the withdrawal yet', async () => {
+    const f = fixture!;
+    const { outId, holdingId } = await undoneBesideAnother(f, 'order-answer');
+    // What an import of both accounts does: both holdings first, then the rows.
+    const locked = latch();
+    const proceed = latch();
+    let importPid: number | undefined;
+    let answerPid: number | undefined;
+    const importing = db.transaction(async (tx) => {
+      importPid = await backendPid(tx);
+      await tx
+        .select({ id: schema.holdings.id })
+        .from(schema.holdings)
+        .where(eq(schema.holdings.id, holdingId))
+        .for('update');
+      locked.open();
+      await proceed.passed;
+      await tx
+        .update(schema.holdingTransactions)
+        .set({ description: 'read again' })
+        .where(eq(schema.holdingTransactions.id, outId));
+    });
+    let answering: Promise<unknown> = Promise.resolve();
+    let blocked = false;
+    try {
+      await Promise.race([locked.passed, importing]);
+      answering = db.transaction(async (tx) => {
+        answerPid = await backendPid(tx);
+        return await service().resolve(f.userId, outId, 'internal', {
+          destination: { accountId: f.emptyAccountId, holdingId },
+          transaction: tx,
+        });
+      });
+      blocked = await waitUntilBlocked({ pid: () => answerPid, settled: answering }, importPid!);
+    } finally {
+      proceed.open();
+    }
+    const outcomes = await Promise.allSettled([importing, answering]);
+
+    expect({ blocked, outcomes: outcomes.map(outcomeOf) }).toEqual({
+      blocked: true,
+      outcomes: ['fulfilled', 'fulfilled'],
+    });
+    expect(await balanceIn(f)).toEqual(['230']);
+  });
 
   test('an undo from a version that noted nothing is answered again as it always was', async () => {
     const f = fixture!;

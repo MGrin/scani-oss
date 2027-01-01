@@ -10,13 +10,14 @@
  * commits, so what is asserted is what the second did after waiting.
  */
 
-import { afterEach, describe, expect, test } from 'bun:test';
-import { getDb } from '@scani/db';
+import { afterEach, describe, expect, spyOn, test } from 'bun:test';
+import { type DatabaseTransaction, getDb } from '@scani/db';
 import * as schema from '@scani/db/schema';
 import Decimal from 'decimal.js';
 import { and, eq } from 'drizzle-orm';
 import { Container } from 'typedi';
 import { MANUAL_EDIT_FLOW_SOURCE } from '../../src/lib/person-authored-sources';
+import { DeclaredTransferService } from '../../src/services/holdings/DeclaredTransferService';
 import { RecordHoldingMovementUseCase } from '../../src/use-cases/RecordHoldingMovementUseCase';
 import { UpdateHoldingUseCase } from '../../src/use-cases/UpdateHoldingUseCase';
 import { committedRows } from '../../test/helpers/committed-rows';
@@ -27,7 +28,13 @@ import {
   makeToken,
   seedReading,
 } from '../../test/helpers/factories-extra';
-import { raceBehind } from '../../test/helpers/lock-wait';
+import {
+  backendPid,
+  latch,
+  outcomeOf,
+  raceBehind,
+  waitUntilBlocked,
+} from '../../test/helpers/lock-wait';
 
 const created = committedRows();
 afterEach(created.drop);
@@ -186,6 +193,93 @@ describe('concurrent changes to one holding (SC-1525)', () => {
 
     expect(blocked).toBe(true);
     expect(await balanceOf(pair.source.id)).toBe('490');
+    expect(await balanceOf(pair.destination.id)).toBe('130');
+  });
+});
+
+describe('two transfers between the same two holdings, in opposite directions, at once', () => {
+  /**
+   * The first is held where it looks up its destination, until the second has
+   * got that far too or is seen waiting for the first. Each used to hold its
+   * own source there, and then wait for the other's.
+   */
+  test.each(['a movement', 'a balance edit'] as const)('declared as %s: both land', async (as) => {
+    const pair = await committedPair();
+    const declare = (
+      from: typeof pair.source,
+      to: typeof pair.source,
+      left: string,
+      tx: DatabaseTransaction
+    ) => {
+      const destination = { accountId: to.accountId, holdingId: to.id };
+      return as === 'a movement'
+        ? recordMovement().execute(
+            {
+              direction: 'transfer',
+              holdingId: from.id,
+              amount: '10',
+              occurredAt: MOVED_AT,
+              destinationAccountId: destination.accountId,
+              destinationHoldingId: destination.holdingId,
+            },
+            pair.userId,
+            tx
+          )
+        : updateHolding().execute(
+            from.id,
+            {
+              balance: left,
+              editCause: 'flow',
+              editOccurredAt: new Date(MOVED_AT),
+              editOutflow: { decision: 'internal', destination },
+            },
+            pair.userId,
+            tx
+          );
+    };
+    const declared = Container.get(DeclaredTransferService);
+    const find = declared.destinationHolding.bind(declared);
+    const firstThere = latch();
+    const secondThere = latch();
+    const proceed = latch();
+    let calls = 0;
+    const gate = spyOn(declared, 'destinationHolding').mockImplementation(async (...args) => {
+      calls += 1;
+      (calls === 1 ? firstThere : secondThere).open();
+      await proceed.passed;
+      return await find(...args);
+    });
+    let firstPid: number | undefined;
+    let secondPid: number | undefined;
+    const first = getDb().transaction(async (tx) => {
+      firstPid = await backendPid(tx);
+      await declare(pair.source, pair.destination, '490', tx);
+    });
+    let second: Promise<unknown> = Promise.resolve();
+    let blocked = false;
+    try {
+      await Promise.race([firstThere.passed, first]);
+      second = getDb().transaction(async (tx) => {
+        secondPid = await backendPid(tx);
+        // As it stands once the first has landed, which this one waits for.
+        await declare(pair.destination, pair.source, '130', tx);
+      });
+      second.catch(() => undefined);
+      blocked = await waitUntilBlocked(
+        { pid: () => secondPid, settled: Promise.race([secondThere.passed, second]) },
+        firstPid!
+      );
+    } finally {
+      proceed.open();
+    }
+    const outcomes = await Promise.allSettled([first, second]);
+    gate.mockRestore();
+
+    expect({ blocked, outcomes: outcomes.map(outcomeOf) }).toEqual({
+      blocked: true,
+      outcomes: ['fulfilled', 'fulfilled'],
+    });
+    expect(await balanceOf(pair.source.id)).toBe('500');
     expect(await balanceOf(pair.destination.id)).toBe('130');
   });
 });

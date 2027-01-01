@@ -30,6 +30,7 @@ import { seedHoldingCache } from '../../../../test/helpers/engine-guard';
 import { makeCredential, makeInstitution, makeUser } from '../../../../test/helpers/factories';
 import { makeAccount, makeHolding, makeToken } from '../../../../test/helpers/factories-extra';
 import { expectLabelsSettled } from '../../../../test/helpers/labels-settled';
+import { backendPid, latch, outcomeOf, waitUntilBlocked } from '../../../../test/helpers/lock-wait';
 import { differencesOf } from '../../../../test/helpers/shadow-runs';
 
 const SOURCE = 'test-feed';
@@ -740,10 +741,12 @@ describe('a destination that takes no mirror leg', () => {
           ]),
           tx
         );
-        expect(asked.mock.calls.map(([userId, accountId]) => [userId, accountId])).toEqual([
-          [w.userId, walletAccount.id],
-        ]);
-        expect(await asked.mock.results[0]?.value).toBeNull();
+        // The rule's own destination is asked about too, for the batch's locks.
+        const aboutWallet = asked.mock.calls.findIndex(
+          ([userId, accountId]) => userId === w.userId && accountId === walletAccount.id
+        );
+        expect(aboutWallet).toBeGreaterThanOrEqual(0);
+        expect(await asked.mock.results[aboutWallet]?.value).toBeNull();
       } finally {
         asked.mockRestore();
       }
@@ -1037,6 +1040,70 @@ describe('a mirror leg, committed', () => {
       .where(and(eq(schema.holdings.accountId, w.savingsAccountId)));
     expect(balances).toEqual([{ balance: '250' }]);
     await expectLabelsSettled(w.userId);
+  });
+
+  test('the holding a rule sends money to is locked with the batch’s own, before any row is written', async () => {
+    const symbol = freshSymbol();
+    createdSymbols.push(symbol);
+    const { w, from, to } = await getDb().transaction(async (tx) => {
+      const made = await world(tx, { symbol });
+      createdUserIds.push(made.userId);
+      createdInstitutionIds.push(made.sourceInstitutionId, made.savingsInstitutionId);
+      // The destination first in id order, so whoever takes both takes it first.
+      const held = { userId: made.userId, tokenId: made.tokenId, balance: '0' };
+      const low = `00000000${randomUUID().slice(8)}`;
+      const high = `ffffffff${randomUUID().slice(8)}`;
+      await makeHolding(tx, {
+        ...held,
+        id: low,
+        accountId: made.savingsAccountId,
+        kind: 'snapshot',
+      });
+      await makeHolding(tx, {
+        ...held,
+        id: high,
+        accountId: made.sourceAccountId,
+        source: 'ingest-backfill',
+        kind: 'feed',
+      });
+      return { w: made, from: high, to: low };
+    });
+    const take = (tx: DatabaseTransaction, id: string) =>
+      tx
+        .select({ id: schema.holdings.id })
+        .from(schema.holdings)
+        .where(eq(schema.holdings.id, id))
+        .for('no key update');
+    const locked = latch();
+    const proceed = latch();
+    let undoPid: number | undefined;
+    let batchPid: number | undefined;
+    // What an undo of a transfer between the two holdings does.
+    const undo = getDb().transaction(async (tx) => {
+      undoPid = await backendPid(tx);
+      await take(tx, to);
+      locked.open();
+      await proceed.passed;
+      await take(tx, from);
+    });
+    let batch: Promise<unknown> = Promise.resolve();
+    let blocked = false;
+    try {
+      await Promise.race([locked.passed, undo]);
+      batch = getDb().transaction(async (tx) => {
+        batchPid = await backendPid(tx);
+        await ingest(payments(w), tx);
+      });
+      blocked = await waitUntilBlocked({ pid: () => batchPid, settled: batch }, undoPid!);
+    } finally {
+      proceed.open();
+    }
+    const outcomes = await Promise.allSettled([undo, batch]);
+
+    expect({ blocked, outcomes: outcomes.map(outcomeOf) }).toEqual({
+      blocked: true,
+      outcomes: ['fulfilled', 'fulfilled'],
+    });
   });
 
   test('a mirror pair cannot be unlinked: unlinking would leave the leg and its anchor with nothing to pair', async () => {

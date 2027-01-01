@@ -115,6 +115,10 @@ function seed(candidates: BalanceGapCandidate[]): {
 
   Container.set(HoldingBalanceObservationRepository, {
     findGapCandidatesForUser: async () => candidates,
+    findById: async (id: string) => {
+      const row = candidates.find((candidate) => candidate.observationId === id);
+      return row ? { ...row, userId: USER } : null;
+    },
     lockForGapAnswer: async (id: string) =>
       candidates.find((row) => row.observationId === id) ?? null,
     setGapReview: async (args: {
@@ -134,6 +138,9 @@ function seed(candidates: BalanceGapCandidate[]): {
   Container.set(HoldingRepository, {
     findById: async (id: string) =>
       ({ id, userId: USER, tokenId: 'token-1', lastUpdated: new Date() }) as never,
+    findIdsOfTransfers: async () => [],
+    findIdsAtDestinations: async () => [],
+    lockInIdOrder: async () => undefined,
   } as unknown as HoldingRepository);
 
   Container.set(UserRepository, {

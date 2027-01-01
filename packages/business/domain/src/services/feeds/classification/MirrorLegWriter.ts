@@ -143,6 +143,10 @@ export class MirrorLegWriter {
       };
     }
 
+    // Before its records. An import took it with its own (`FeedClassifier.legHoldings`).
+    if (existing) {
+      await this.holdings.lockInIdOrder(source.userId, [existing.id], new Set(), tx);
+    }
     const landing = existing
       ? await this.reuse(existing, source, quantity, tx)
       : await this.open(destination, source, quantity, tx);
