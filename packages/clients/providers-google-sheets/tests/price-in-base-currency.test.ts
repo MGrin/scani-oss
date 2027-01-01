@@ -30,7 +30,7 @@ describe('priceInBaseCurrency', () => {
   it('converts a CAD listing into the base currency', async () => {
     const outcome = await priceInBaseCurrency({
       rawPrice: PRIMARY.cad,
-      currency: 'CAD',
+      quotedIn: 'CAD',
       baseCurrencySymbol: 'USD',
       timestamp: new Date(),
       convertPrice: converts(CAD_USD),
@@ -51,7 +51,7 @@ describe('priceInBaseCurrency', () => {
     async ({ cad }) => {
       const outcome = await priceInBaseCurrency({
         rawPrice: cad,
-        currency: 'CAD',
+        quotedIn: 'CAD',
         baseCurrencySymbol: 'USD',
         timestamp: new Date(),
         convertPrice: refuses('CAD->USD rate lookup failed: The operation was aborted.'),
@@ -72,7 +72,7 @@ describe('priceInBaseCurrency', () => {
   it('refuses rather than reporting a zero price', async () => {
     const outcome = await priceInBaseCurrency({
       rawPrice: PRIMARY.cad,
-      currency: 'CAD',
+      quotedIn: 'CAD',
       baseCurrencySymbol: 'USD',
       timestamp: new Date(),
       convertPrice: refuses('no CAD->USD rate available upstream'),
@@ -91,7 +91,7 @@ describe('priceInBaseCurrency', () => {
   it('refuses when the currency is unknown, attempting no conversion', async () => {
     const outcome = await priceInBaseCurrency({
       rawPrice: PRIMARY.cad,
-      currency: undefined,
+      quotedIn: undefined,
       baseCurrencySymbol: 'USD',
       timestamp: new Date(),
       convertPrice: never,
@@ -99,8 +99,42 @@ describe('priceInBaseCurrency', () => {
     });
 
     expect(outcome.ok).toBe(false);
-    expect((outcome as { reason: string }).reason).toContain('no exchange currency known');
+    expect((outcome as { reason: string }).reason).toContain('no known currency');
     expect(JSON.stringify(outcome)).not.toContain(PRIMARY.cad);
+  });
+
+  it.each([
+    ['GBX', '250', 'GBP', '2.5'],
+    ['GBP', '250', 'GBP', '250'],
+    ['USD', '250', 'USD', '250'],
+    ['ZAC', '250', 'ZAR', '2.5'],
+    ['ILA', '250', 'ILS', '2.5'],
+  ])('reads a %s quote of %s in whole %s', async (quotedIn, rawPrice, whole, amount) => {
+    const asked: unknown[] = [];
+    await priceInBaseCurrency({
+      rawPrice,
+      quotedIn,
+      baseCurrencySymbol: 'USD',
+      timestamp: new Date(),
+      convertPrice: async (price, from, to) => {
+        asked.push([price, from, to]);
+        return { ok: true, price };
+      },
+      symbol: 'FOO.L',
+    });
+    expect(asked).toEqual([[amount, whole, 'USD']]);
+  });
+
+  it.each(['#N/A', 'Loading...', 'USX', ''])('refuses the unit %p', async (quotedIn) => {
+    const outcome = await priceInBaseCurrency({
+      rawPrice: '250',
+      quotedIn,
+      baseCurrencySymbol: 'USD',
+      timestamp: new Date(),
+      convertPrice: never,
+      symbol: 'FOO.L',
+    });
+    expect(outcome.ok).toBe(false);
   });
 
   it('delegates a same-currency price to the converter, which passes it through', async () => {
@@ -109,7 +143,7 @@ describe('priceInBaseCurrency', () => {
 
     const outcome = await priceInBaseCurrency({
       rawPrice: '33.06',
-      currency: 'USD',
+      quotedIn: 'USD',
       baseCurrencySymbol: 'USD',
       timestamp: new Date(),
       convertPrice: passthrough,

@@ -93,6 +93,10 @@ Finnhub stocks land here, the rest go to Finnhub / CoinGecko).
   serializes cross-process refreshes — Google Sheets API is rate-
   limited per-spreadsheet, not per-app, so concurrent workers would
   thrash without it.
+- Each line of the sheet is A symbol, B price, C date added, D currency,
+  B and D by GOOGLEFINANCE for the same ticker. D alone says what B is
+  worth (`GBX` is pence). A line without D gets it at the next read; when
+  Google gives no currency we know, the price is withheld and logged.
 - Only supports live-price requests. Historical pricing falls through
   to the registry's HistoricalPriceProvider chain (DeFiLlama / Kraken
   OHLC / etc.).
