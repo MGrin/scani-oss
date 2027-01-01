@@ -75,11 +75,11 @@ const FIXTURES = join(
 );
 const FIXTURE_ISIN = 'XX0000000019';
 
-const BROKERS = [
+const BROKERS: Array<{ file: string; currency: string; cash: string }> = [
   { file: 'trade-republic.csv', currency: 'EUR', cash: '900' },
   { file: 'trading212.csv', currency: 'GBP', cash: '903' },
   { file: 'degiro-account.csv', currency: 'EUR', cash: '902' },
-] as const;
+];
 
 describe('FileImportProcessor: a broker export', () => {
   const created = { users: [] as string[], tokens: [] as string[], institutions: [] as string[] };

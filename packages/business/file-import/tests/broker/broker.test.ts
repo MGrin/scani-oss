@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { join } from 'node:path';
 import { Decimal } from '@scani/shared';
 import { type ParseResult, parseStatement } from '../../src/index';
+import type { BrokerCode } from '../../src/types';
 
 const fixture = (name: string) =>
   Bun.file(join(import.meta.dir, '../fixtures/broker', name)).text();
@@ -26,11 +27,11 @@ const ids = (result: ParseResult) => [
   ...(result.trades ?? []).map((trade) => trade.id),
 ];
 
-const FILES = [
+const FILES: Array<{ file: string; broker: BrokerCode; cash: Record<string, string> }> = [
   { file: 'trade-republic.csv', broker: 'trade-republic', cash: { EUR: '900' } },
   { file: 'trading212.csv', broker: 'trading212', cash: { GBP: '903' } },
   { file: 'degiro-account.csv', broker: 'degiro', cash: { EUR: '902' } },
-] as const;
+];
 
 describe.each(FILES)('$file', ({ file, broker, cash }) => {
   test('a deposit, a buy, a sell and a dividend give the shares and the cash', async () => {
