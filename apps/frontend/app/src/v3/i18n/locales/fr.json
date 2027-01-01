@@ -3038,7 +3038,7 @@
         },
         "reopen": {
           "internal": "Le dépôt que ceci avait enregistré sur l’autre compte est supprimé avec lui — sinon votre prochaine réponse compterait cet argent deux fois. Si la réponse avait modifié le solde de ce compte, cette modification est également annulée. Le transfert rejoint la file.",
-          "internalCreated": "Ce compte ne suivait aucun de ces jetons avant votre réponse : Scani avait donc créé la position en plus du dépôt. Les deux sont supprimés — sauf si quelque chose d’autre a été enregistré sur cette position depuis, auquel cas elle reste. Le transfert rejoint la file, et aucun autre solde ne change.",
+          "internalCreated": "Ce compte ne suivait aucun de ces jetons avant votre réponse : Scani avait donc créé la position en plus du dépôt. Les deux sont supprimés — sauf si quelque chose d’autre a été enregistré sur cette position depuis, auquel cas elle reste et le montant de son ouverture est retiré, sauf si un nouveau solde a été saisi depuis. Le transfert rejoint la file, et aucun autre solde ne change.",
           "leftControl": "La plus-value que ceci avait comptabilisée sort de votre total réalisé jusqu’à ce que vous y répondiez à nouveau, et le paiement sortant rejoint la file.",
           "default": "Le paiement sortant rejoint la file, et rien à son sujet n’est tranché tant que vous n’y avez pas répondu à nouveau.",
           "declared": "Il s’agit d’un transfert que vous avez enregistré vous-même : l’annuler remet donc les deux soldes dans l’état où ils étaient avant — le compte d’où il est parti remonte, celui où il est arrivé redescend — et supprime les deux écritures. Il ne rejoint pas la file : il n’y a plus de question à trancher."
