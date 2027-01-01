@@ -188,6 +188,33 @@ a token off the `unpriceableUntil` cooldown exactly as a stored day
 does; a bar dropped on a day the run did not ask for does not. A manual
 price that would be dropped is refused with the positive-price error.
 
+## How a share known only by its ISIN is priced
+
+A broker's CSV names a share by its ISIN. An ISIN is not a ticker, so
+Scani first finds the listing it belongs to, and asks two sources:
+[OpenFIGI](https://www.openfigi.com/api), which lists the tickers of an
+ISIN at every venue, and Yahoo Finance's search.
+
+- Yahoo's listing is taken when OpenFIGI has the same ticker under that
+  ISIN. Yahoo alone is not enough: it can still answer with a company's
+  current share for an ISIN that a reverse split retired, and that price
+  is for a different amount of the company.
+- When Yahoo has no answer and the ISIN is a US one, the ticker of
+  OpenFIGI's US composite is the listing.
+- Otherwise there is no listing: an unknown or mistyped ISIN, a bond,
+  more than one candidate, or two sources that disagree. The holding then
+  has no value, and its details say why.
+
+Every listing of one ISIN is the same security, so the venue does not
+change what a holding is worth. The quote names its currency and unit,
+and Scani converts from that. The currency you paid in plays no part.
+
+The verdict is kept on the token and looked up again after seven days. A
+lookup that fails is no verdict, and is tried again at the next pricing
+run. Yahoo Finance gives both the current price and the history. An
+install priced by Scani Cloud has no Yahoo Finance, so such a share
+stays without a price there.
+
 ## How an exchange rate is asked
 
 Every fiat rate comes from a named central bank's published table, read

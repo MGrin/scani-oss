@@ -930,6 +930,7 @@
         "source": "Sumber",
         "added": "Ditambahkan",
         "price": "Harga",
+        "unlistedIsinNote": "Kami tidak dapat memastikan pencatatan bursa mana yang sesuai dengan ISIN ini, jadi kami tidak menampilkan harga daripada menebaknya. Aset ini dikeluarkan dari kekayaan bersih Anda, bukan dihitung sebagai nol.",
         "unpriceableNote": "Tidak ada sumber yang pernah memberi harga untuk token ini, dan untuk sementara kami berhenti bertanya. Token ini dikeluarkan dari kekayaan bersih Anda, bukan dihitung sebagai nol.",
         "priceAge": "Usia harga",
         "staleNote": "Kutipan harga di balik nilai ini lebih lama daripada yang kami anggap terkini untuk jenis harga ini. Nilainya adalah nilai pada saat itu, dan tetap dihitung dalam total Anda.",

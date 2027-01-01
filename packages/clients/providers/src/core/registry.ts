@@ -35,9 +35,11 @@ import {
   isCredentialValidator,
   isCurrentPriceProvider,
   isHistoricalPriceProvider,
+  isSecurityListingProvider,
   isTokenIdentityProvider,
   isTransactionsProvider,
   type ProviderBase,
+  type SecurityListingProvider,
   type TokenIdentityProvider,
   type TransactionsProvider,
 } from './capabilities';
@@ -54,6 +56,7 @@ export class ProviderRegistry {
   private readonly balanceFetchers: BalanceProvider[] = [];
   private readonly transactionsFetchers: TransactionsProvider[] = [];
   private readonly identityEnrichers: TokenIdentityProvider[] = [];
+  private readonly securityListers: SecurityListingProvider[] = [];
   private readonly credentialValidators: CredentialValidator[] = [];
   private readonly addressValidators: AddressValidatorProvider[] = [];
   private readonly accountDiscoverers: AccountDiscoveryProvider[] = [];
@@ -86,6 +89,9 @@ export class ProviderRegistry {
     }
     if (isTokenIdentityProvider(provider)) {
       this.identityEnrichers.push(provider);
+    }
+    if (isSecurityListingProvider(provider)) {
+      this.securityListers.push(provider);
     }
     if (isCredentialValidator(provider)) {
       this.credentialValidators.push(provider);
@@ -187,6 +193,12 @@ export class ProviderRegistry {
       path in TokenService runs every one in parallel. */
   getIdentityEnrichers(): readonly TokenIdentityProvider[] {
     return this.identityEnrichers;
+  }
+
+  /** Who finds the listing of a security known by its ISIN. Null where no
+      provider that could price the listing is registered. */
+  getSecurityLister(): SecurityListingProvider | null {
+    return this.securityListers[0] ?? null;
   }
 
   /** All AI providers, in priority order. AIRouter walks this list as

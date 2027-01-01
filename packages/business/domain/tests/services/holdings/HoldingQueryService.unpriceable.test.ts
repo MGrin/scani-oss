@@ -26,6 +26,8 @@ interface Row {
   symbol: string;
   /** Present in the valuation result, i.e. we managed to price it. */
   price: string | null;
+  /** What the listing lookup said of a token known by its ISIN. */
+  listing?: { symbol: string | null; checkedAt: string };
 }
 
 function makeService(rows: Row[], unpriceableTokenIds: string[]): HoldingQueryService {
@@ -47,6 +49,7 @@ function makeService(rows: Row[], unpriceableTokenIds: string[]): HoldingQuerySe
       typeCode: 'crypto',
       iconUrl: null,
       isScamProbability: 0,
+      ...(row.listing ? { marketSegment: 'ISIN', providerMetadata: { listing: row.listing } } : {}),
     },
     account: {
       id: `account-${i}`,
@@ -158,5 +161,19 @@ describe('HoldingQueryService — the unpriceable flag', () => {
     );
     const holdings = await service.getHoldingsByAccountIdWithDetails(user);
     expect(holdings.map((h) => h.unpriceable)).toEqual([undefined, true, undefined]);
+  });
+
+  test('says why a share has no value when no listing was clear for its ISIN', async () => {
+    const checkedAt = '2026-08-14T00:00:00.000Z';
+    const service = makeService(
+      [
+        { symbol: 'US3696041033', price: null, listing: { symbol: null, checkedAt } },
+        { symbol: 'FR0000121014', price: null, listing: { symbol: 'MC.PA', checkedAt } },
+        { symbol: 'BTC', price: null },
+      ],
+      []
+    );
+    const holdings = await service.getHoldingsByAccountIdWithDetails(user);
+    expect(holdings.map((h) => h.unlistedIsin)).toEqual([true, undefined, undefined]);
   });
 });

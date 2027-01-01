@@ -49,6 +49,7 @@ export type PricingProviderKey =
   | 'coinGecko'
   | 'defiLlama'
   | 'finnhub'
+  | 'yahoo'
   | 'googleSheets';
 
 export class PricingProviderAdapter implements PricingProvider {
@@ -144,5 +145,6 @@ export const PRICING_PROVIDER_REGISTRY_KEYS: Record<PricingProviderKey, string> 
   coinGecko: 'coingecko',
   defiLlama: 'defillama',
   finnhub: 'finnhub',
+  yahoo: 'yahoo-finance',
   googleSheets: 'google-sheets',
 };

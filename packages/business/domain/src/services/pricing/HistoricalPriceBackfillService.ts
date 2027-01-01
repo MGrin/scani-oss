@@ -5,6 +5,7 @@ import type { PriceQuote, ProviderContext } from '@scani/providers/core/types';
 import { Container, Service } from 'typedi';
 import { TokenPriceRepository } from '../../repositories/TokenPriceRepository';
 import { TokenRepository } from '../../repositories/TokenRepository';
+import { IsinListingService } from './IsinListingService';
 import { isStorablePrice, PriceWriter } from './PriceWriter';
 import { hasExternalPricingAuthority } from './token-type-pricing';
 
@@ -83,6 +84,7 @@ export class HistoricalPriceBackfillService {
   private readonly tokenPriceRepository = Container.get(TokenPriceRepository);
   private readonly tokenRepository = Container.get(TokenRepository);
   private readonly priceWriter = Container.get(PriceWriter);
+  private readonly isinListings = Container.get(IsinListingService);
 
   /**
    * Backfill a contiguous range for ONE token in as few HTTP calls as
@@ -142,10 +144,15 @@ export class HistoricalPriceBackfillService {
     });
     if (neededDays.length === 0) return empty;
 
-    const token = await this.tokenRepository.findWithType(tokenId);
+    const stored = await this.tokenRepository.findWithType(tokenId);
     const baseToken = await this.tokenRepository.findById(baseTokenId);
-    if (!token || !baseToken) {
+    if (!stored || !baseToken) {
       return { ...empty, ...allMissing() };
+    }
+    const listed = await this.isinListings.withListings([stored]);
+    const token = listed.tokens[0] ?? stored;
+    if (listed.unanswered.has(token.id)) {
+      return { ...empty, ...allMissing(), attemptFailed: true };
     }
 
     // One clock read: the request's end, what "today" is, and the stamp of

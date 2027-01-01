@@ -990,6 +990,7 @@
         "syncBalance": "Sincronizar el saldo",
         "syncing": "Sincronizando…",
         "type": "Tipo",
+        "unlistedIsinNote": "No hemos podido determinar con certeza a qué cotización bursátil corresponde este ISIN, así que no mostramos un precio en lugar de adivinarlo. Queda fuera de tu patrimonio neto en lugar de contarse como cero.",
         "unpriceableNote": "Ninguna fuente ha cotizado nunca este token, y de momento hemos dejado de preguntar. Queda fuera de tu patrimonio neto en lugar de contarse como cero.",
         "priceAge": "Antigüedad del precio",
         "staleNote": "La cotización detrás de este valor es más antigua de lo que consideramos actual para este tipo de precio. El valor es el de ese momento y sigue contando en tus totales.",

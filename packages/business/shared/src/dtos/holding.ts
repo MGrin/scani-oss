@@ -326,6 +326,12 @@ export type HoldingWithDetails = {
    */
   unpriceable?: boolean;
   /**
+   * True when the holding has no value because its token is known by its ISIN
+   * alone and no exchange listing was clearly that security. Absent otherwise,
+   * also while the listing has not been looked up yet.
+   */
+  unlistedIsin?: boolean;
+  /**
    * A reading behind `value` is older than the staleness horizon of the asset
    * it prices — `STALENESS_HORIZON_MS` in `@scani/domain`'s engine
    * (`engine/price-at.ts`), which carries the reasoning (SC-956, foundation A3).
