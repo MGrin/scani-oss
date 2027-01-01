@@ -37,6 +37,7 @@ import { eq, inArray } from 'drizzle-orm';
 import { google } from 'googleapis';
 import type { ConversionOutcome } from './conversion-outcome';
 import { type ConvertPriceFn, priceInBaseCurrency } from './price-in-base-currency';
+import { currencyFormulaFor, readSheetQuotes, type SheetQuote } from './sheet-quotes';
 
 /**
  * Drizzle's jsonb column returns the parsed value (object) for tokens
@@ -106,6 +107,8 @@ export type CreateFailureResultFn = (
 /** Constants previously sourced from `@scani/pricing-providers`. */
 const PROVIDER_NAME_GOOGLE_SHEETS = 'Google Sheets (GOOGLEFINANCE)';
 const FINNHUB_BASE_URL = 'https://finnhub.io/api/v1';
+
+const NO_QUOTE: SheetQuote = { price: undefined, currency: undefined };
 
 type SheetsLogger = Pick<CustomLogger, 'debug' | 'info' | 'warn' | 'error'>;
 type RateLimiter = OutflowRateLimiter;
@@ -188,18 +191,22 @@ export class GoogleSheetsProvider implements CurrentPriceProvider {
     symbol: string,
     rawPrice: string,
     exchangeInfo: CachedExchangeInfo | null,
+    currency: string | undefined,
     baseCurrencySymbol: string,
     timestamp: Date
   ): Promise<ConversionOutcome> {
-    const currency = exchangeInfo?.currency;
-    const outcome = await priceInBaseCurrency({
-      rawPrice,
-      currency,
-      baseCurrencySymbol,
-      timestamp,
-      convertPrice: this.convertPriceFn,
-      symbol,
-    });
+    // With no exchange the formula asked for a bare ticker, and Google chose
+    // the listing: its currency is known then, but not whose price it is.
+    const outcome: ConversionOutcome = exchangeInfo
+      ? await priceInBaseCurrency({
+          rawPrice,
+          quotedIn: currency,
+          baseCurrencySymbol,
+          timestamp,
+          convertPrice: this.convertPriceFn,
+          symbol,
+        })
+      : { ok: false, reason: `no exchange known for ${symbol}, so the sheet may price another` };
 
     if (outcome.ok) {
       this.logger.debug(
@@ -220,7 +227,7 @@ export class GoogleSheetsProvider implements CurrentPriceProvider {
           toCurrency: baseCurrencySymbol,
           reason: outcome.reason,
         },
-        'Google Sheets: withholding price — currency conversion failed'
+        'Google Sheets: withholding price — no value in the base currency'
       );
     }
 
@@ -310,6 +317,7 @@ export class GoogleSheetsProvider implements CurrentPriceProvider {
       });
 
       const sheets = google.sheets({ version: 'v4', auth });
+      const access = { sheets, spreadsheetId: this.spreadsheetId, limiter: this.rateLimiter };
 
       const tokensWithExistingRows: Array<{
         token: schema.Token;
@@ -351,24 +359,18 @@ export class GoogleSheetsProvider implements CurrentPriceProvider {
           'Google Sheets: Reading prices for existing tokens in parallel'
         );
 
-        const ranges = tokensWithExistingRows.map(({ rowNumber }) => `B${rowNumber}`);
-
         try {
-          const batchResponse = await this.rateLimiter.execute(async () => {
-            return await sheets.spreadsheets.values.batchGet({
-              spreadsheetId: this.spreadsheetId!,
-              ranges,
-            });
-          });
-
-          const valueRanges = batchResponse.data.valueRanges || [];
+          const quotes = await readSheetQuotes(
+            access,
+            tokensWithExistingRows.map(({ rowNumber }) => rowNumber)
+          );
 
           for (let i = 0; i < tokensWithExistingRows.length; i++) {
             const tokenRow = tokensWithExistingRows[i];
             if (!tokenRow) continue;
 
             const { token, rowNumber } = tokenRow;
-            const priceValue = valueRanges[i]?.values?.[0]?.[0];
+            const { price: priceValue, currency } = quotes[i] ?? NO_QUOTE;
 
             if (isValidPrice(priceValue)) {
               const parsedPrice = parseInternationalNumber(priceValue);
@@ -376,6 +378,7 @@ export class GoogleSheetsProvider implements CurrentPriceProvider {
                 token.symbol,
                 parsedPrice!.toString(),
                 this.exchangeInfoOf(token.providerMetadata, token.symbol),
+                currency,
                 baseCurrencySymbol,
                 timestamp
               );
@@ -429,14 +432,8 @@ export class GoogleSheetsProvider implements CurrentPriceProvider {
           const individualReadPromises = tokensWithExistingRows.map(
             async ({ token, rowNumber }) => {
               try {
-                const priceResponse = await this.rateLimiter.execute(async () => {
-                  return await sheets.spreadsheets.values.get({
-                    spreadsheetId: this.spreadsheetId!,
-                    range: `B${rowNumber}`,
-                  });
-                });
-
-                const priceValue = priceResponse.data.values?.[0]?.[0];
+                const [quote] = await readSheetQuotes(access, [rowNumber]);
+                const { price: priceValue, currency } = quote ?? NO_QUOTE;
 
                 if (isValidPrice(priceValue)) {
                   const parsedPrice = parseInternationalNumber(priceValue);
@@ -444,6 +441,7 @@ export class GoogleSheetsProvider implements CurrentPriceProvider {
                     token.symbol,
                     parsedPrice!.toString(),
                     this.exchangeInfoOf(token.providerMetadata, token.symbol),
+                    currency,
                     baseCurrencySymbol,
                     timestamp
                   );
@@ -553,7 +551,12 @@ export class GoogleSheetsProvider implements CurrentPriceProvider {
 
             const formula = this.createGoogleFinanceFormula(symbol, exchangeInfo);
 
-            newRows.push([symbol, formula, new Date().toISOString()]);
+            newRows.push([
+              symbol,
+              formula,
+              new Date().toISOString(),
+              currencyFormulaFor(formula) ?? '',
+            ]);
 
             await this.updateTokenGoogleSheetsMetadata(token.id, rowNumber, exchangeInfo);
 
@@ -570,7 +573,7 @@ export class GoogleSheetsProvider implements CurrentPriceProvider {
           await this.rateLimiter.execute(async () => {
             return await sheets.spreadsheets.values.append({
               spreadsheetId: this.spreadsheetId!,
-              range: 'A:C',
+              range: 'A:D',
               valueInputOption: 'USER_ENTERED',
               requestBody: {
                 values: newRows,
@@ -592,17 +595,11 @@ export class GoogleSheetsProvider implements CurrentPriceProvider {
 
         await new Promise((resolve) => setTimeout(resolve, 2000));
 
-        const newTokenRanges = tokensToAdd.map((_, index) => `B${nextRow + index}`);
-
         try {
-          const batchReadResponse = await this.rateLimiter.execute(async () => {
-            return await sheets.spreadsheets.values.batchGet({
-              spreadsheetId: this.spreadsheetId!,
-              ranges: newTokenRanges,
-            });
-          });
-
-          const valueRanges = batchReadResponse.data.valueRanges || [];
+          const quotes = await readSheetQuotes(
+            access,
+            tokensToAdd.map((_, index) => nextRow + index)
+          );
 
           for (let index = 0; index < tokensToAdd.length; index++) {
             const tokenData = tokensToAdd[index];
@@ -610,7 +607,7 @@ export class GoogleSheetsProvider implements CurrentPriceProvider {
 
             const { token, exchangeInfo } = tokenData;
             const rowNumber = nextRow + index;
-            const priceValue = valueRanges[index]?.values?.[0]?.[0];
+            const { price: priceValue, currency } = quotes[index] ?? NO_QUOTE;
 
             if (isValidPrice(priceValue)) {
               const parsedPrice = parseInternationalNumber(priceValue);
@@ -618,6 +615,7 @@ export class GoogleSheetsProvider implements CurrentPriceProvider {
                 token.symbol,
                 parsedPrice!.toString(),
                 exchangeInfo,
+                currency,
                 baseCurrencySymbol,
                 timestamp
               );
@@ -672,14 +670,8 @@ export class GoogleSheetsProvider implements CurrentPriceProvider {
             const rowNumber = nextRow + index;
 
             try {
-              const priceResponse = await this.rateLimiter.execute(async () => {
-                return await sheets.spreadsheets.values.get({
-                  spreadsheetId: this.spreadsheetId!,
-                  range: `B${rowNumber}`,
-                });
-              });
-
-              const priceValue = priceResponse.data.values?.[0]?.[0];
+              const [quote] = await readSheetQuotes(access, [rowNumber]);
+              const { price: priceValue, currency } = quote ?? NO_QUOTE;
 
               if (isValidPrice(priceValue)) {
                 const parsedPrice = parseInternationalNumber(priceValue);
@@ -687,6 +679,7 @@ export class GoogleSheetsProvider implements CurrentPriceProvider {
                   token.symbol,
                   parsedPrice!.toString(),
                   exchangeInfo,
+                  currency,
                   baseCurrencySymbol,
                   timestamp
                 );

@@ -21,6 +21,8 @@
  * not know.
  */
 
+import { readQuoteUnit } from '@scani/providers/core/utils/quote-unit';
+import Decimal from 'decimal.js';
 import type { ConversionOutcome } from './conversion-outcome';
 
 export type ConvertPriceFn = (
@@ -38,23 +40,29 @@ export type ConvertPriceFn = (
  * converted price stands rather than being overwritten by a wrong one.
  * Both previous answers — the native figure and `'0'` — were prices; a
  * value whose currency could not be established is not one.
+ *
+ * `quotedIn` is the code the sheet gives for this very listing, never one
+ * derived from its exchange: London lists shares in pence (`GBX`), pounds and
+ * dollars alike.
  */
 export async function priceInBaseCurrency(args: {
   rawPrice: string;
-  currency: string | undefined;
+  quotedIn: string | undefined;
   baseCurrencySymbol: string;
   timestamp: Date;
   convertPrice: ConvertPriceFn;
   symbol: string;
 }): Promise<ConversionOutcome> {
-  const { rawPrice, currency, baseCurrencySymbol, timestamp, convertPrice, symbol } = args;
+  const { rawPrice, quotedIn, baseCurrencySymbol, timestamp, convertPrice, symbol } = args;
 
-  if (!currency) {
+  const unit = readQuoteUnit(quotedIn);
+  if (!unit) {
     return {
       ok: false,
-      reason: `no exchange currency known for ${symbol}, so its price cannot be expressed in ${baseCurrencySymbol}`,
+      reason: `no known currency for ${symbol} (the sheet says '${quotedIn ?? ''}'), so its price cannot be expressed in ${baseCurrencySymbol}`,
     };
   }
 
-  return convertPrice(rawPrice, currency, baseCurrencySymbol, timestamp);
+  const price = new Decimal(rawPrice).div(unit.perCurrency).toString();
+  return convertPrice(price, unit.currency, baseCurrencySymbol, timestamp);
 }
