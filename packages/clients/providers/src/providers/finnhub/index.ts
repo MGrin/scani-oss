@@ -231,6 +231,8 @@ export class FinnhubProvider implements HistoricalPriceProvider, TokenIdentityPr
     // Skip enrichment for fiat codes — Frankfurter owns the fiat-pricing
     // path.
     if (isFiatCode(sym)) return null;
+    // A security known by its ISIN alone has no ticker to ask a quote for.
+    if (/^[A-Z]{2}[A-Z0-9]{9}\d$/.test(sym)) return null;
     const normalized = normalizeForFinnhubSymbol(sym);
     if (!normalized) return null;
     const exchangeInfo = detectExchangeInfo(sym);

@@ -1,5 +1,11 @@
 import type { NewHoldingTransaction } from '@scani/db/schema';
-import { type ParsedTransaction, type ParseResult, statementPayee } from '@scani/file-import';
+import {
+  type ParsedTrade,
+  type ParsedTransaction,
+  type ParseResult,
+  statementPayee,
+  type TradedSecurity,
+} from '@scani/file-import';
 import { createComponentLogger } from '@scani/logging';
 import Decimal from 'decimal.js';
 import { Service } from 'typedi';
@@ -22,7 +28,20 @@ export type StatementRow = Pick<
   occurredAt: Date;
   externalId: string;
   counterparty: string | null;
+  /** Shared by the two sides of a currency conversion. */
+  groupKey?: string;
 };
+
+/** A movement of a security. The write path derives its cash and fee rows. */
+export type StatementTrade = Pick<
+  ParsedTrade,
+  'kind' | 'security' | 'quantity' | 'price' | 'cash' | 'fee'
+> &
+  Pick<StatementRow, 'externalId' | 'occurredAt' | 'source' | 'sourceMetadata' | 'rawPayload'>;
+
+/** What the catalog calls a traded security; an ISIN stands in for the ticker no broker gives. */
+export const tradedSymbol = (security: TradedSecurity) =>
+  security.type === 'isin' ? security.isin : security.symbol;
 
 /** One parsed transaction: its row, then its fee row when it has one. */
 export interface StatementLine {
@@ -61,6 +80,8 @@ export interface StatementIngesterResult {
   closes: StatementClose[];
   /** The securities a positions statement reports at its period end. */
   positions: StatementPosition[];
+  /** Every movement of a security in a broker's file, in file order. */
+  trades: StatementTrade[];
   /** The parser's own warnings. */
   warnings: string[];
 }
@@ -70,6 +91,9 @@ const unknownCurrency = (currency: string) =>
 
 const unknownPosition = (symbol: string) =>
   `Unknown symbol '${symbol}' — this position was not imported`;
+
+const unknownTraded = (symbol: string, trades: number) =>
+  `Could not identify '${symbol}' — its ${trades === 1 ? 'trade was' : `${trades} trades were`} not imported`;
 
 const ambiguousPosition = (symbol: string) =>
   `Ambiguous ticker '${symbol}' — more than one listing has it, so this position was not imported`;
@@ -101,6 +125,14 @@ export function statementWarnings(
           ? [unknownPosition(position.symbol)]
           : []
     ),
+    ...[...new Set(result.trades.map((trade) => tradedSymbol(trade.security)))]
+      .filter((symbol) => unknownCurrencies.has(symbol))
+      .map((symbol) =>
+        unknownTraded(
+          symbol,
+          result.trades.filter((trade) => tradedSymbol(trade.security) === symbol).length
+        )
+      ),
   ];
 }
 
@@ -121,7 +153,7 @@ export class StatementTransactionIngester {
         .trim()
         .toUpperCase();
 
-    const sourceTag = `statement-${parseResult.format}`;
+    const sourceTag = `statement-${parseResult.broker ?? parseResult.format}`;
 
     // Row ordinals guarantee a deterministic external_id for formats
     // (CSV, QIF) that lack a natural one — keeps re-uploads idempotent
@@ -143,7 +175,8 @@ export class StatementTransactionIngester {
       // negative = debit). Store as-is and derive `kind` from sign —
       // fiat rows have no "swap" concept.
       const amt = new Decimal(tx.amount);
-      const kind = amt.isPositive() ? 'deposit' : amt.isNegative() ? 'withdraw' : 'unknown';
+      const kind =
+        tx.kind ?? (amt.isPositive() ? 'deposit' : amt.isNegative() ? 'withdraw' : 'unknown');
 
       const occurredAt = tx.date;
       const externalId = this.buildExternalId(tx, ordinal);
@@ -165,8 +198,11 @@ export class StatementTransactionIngester {
             bankTemplate: parseResult.bankTemplate ?? null,
             format: parseResult.format,
             ...(payee === null ? {} : { counterpartyFrom: 'description' }),
+            ...(tx.income ? { income: tx.income } : {}),
+            ...(tx.paidBy ? { paidBy: tx.paidBy } : {}),
           },
           rawPayload,
+          ...(tx.group ? { groupKey: tx.group } : {}),
         },
       ];
 
@@ -212,6 +248,26 @@ export class StatementTransactionIngester {
       lines.push({ currency, rows });
     }
 
+    const trades = (parseResult.trades ?? []).map(
+      (trade): StatementTrade => ({
+        kind: trade.kind,
+        security: trade.security,
+        quantity: trade.quantity,
+        price: trade.price,
+        cash: trade.cash,
+        fee: trade.fee,
+        externalId: trade.id,
+        occurredAt: trade.date,
+        source: sourceTag,
+        sourceMetadata: {
+          description: trade.description,
+          bankTemplate: parseResult.bankTemplate ?? null,
+          format: parseResult.format,
+        },
+        rawPayload: trade.raw,
+      })
+    );
+
     // Anchor balance-at-time at the statement's period end via a single
     // closing balance. Intra-statement running balances are ignored — one
     // anchor per upload is enough.
@@ -256,6 +312,7 @@ export class StatementTransactionIngester {
         lineCount: lines.length,
         closeCount: closes.length,
         positionCount: positions.length,
+        tradeCount: trades.length,
       },
       'Statement ingestion complete'
     );
@@ -266,6 +323,7 @@ export class StatementTransactionIngester {
       lines,
       closes,
       positions,
+      trades,
       warnings,
     };
   }
@@ -274,6 +332,7 @@ export class StatementTransactionIngester {
   // re-uploads dedup; synthesize from (date, amount, description, ordinal)
   // only when nothing natural exists.
   private buildExternalId(tx: ParsedTransaction, ordinal: number): string {
+    if (tx.id) return tx.id;
     const natural =
       tx.raw?.id ?? tx.raw?.fitid ?? tx.raw?.FITID ?? tx.raw?.txid ?? tx.raw?.transactionId;
     if (natural) return `natural:${natural}`;
