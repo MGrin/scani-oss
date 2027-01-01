@@ -4,6 +4,8 @@ export {
   type StatementLine,
   type StatementPosition,
   type StatementRow,
+  type StatementTrade,
   StatementTransactionIngester,
   statementWarnings,
+  tradedSymbol,
 } from './StatementTransactionIngester';

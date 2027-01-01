@@ -4,14 +4,18 @@ export { statementFeeFromRawPayload } from './csv-parser';
 export type { SpreadsheetRefusalReason } from './spreadsheet';
 export { statementPayee } from './statement-payee';
 export type {
+  BrokerRefusal,
+  ParsedTrade,
   ParsedTransaction,
   ParseResult,
+  TradedSecurity,
 } from './types';
 export type { BudgetAppAccount, BudgetAppRow, SkipReason } from './ynab-register';
 
 import { createComponentLogger } from '@scani/logging';
 import { AI_COLUMN_MAPPING_WARNING } from '@scani/shared';
 import Papa from 'papaparse';
+import { parseBrokerCsv } from './broker';
 import { parseCamt053Statement } from './camt053-parser';
 import { parseCsvStatement } from './csv-parser';
 import { agreedCurrency, preambleCurrency } from './currency-hint';
@@ -108,6 +112,9 @@ export async function parseStatement(
 
   switch (format) {
     case 'csv': {
+      const broker = customMapping || bankTemplate ? null : parseBrokerCsv(content);
+      if (broker) return broker;
+
       let result = parseCsvStatement(content, bankTemplate, customMapping, { dateOrder });
 
       if (!customMapping && !bankTemplate && aiColumnDetector) {

@@ -38,3 +38,15 @@ own file, and none holds a real customer's data.
 
 A true binary `.xls` (an OLE compound file) is not read, so its test builds
 the eight-byte OLE signature itself rather than carrying a file.
+
+## Broker exports
+
+No broker publishes a description of its file, so each header was put together
+from open-source readers of real exports. Every row under it is made up: the
+company, the ISIN `XX0000000019` and the ids do not exist.
+
+| Fixture | Header taken from | How sure |
+|---|---|---|
+| `broker/trade-republic.csv` | [Portfolio Performance](https://github.com/portfolio-performance/portfolio)'s `TradeRepublicCSVExtractor` and its test files; [libtraderepublic](https://github.com/aritzmmartinez/libtraderepublic)'s `SCHEMA.md` | Both say they were checked against real exports |
+| `broker/trading212.csv` | [holdnote](https://github.com/Artvarna/holdnote)'s `docs/t212-csv-schema.md`; [capital-gains-calculator](https://github.com/KapJI/capital-gains-calculator) for the older `Total (GBP)` layout | The first says it is from real exports. The columns vary with the account |
+| `broker/degiro-account.csv` | [libdegiro](https://github.com/nyg/libdegiro)'s list of headers by language | The French one mirrors a real file, by its README. Nobody says the same of the German and Spanish ones |

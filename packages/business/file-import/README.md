@@ -6,6 +6,7 @@ Owns:
 
 - `parseStatement(content, filename?, opts?)` — unified entry point. Takes text or bytes. Detects the format from filename + content sniffing and dispatches to the right per-format parser. Returns `ParseResult` with transactions, extracted holdings, the resolved format, any warnings, and a `refusal` for a file it will not read.
 - `parseCsvStatement(content, bankTemplate?, customMapping?)` — column-mapped CSV parser. Built-in templates for Revolut / Tinkoff / Sberbank / Wise / Monzo; falls back to AI column detection when the caller injects an `aiColumnDetector` (see below).
+- `parseBrokerCsv(content)` — the exports of Trade Republic (Transaction export), Trading 212 (History) and DEGIRO (`Account.csv`, with English, Dutch, French, German or Spanish headers), tried before the bank templates. Returns trades beside the cash rows. A column nobody has described refuses the whole file by name, since it could hold money or shares; DEGIRO's `Transactions.csv` is refused because it has no cash and no dividends. Where each header comes from is in `tests/fixtures/README.md`.
 - `parseIbCsvStatement(content)` — Interactive Brokers' multi-section CSV; treated as its own format because the row shape differs.
 - `parseOfxStatement(content)` — OFX / QFX (Open Financial Exchange).
 - `parseQifStatement(content)` — Quicken Interchange Format.
@@ -57,6 +58,7 @@ Coverage:
 
 - `format-detector.test.ts` — extension + content sniffing + bank-template header matching.
 - `csv-parser.test.ts` — built-in templates + custom mapping + edge cases (empty rows, signed amounts, currency column).
+- `broker/broker.test.ts` — the three broker exports: shares and cash, stable row ids, refusals.
 - `ib-csv-parser.test.ts` — IB-specific multi-section parsing.
 - `ofx-parser.test.ts` — OFX bank-statement + credit-card statement paths.
 - `qif-parser.test.ts` — QIF record parsing + ambiguous date heuristics.
