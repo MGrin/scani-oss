@@ -141,6 +141,11 @@ bunx playwright test tests/auth/otp-sign-in.spec.ts --project=chromium --headed
    | `refactor:` | Code change with no behaviour change               | no                |
    | `chore:`    | Tooling, deps, CI, build — no product change       | no                |
 
+   A pull request that changes the product needs at least one `feat:`,
+   `fix:` or `perf:` commit, or a line in its body that says why not:
+   `Release note: none — <the reason>`. CI checks this. Its title stays a
+   plain sentence, without a prefix.
+
    Mark breaking changes with `!` after the type (`feat!: …`) or a
    `BREAKING CHANGE:` footer. While we're pre-1.0, breaking changes
    bump the minor (`0.X.0`), not the major — see

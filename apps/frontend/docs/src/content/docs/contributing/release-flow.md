@@ -102,8 +102,18 @@ but   fix(self-host): serve the nine security headers the nginx image never sent
 ```
 
 release-please logs `commit could not be parsed` at debug level and carries on.
-Nothing in CI reads that log. A commit subject is the one string here that
-**must** be conventional; a PR title is the one that must not be.
+A commit subject is the one string here that **must** be conventional; a PR
+title is the one that must not be.
+
+CI asks for it on the pull request, while the commit can still be renamed.
+`scripts/check-pr-release-line.ts` fails a pull request that changes product
+code when none of its commits starts with `feat:`, `fix:`, `perf:` or `revert:`.
+Tests, docs, CI and dependency updates need no line. If the product changed but
+no user would notice, say so in the pull request's body, on a line of its own:
+
+```
+Release note: none — <the reason>
+```
 
 ### A commit committed before the last release but merged after it
 
