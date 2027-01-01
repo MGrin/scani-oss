@@ -8,6 +8,8 @@ import { describe, expect, test } from 'bun:test';
 const SOURCE = await Bun.file(new URL('../../public/boot-recovery.js', import.meta.url)).text();
 const INDEX_HTML = await Bun.file(new URL('../../index.html', import.meta.url)).text();
 
+const NGINX_SITE = await Bun.file(new URL('../../nginx.conf.template', import.meta.url)).text();
+
 const ORIGIN = 'https://app.example.com';
 
 class FakeScript {
@@ -154,5 +156,12 @@ describe('boot-recovery.js', () => {
     const recovery = INDEX_HTML.indexOf('<script src="/boot-recovery.js"></script>');
     expect(recovery).toBeGreaterThan(-1);
     expect(recovery).toBeLessThan(INDEX_HTML.indexOf('<script type="module"'));
+  });
+
+  test('the self-hosted image does not give it the year-long rule for hashed files', () => {
+    for (const name of ['boot-recovery.js', 'sw.js']) {
+      const block = NGINX_SITE.split(`location = /${name} {`)[1]?.split('}')[0];
+      expect(block).toContain('add_header Cache-Control "no-cache, no-store, must-revalidate";');
+    }
   });
 });

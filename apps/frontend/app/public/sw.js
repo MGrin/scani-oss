@@ -6,6 +6,7 @@
  * - HTML documents: network-first (always try to get fresh HTML)
  * - Hashed assets (JS/CSS with content hashes): cache-first (immutable)
  * - API requests (/trpc): network-first with cache fallback
+ * - boot-recovery.js: network-first, and never anything but a script
  * - version.json: always network, never cached (used for update detection)
  */
 
@@ -17,7 +18,10 @@ const STATIC_CACHE = `scani-static-${CACHE_VERSION}`;
 const DYNAMIC_CACHE = `scani-dynamic-${CACHE_VERSION}`;
 const API_CACHE = `scani-api-${CACHE_VERSION}`;
 
-const STATIC_ASSETS = ['/', '/boot-recovery.js', '/manifest.json', '/favicon.ico'];
+const STATIC_ASSETS = ['/', '/manifest.json', '/favicon.ico'];
+const BOOT_RECOVERY = '/boot-recovery.js';
+// Page start waits for this script, so a slow network may hold it only this long.
+const BOOT_RECOVERY_WAIT_MS = 2000;
 const API_ROUTES = ['/trpc'];
 
 // Files that should NEVER be served from cache
@@ -31,10 +35,15 @@ self.addEventListener('install', (event) => {
   console.log('[SW] Installing new service worker...');
 
   event.waitUntil(
-    caches.open(STATIC_CACHE).then((cache) => {
-      console.log('[SW] Caching static assets');
-      return cache.addAll(STATIC_ASSETS);
-    })
+    Promise.all([
+      caches.open(STATIC_CACHE).then((cache) => {
+        console.log('[SW] Caching static assets');
+        return cache.addAll(STATIC_ASSETS);
+      }),
+      // Best-effort: without a copy the worker still works, and the next page
+      // load stores one.
+      fetchBootRecovery().catch(() => undefined),
+    ])
   );
 
   // Notify all clients that a new version is waiting
@@ -181,6 +190,11 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
+  if (url.pathname === BOOT_RECOVERY) {
+    respondSafely(event, bootRecoveryStrategy());
+    return;
+  }
+
   // Hashed assets (JS/CSS with content hashes) - cache first (they're immutable)
   if (isHashedAsset(url)) {
     respondSafely(event, cacheFirstStrategy(request, DYNAMIC_CACHE));
@@ -283,6 +297,37 @@ async function cacheIfSound(request, response, cacheName) {
   if (response.ok) {
     await putInCache(cacheName, request, response.clone());
   }
+}
+
+/** A host may answer for a missing file with the SPA shell: HTTP 200, `text/html`. */
+function isScript(response) {
+  return response.ok && /javascript|ecmascript/i.test(response.headers.get('content-type') ?? '');
+}
+
+/**
+ * The current boot-recovery.js, past the browser's HTTP cache, or undefined
+ * when the host does not answer with a script. Only a script is stored.
+ */
+async function fetchBootRecovery() {
+  const response = await fetch(BOOT_RECOVERY, { cache: 'reload' });
+  if (!isScript(response)) return undefined;
+  await putInCache(STATIC_CACHE, BOOT_RECOVERY, response.clone());
+  return response;
+}
+
+/**
+ * boot-recovery.js has no hash in its name and this worker does not change
+ * with it, so a precached copy would stay for good, also when it is the SPA
+ * shell of a host that did not have the file yet. The network comes first; the
+ * stored copy serves offline, on a slow network, and while a deploy settles.
+ */
+async function bootRecoveryStrategy() {
+  const stored = await matchCache(BOOT_RECOVERY);
+  const fresh = fetchBootRecovery().catch(() => undefined);
+  if (!stored || !isScript(stored)) return fresh;
+
+  const waited = new Promise((resolve) => setTimeout(resolve, BOOT_RECOVERY_WAIT_MS));
+  return (await Promise.race([fresh, waited])) ?? stored;
 }
 
 /**
