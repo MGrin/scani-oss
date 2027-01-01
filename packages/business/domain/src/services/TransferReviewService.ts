@@ -109,7 +109,14 @@ import { HOLDING_OPEN_OBSERVATION_SOURCE } from './holdings/HoldingService';
 import { manualEditFeeExternalId } from './holdings/ManualBalanceEditService';
 import { PriceReader, type PriceSeries } from './pricing/PriceReader';
 import { TransferDestinationOpener } from './TransferDestinationOpener';
-import { adoptTypedDeposit, anchorIsUnobserved, MIRROR_LEG_SOURCE } from './transfer-arrival';
+import {
+  adoptTypedDeposit,
+  amountTakenOut,
+  anchorIsUnobserved,
+  MIRROR_LEG_SOURCE,
+  NOT_MOVED_BY_TRANSFER,
+  noteUndoneArrival,
+} from './transfer-arrival';
 
 /** What taking back an answer, or a feed rule's arrival, did to other accounts. */
 export interface TakenBack {
@@ -909,7 +916,14 @@ export class TransferReviewService {
       .limit(1);
     if (!outflow) return [];
 
-    return this.destinationsFor(userId, outflow.tokenId, outflow.holdingId);
+    const offered = await this.destinationsFor(userId, outflow.tokenId, outflow.holdingId);
+    // An amount an undo left in the balance is not added again, as the write reads it.
+    const takenOut = await amountTakenOut(db, transactionId);
+    return offered.map((destination) =>
+      destination.holdingId !== null && takenOut.get(destination.holdingId) === false
+        ? { ...destination, movesBalance: false }
+        : destination
+    );
   }
 
   /**
@@ -2251,11 +2265,7 @@ export class TransferReviewService {
         EXISTS (SELECT 1 FROM holding_balance_observations o
           WHERE o.holding_id = a.holding_id
             AND o.created_at > a.created_at
-            AND o.source_metadata->>'movedBy' IS DISTINCT FROM ${MOVED_BY_TRANSFER.movedBy}
-            AND NOT EXISTS (SELECT 1 FROM holding_transactions m
-              WHERE m.holding_id = o.holding_id
-                AND m.created_at = o.created_at
-                AND m.source_metadata ? 'movedDestinationAnchor')) AS typed_since
+            AND ${NOT_MOVED_BY_TRANSFER}) AS typed_since
       FROM holding_transactions a
       JOIN holdings h ON h.id = a.holding_id
       JOIN accounts acc ON acc.id = h.account_id
@@ -2345,8 +2355,10 @@ export class TransferReviewService {
     const survivors: string[] = [];
     const putBackHoldings: string[] = [];
     const restore: { holdingId: string; quantity: string }[] = [];
+    const undone: { holdingId: string; outflowId: string; takenOut: boolean }[] = [];
     for (const row of removed) {
       const fact = facts.get(row.id);
+      const taken = restore.length;
       const tell = (balance: 'lowered' | 'left') => {
         if (fact) accounts.push({ name: fact.account, balance });
       };
@@ -2389,6 +2401,21 @@ export class TransferReviewService {
         }
       }
       const adoptedEdit = readAdoptedBalanceEdit(row.sourceMetadata);
+      const outflowId = (row.sourceMetadata as Record<string, unknown> | null)
+        ?.outflowTransactionId;
+      // An arrival from before the marks says nothing about its amount, and
+      // one that took a typed deposit over gives that deposit back.
+      if (
+        fact?.kind === 'snapshot' &&
+        typeof outflowId === 'string' &&
+        !adoptedEdit &&
+        readMovedDestinationAnchor(row.sourceMetadata) !== 'unrecorded'
+      )
+        undone.push({
+          holdingId: row.holdingId,
+          outflowId,
+          takenOut: restore.length > taken,
+        });
       if (adoptedEdit) {
         putBackHoldings.push(adoptedEdit.holdingId);
         changedAt.push(new Date(adoptedEdit.occurredAt));
@@ -2436,6 +2463,10 @@ export class TransferReviewService {
         userId,
         tx
       );
+    }
+    // Once every balance is written, so each note sits on the holding's newest.
+    for (const { holdingId, outflowId, takenOut } of undone) {
+      await noteUndoneArrival(tx, holdingId, outflowId, takenOut);
     }
     if (survivors.length > 0) {
       await Container.get(HoldingCoverageRepository).syncTxBoundsFromLedger(survivors, tx);
@@ -3128,8 +3159,15 @@ export class TransferReviewService {
         : null;
 
     const movedAnchor =
-      reused && !opts.observedEvent && !adopted
-        ? await this.moveUnobservedAnchor(tx, userId, reused, quantity, outflow.id)
+      reused && !adopted
+        ? await this.moveUnobservedAnchor(
+            tx,
+            userId,
+            reused,
+            quantity,
+            outflow.id,
+            opts.observedEvent ?? false
+          )
         : false;
 
     // The arrival is dated at the withdrawal, which can predate a reused
@@ -3219,6 +3257,11 @@ export class TransferReviewService {
    * `holdings.balance` is an anchor, not a sum, and any restatement made since
    * stands. Only this transfer's own contribution is added.
    *
+   * Whether it is added at all: what an undo of this payment took out goes back
+   * in, and what it left in is there already (`amountTakenOut`). Where nothing
+   * was undone, it is added unless the answer explains a balance already
+   * observed (`observedEvent`).
+   *
    * The return value is what the arrival row records, so a reopen reverses
    * exactly what happened rather than re-deriving a predicate whose inputs move.
    */
@@ -3227,7 +3270,8 @@ export class TransferReviewService {
     userId: string,
     holding: { id: string; source: string; kind: HoldingKind | null },
     quantity: Decimal,
-    outflowId: string
+    outflowId: string,
+    observedEvent: boolean
   ): Promise<boolean> {
     if (!anchorIsUnobserved(holding)) return false;
     // Re-read under the lock the edit below takes: the caller's read is from
@@ -3239,6 +3283,8 @@ export class TransferReviewService {
       .where(and(eq(schema.holdings.id, holding.id), eq(schema.holdings.userId, userId)))
       .for('no key update');
     if (!locked) return false;
+    const takenOut = (await amountTakenOut(tx, outflowId, holding.id)).get(holding.id);
+    if (!(takenOut ?? !observedEvent)) return false;
     // Less any arrival a second writer for this question already left: the
     // INSERT below rewrites that row, so its amount is not in the balance the
     // move starts from.

@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import type { DatabaseTransaction } from '@scani/db';
 import * as schema from '@scani/db/schema';
-import { eq } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import { getTableConfig } from 'drizzle-orm/pg-core';
 import { Container } from 'typedi';
 import { lockCategoryRuleOwner } from '../../../src/lib/category-rule-owner-lock';
@@ -21,6 +21,7 @@ import {
 import { BACKED_UP_TABLES } from '../../../src/services/backup/backup-plan';
 import { HoldingCacheWriter } from '../../../src/services/feeds/HoldingCacheWriter';
 import { TokenIdentityService } from '../../../src/services/tokens/TokenIdentityService';
+import { amountTakenOut, noteUndoneArrival } from '../../../src/services/transfer-arrival';
 import { restoreContainerAfterAll } from '../../../test/helpers/container';
 import { withTestDb } from '../../../test/helpers/db';
 import {
@@ -238,6 +239,28 @@ describe('BackupRestorer (SC-1649)', () => {
           sourceIds.filter((id) => text.includes(id)),
         ]).toEqual([getTableConfig(entry.table).name, []]);
       }
+    }));
+
+  test('what an undo noted about a transfer names the restored rows', () =>
+    withTestDb(async (tx) => {
+      const source = await seedSource(tx);
+      await noteUndoneArrival(tx, source.holdings[1]!.id, source.outflow.id, false);
+      const records = await fileOf(source.user.id, tx);
+      const target = await makeUser(tx);
+      await new BackupRestorer().restore(target.id, opener(records), tx);
+
+      const [outflow] = await tx
+        .select()
+        .from(schema.holdingTransactions)
+        .where(
+          and(
+            eq(schema.holdingTransactions.userId, target.id),
+            eq(schema.holdingTransactions.kind, 'withdraw')
+          )
+        );
+      const noted = await amountTakenOut(tx, outflow!.id);
+      expect([...noted.values()]).toEqual([false]);
+      expect(noted.has(source.holdings[1]!.id)).toBe(false);
     }));
 
   test('keeps what only the file knows: history claims, settled terms, settings', () =>

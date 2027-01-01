@@ -982,6 +982,26 @@ describe('SettlementAnswerReviewService — a holding the answer opened and othe
   });
 });
 
+test('a gap answer undone and given again beside other money puts its amount back', async () => {
+  await withTestDb(async (tx) => {
+    const { user, closing, elsewhere, inDestination } = await sharedDestinationFixture(tx, false);
+    // The settlement would explain the gap; without it the question comes back.
+    await tx
+      .delete(schema.holdingTransactions)
+      .where(eq(schema.holdingTransactions.externalId, 'trade-9:settle'));
+    for (let round = 0; round < 3; round++) {
+      expect(await new BalanceGapService().undo(user.id, closing.id, tx)).toBe(true);
+      expect(await inDestination()).toEqual(['30']);
+      await answerFlow(tx, user.id, closing.id, {
+        decision: 'internal',
+        destination: { accountId: elsewhere.id, holdingId: null },
+        feeQuantity: '5',
+      });
+      expect(await inDestination()).toEqual(['225']);
+    }
+  });
+});
+
 test('retired holding restore ignores captured quote projections', async () => {
   await withTestDb(async (tx) => {
     const { user, closing } = await movedFixture(tx, { createDestination: true });
