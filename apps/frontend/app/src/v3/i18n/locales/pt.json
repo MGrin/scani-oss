@@ -990,6 +990,7 @@
         "syncBalance": "Sincronizar o saldo",
         "syncing": "A sincronizar…",
         "type": "Tipo",
+        "unlistedIsinNote": "Não conseguimos determinar com certeza a que cotação em bolsa corresponde este ISIN, por isso não mostramos um preço em vez de o adivinhar. Fica de fora do seu património líquido, em vez de ser contado como zero.",
         "unpriceableNote": "Nenhuma fonte alguma vez cotou este token, e por agora deixámos de perguntar. Fica de fora do seu património líquido, em vez de ser contado como zero.",
         "priceAge": "Idade da cotação",
         "staleNote": "A cotação por trás deste valor é mais antiga do que consideramos atual para este tipo de preço. O valor é o desse momento e continua a contar nos seus totais.",
