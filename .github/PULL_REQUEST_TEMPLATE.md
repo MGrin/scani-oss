@@ -24,6 +24,9 @@
 - [ ] `bun test --preload ./packages/business/domain/test-preload.ts packages/ --timeout 30000` passes.
 - [ ] If I touched dependencies: `bun run deps:lint` and `bun run deps:unused` both pass.
 - [ ] Commits are signed off with `git commit -s` (DCO trailer).
+- [ ] One commit starts with `feat:`, `fix:` or `perf:` and says what a user gets.
+  <!-- If the product changed but no user would notice, write this on a line of
+       its own instead: Release note: none — <the reason> -->
 - [ ] No `@ts-ignore` / `@ts-expect-error` / `biome-ignore` without a
   one-line justification comment.
 
