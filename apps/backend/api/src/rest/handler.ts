@@ -150,7 +150,8 @@ function asSent(issue: string): string {
 function answer(outcome: ToolOutcome, rename: (issue: string) => string = asSent): Response {
   if (outcome.kind === 'ok') return json(200, outcome.value);
   if (outcome.kind === 'refused') {
-    if (outcome.code === 'read_only_token') return failure(403, 'read_only_token', outcome.message);
+    if (outcome.code === 'read_only_token' || outcome.code === 'missing_scope')
+      return failure(403, outcome.code, outcome.message);
     if (outcome.code === 'rate_limited') {
       return failure(429, 'rate_limited', outcome.message, {
         headers: { 'retry-after': String(outcome.retryAfterSec) },

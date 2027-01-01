@@ -25,8 +25,8 @@ export function AgentTokensSettings() {
   return <AgentTokensBlock />;
 }
 
-function mcpUrl(): string {
-  return new URL('/mcp', `${apiBaseUrl().replace(/\/$/, '')}/`).toString();
+function apiUrl(path: string): string {
+  return new URL(path, `${apiBaseUrl().replace(/\/$/, '')}/`).toString();
 }
 
 function AgentTokensBlock() {
@@ -34,14 +34,16 @@ function AgentTokensBlock() {
   const utils = trpc.useUtils();
   const [name, setName] = useState('');
   const [allowWrites, setAllowWrites] = useState(false);
-  const [minted, setMinted] = useState<string | null>(null);
+  const [billsOnly, setBillsOnly] = useState(false);
+  const [minted, setMinted] = useState<{ token: string; billsOnly: boolean } | null>(null);
   const tokens = trpc.agentTokens.list.useQuery();
 
   const create = trpc.agentTokens.create.useMutation({
     onSuccess: (created) => {
-      setMinted(created.token);
+      setMinted({ token: created.token, billsOnly: created.scopes.includes('bills:read') });
       setName('');
       setAllowWrites(false);
+      setBillsOnly(false);
     },
     onError: (error) => showError(error, t('v3.settings.agentTokens.creating')),
     onSettled: () => void utils.agentTokens.list.invalidate(),
@@ -53,9 +55,10 @@ function AgentTokensBlock() {
     onSettled: () => void utils.agentTokens.list.invalidate(),
   });
 
-  const command = minted
-    ? `claude mcp add --transport http scani ${mcpUrl()} --header "Authorization: Bearer ${minted}"`
-    : '';
+  const header = minted ? `"Authorization: Bearer ${minted.token}"` : '';
+  const command = minted?.billsOnly
+    ? `curl -H ${header} ${apiUrl('/api/v1/bills')}`
+    : `claude mcp add --transport http scani ${apiUrl('/mcp')} --header ${header}`;
 
   return (
     <Block className="flex flex-col">
@@ -68,7 +71,8 @@ function AgentTokensBlock() {
         className="flex flex-wrap gap-2 px-4 pb-4"
         onSubmit={(event) => {
           event.preventDefault();
-          if (name.trim()) create.mutate({ name: name.trim(), allowWrites });
+          if (name.trim())
+            create.mutate({ name: name.trim(), ...(billsOnly ? { billsOnly } : { allowWrites }) });
         }}
       >
         <Input
@@ -86,7 +90,10 @@ function AgentTokensBlock() {
             id="agent-token-allow-writes"
             className="mt-0.5"
             checked={allowWrites}
-            onCheckedChange={(checked) => setAllowWrites(checked === true)}
+            onCheckedChange={(checked) => {
+              setAllowWrites(checked === true);
+              if (checked === true) setBillsOnly(false);
+            }}
           />
           <span className="flex flex-col">
             <span className="text-body">{t('v3.settings.agentTokens.allowWrites')}</span>
@@ -95,14 +102,33 @@ function AgentTokensBlock() {
             </span>
           </span>
         </label>
+        <label htmlFor="agent-token-bills-only" className="flex w-full items-start gap-2">
+          <Checkbox
+            id="agent-token-bills-only"
+            className="mt-0.5"
+            checked={billsOnly}
+            onCheckedChange={(checked) => {
+              setBillsOnly(checked === true);
+              if (checked === true) setAllowWrites(false);
+            }}
+          />
+          <span className="flex flex-col">
+            <span className="text-body">{t('v3.settings.agentTokens.billsOnly')}</span>
+            <span className="text-caption text-muted-foreground">
+              {t('v3.settings.agentTokens.billsOnlyHint')}
+            </span>
+          </span>
+        </label>
       </form>
 
       {minted ? (
         <div className="mx-4 mb-4 flex flex-col gap-2 rounded-md border border-border p-3">
           <p className="text-body">{t('v3.settings.agentTokens.copyOnce')}</p>
-          <code className="break-all text-caption">{minted}</code>
+          <code className="break-all text-caption">{minted.token}</code>
           <p className="text-caption text-muted-foreground">
-            {t('v3.settings.agentTokens.claudeCode')}
+            {minted.billsOnly
+              ? t('v3.settings.agentTokens.billsCommand')
+              : t('v3.settings.agentTokens.claudeCode')}
           </p>
           <code className="break-all text-caption">{command}</code>
           <div className="flex gap-2">
@@ -180,6 +206,9 @@ function AgentTokenRow({ token, isPending, onRevoke }: AgentTokenRowProps) {
             : t('v3.settings.agentTokens.neverUsed', { prefix: token.tokenPrefix })}
           {token.scopes.includes('portfolio:write')
             ? ` · ${t('v3.settings.agentTokens.canWrite')}`
+            : null}
+          {token.scopes.includes('bills:read')
+            ? ` · ${t('v3.settings.agentTokens.readsBills')}`
             : null}
         </p>
       </div>

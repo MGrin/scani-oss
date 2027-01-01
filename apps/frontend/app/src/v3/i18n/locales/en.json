@@ -1625,7 +1625,11 @@
         "revoking": "Revoking the token",
         "allowWrites": "Allow changes",
         "allowWritesHint": "The agent can record movements, add holdings and answer review questions. Every change is listed under Agent changes and can be undone.",
-        "canWrite": "can make changes"
+        "canWrite": "can make changes",
+        "billsOnly": "Bills only",
+        "billsOnlyHint": "This token reads your bills and what you paid, and nothing of your portfolio. For a home dashboard or a script.",
+        "readsBills": "bills only",
+        "billsCommand": "To read your bills, call:"
       },
       "connectedApps": {
         "title": "Connected apps",

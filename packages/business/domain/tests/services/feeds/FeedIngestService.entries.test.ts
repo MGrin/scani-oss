@@ -889,6 +889,7 @@ describe('FeedIngestService.ingest — the entry key (input, external_id)', () =
             ],
             closes: [],
             positions: [],
+            trades: [],
             warnings: [],
           } as StatementIngesterResult,
           uploadRef: `uploads/statement.${format}`,

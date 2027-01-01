@@ -1,4 +1,4 @@
-import type { StatementIngesterResult, StatementRow } from '@scani/ingesters';
+import type { StatementIngesterResult, StatementRow, StatementTrade } from '@scani/ingesters';
 import { STATEMENT_INPUT_SOURCE } from '../../foundation/plan-feed-inputs';
 import { declareWindow } from '../blocks/window-declarer';
 import type { AssetRef, FeedBatch, FeedEntry, LegacyEntryColumns } from '../feed-batch';
@@ -20,6 +20,55 @@ function securityAsset(symbol: string): AssetRef {
   };
 }
 
+/**
+ * A broker's file names a security by ISIN and mostly has no ticker. A ticker
+ * alone could be another company's, and so another price, so the ISIN is the
+ * symbol, under a segment of its own that no listing shares.
+ */
+function tradedAsset(security: StatementTrade['security']): AssetRef {
+  if (security.type === 'crypto') {
+    return {
+      identity: { symbol: security.symbol, name: security.name },
+      typeCode: 'crypto',
+      lookup: 'identity',
+    };
+  }
+  return {
+    identity: {
+      symbol: security.isin,
+      name: security.name,
+      marketSegment: 'ISIN',
+      providerMetadata: { security: { isin: security.isin } },
+    },
+    typeCode: 'stock',
+    lookup: 'identity',
+  };
+}
+
+function tradeEntryOf(trade: StatementTrade): FeedEntry {
+  const { price, cash, fee } = trade;
+  return {
+    externalId: trade.externalId,
+    asset: tradedAsset(trade.security),
+    amount: trade.quantity,
+    occurredAt: trade.occurredAt,
+    legacyAssets: {
+      ...(cash ? { counter: currencyAsset(cash.currency) } : {}),
+      ...(fee ? { fee: currencyAsset(fee.currency) } : {}),
+      ...(price ? { priceQuote: currencyAsset(price.currency) } : {}),
+    },
+    legacy: {
+      kind: trade.kind,
+      source: trade.source,
+      sourceMetadata: trade.sourceMetadata,
+      rawPayload: trade.rawPayload,
+      priceNative: price?.amount ?? null,
+      counterQuantity: cash?.amount ?? null,
+      feeQuantity: fee ? `-${fee.amount}` : null,
+    },
+  };
+}
+
 function entryOf(asset: AssetRef, row: StatementRow): FeedEntry {
   const legacy: LegacyEntryColumns = {
     kind: row.kind,
@@ -33,6 +82,7 @@ function entryOf(asset: AssetRef, row: StatementRow): FeedEntry {
     amount: row.quantity,
     occurredAt: row.occurredAt,
     ...(row.counterparty === null ? {} : { counterparty: row.counterparty }),
+    ...(row.groupKey ? { groupKey: row.groupKey } : {}),
     legacy,
   };
 }
@@ -46,6 +96,9 @@ function entryOf(asset: AssetRef, row: StatementRow): FeedEntry {
  *
  * A positions statement (IB) is the exception: its holdings at the period end
  * become statement checkpoints, securities found by ticker within their type.
+ *
+ * A broker's trades are one entry each, and ingest derives their cash and fee
+ * rows as it does for a broker connected by key.
  *
  * The window is what the file covered, so every parsed row bounds it, the ones
  * it could not import included (ruling R25), and so does a positions date.
@@ -63,9 +116,12 @@ export function legacyStatementBatch(input: {
   fetchedAt: Date;
 }): FeedBatch {
   const { result } = input;
-  const entries = result.lines.flatMap((line) =>
-    'skipped' in line ? [] : line.rows.map((row) => entryOf(currencyAsset(line.currency), row))
-  );
+  const entries = [
+    ...result.lines.flatMap((line) =>
+      'skipped' in line ? [] : line.rows.map((row) => entryOf(currencyAsset(line.currency), row))
+    ),
+    ...result.trades.map(tradeEntryOf),
+  ];
   return {
     userId: input.userId,
     input: {
@@ -82,6 +138,7 @@ export function legacyStatementBatch(input: {
           'skipped' in line ? [line.at] : line.rows.map((row) => row.occurredAt)
         ),
         ...result.positions.map((position) => position.at),
+        ...result.trades.map((trade) => trade.occurredAt),
         ...result.closes.map((close) => close.at),
       ],
       uploadRef: input.uploadRef,
@@ -116,7 +173,7 @@ export function legacyStatementBatch(input: {
       arrival: 'user_confirmed',
       writesCache: true,
       createdWithoutCheckpoint: 'sum-of-entries',
-      derivesTradeLegs: false,
+      derivesTradeLegs: result.trades.length > 0,
       holdingFailure: 'fail-batch',
       absence: null,
       clearsAbsenceTally: false,

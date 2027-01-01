@@ -1524,7 +1524,11 @@
         "revoking": "正在撤销令牌",
         "allowWrites": "允许更改",
         "allowWritesHint": "智能体可以记录资金变动、添加持仓并回答审核问题。每项更改都会列在“智能体更改”中，并且可以撤销。",
-        "canWrite": "可以进行更改"
+        "canWrite": "可以进行更改",
+        "billsOnly": "仅账单",
+        "billsOnlyHint": "此令牌只读取你的账单和已付金额，不读取投资组合的任何内容。适用于家庭仪表板或脚本。",
+        "readsBills": "仅账单",
+        "billsCommand": "要读取你的账单，请运行："
       },
       "connectedApps": {
         "title": "已连接的应用",

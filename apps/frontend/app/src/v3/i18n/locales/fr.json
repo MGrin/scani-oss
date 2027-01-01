@@ -1051,7 +1051,11 @@
         "revoking": "Révocation du jeton",
         "allowWrites": "Autoriser les modifications",
         "allowWritesHint": "L’agent peut enregistrer des mouvements, ajouter des positions et répondre aux questions de vérification. Chaque modification apparaît dans Modifications des agents et peut être annulée.",
-        "canWrite": "peut modifier"
+        "canWrite": "peut modifier",
+        "billsOnly": "Factures uniquement",
+        "billsOnlyHint": "Ce jeton lit vos factures et ce que vous avez payé, et rien de votre portefeuille. Pour un tableau de bord domestique ou un script.",
+        "readsBills": "factures uniquement",
+        "billsCommand": "Pour lire vos factures, exécutez :"
       },
       "connectedApps": {
         "title": "Apps connectées",

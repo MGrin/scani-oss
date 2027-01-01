@@ -104,6 +104,11 @@ describe('FinnhubProvider', () => {
     expect(result?.finnhub?.symbol).toBe('AAPL');
   });
 
+  test('enrichTokenIdentity skips a security known by its ISIN alone', async () => {
+    const p = new FinnhubProvider(passthroughLimiter(), { apiKey: 'k' });
+    expect(await p.enrichTokenIdentity({ symbol: 'US0378331005' })).toBeNull();
+  });
+
   test('enrichTokenIdentity skips fiat ISO-4217 codes', async () => {
     const p = new FinnhubProvider(passthroughLimiter(), { apiKey: 'k' });
     // Each of these has a Finnhub equity look-alike (USD = ProShares
