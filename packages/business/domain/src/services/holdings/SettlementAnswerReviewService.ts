@@ -14,12 +14,14 @@ import {
 } from '../../lib/balances/gap-answer-receipt';
 import { unexplainedDrift } from '../../lib/balances/unexplained-drift';
 import { readCreatedDestination, readMovedDestinationAnchor } from '../../lib/created-destination';
+import { holdingIsUntouched } from '../../lib/holding-untouched';
 import { HoldingBalanceObservationRepository } from '../../repositories/HoldingBalanceObservationRepository';
 import { HoldingCoverageRepository } from '../../repositories/HoldingCoverageRepository';
 import { HoldingTransactionRepository } from '../../repositories/HoldingTransactionRepository';
 import { type CacheWrite, HoldingCacheWriter } from '../feeds/HoldingCacheWriter';
 import { FoundationClassificationService } from '../foundation/FoundationClassificationService';
 import { BalanceGapService } from './BalanceGapService';
+import { holdingKindOf } from './balance-sync-sources';
 
 type Database = DatabaseTransaction | ReturnType<typeof getDb>;
 
@@ -138,9 +140,10 @@ export class SettlementAnswerReviewService {
    * A `partial` answer's remainder is an ordinary balance gap again afterwards,
    * since the observation's answer is cleared exactly as `undo` clears it.
    *
-   * `linked-elsewhere` refuses the one shape a copy of the rows could not put
-   * back: a withdrawal whose transfer group reaches a row this removal would
-   * leave standing, or an arrival that moved a destination's balance.
+   * `linked-elsewhere` refuses what a copy of the rows could not put back: a
+   * withdrawal whose transfer group reaches a row this removal would leave
+   * standing, an arrival that moved a destination's balance, or one that
+   * opened a person's holding something else is in by now.
    */
   async retire(
     userId: string,
@@ -204,6 +207,8 @@ export class SettlementAnswerReviewService {
     }
     if (arrivals.some((row) => readMovedDestinationAnchor(row.sourceMetadata) === 'moved'))
       return { refusal: 'linked-elsewhere' };
+    if (await this.opensHoldingThatStays(userId, arrivals, transaction))
+      return { refusal: 'linked-elsewhere' };
 
     const rows = snapshotRows(schema.holdingTransactions, [...removedIds]);
     const kept: SQL[] = [];
@@ -249,6 +254,31 @@ export class SettlementAnswerReviewService {
         remainder: assessed.item.remainder,
       },
     };
+  }
+
+  /**
+   * Whether an arrival opened a holding that outlives it. The reopen takes the
+   * opening amount off such a holding, and the copy restores only a holding
+   * that was deleted whole. A feed's holding was opened at zero, so nothing
+   * comes off it.
+   */
+  private async opensHoldingThatStays(
+    userId: string,
+    arrivals: ReadonlyArray<{ id: string; holdingId: string; sourceMetadata: unknown }>,
+    transaction: DatabaseTransaction
+  ): Promise<boolean> {
+    const arrivalIds = arrivals.map((arrival) => arrival.id);
+    for (const arrival of arrivals) {
+      if (readCreatedDestination(arrival.sourceMetadata) !== 'created') continue;
+      const [holding] = await transaction
+        .select({ kind: schema.holdings.kind, source: schema.holdings.source })
+        .from(schema.holdings)
+        .where(eq(schema.holdings.id, arrival.holdingId));
+      if (!holding || holdingKindOf(holding) !== 'snapshot') continue;
+      if (!(await holdingIsUntouched(transaction, userId, arrival.holdingId, arrivalIds)))
+        return true;
+    }
+    return false;
   }
 
   /** The owner keeps the answer; it leaves this review for good. */
@@ -333,6 +363,7 @@ export class SettlementAnswerReviewService {
 
     const unclassified: string[] = [];
     const funded: CacheWrite[] = [];
+    const stayed: string[] = [];
     // The copy is restored from the stored jsonb, never from the parsed rows
     // above: parsing turns every jsonb number into a double (SC-1626).
     const stored = (path: SQL) =>
@@ -343,7 +374,10 @@ export class SettlementAnswerReviewService {
         .select({ id: schema.holdings.id })
         .from(schema.holdings)
         .where(eq(schema.holdings.id, String(bundle.holding.id)));
-      if (exists) continue;
+      if (exists) {
+        stayed.push(String(bundle.holding.id));
+        continue;
+      }
       // The copy comes back unfunded and the calculator funds it once its
       // evidence is back, as the one writer of the cache (A5 D-4).
       await restoreRows(
@@ -383,6 +417,7 @@ export class SettlementAnswerReviewService {
     );
     await this.classification.labelHoldings(userId, unclassified, transaction);
     if (funded.length) await this.cache.apply(userId, funded, transaction);
+    if (stayed.length) await this.cache.refresh(userId, stayed, transaction);
 
     let outcome: RestoredObservation = 'gone';
     if (observation) {
