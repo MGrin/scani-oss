@@ -19,6 +19,13 @@ version heading stays there permanently, above every future release. This
 comment is deliberately in that position; explanatory prose should not be.
 -->
 
+## [0.58.1](https://github.com/MGrin/scani-oss/compare/v0.58.0...v0.58.1) (2027-01-01)
+
+
+### Bug Fixes
+
+* **import:** a Trade Republic file imported before 0.58.0 can be uploaded again without counting its cash twice ([a808af0](https://github.com/MGrin/scani-oss/commit/a808af03c1b2cda90aa0fb60ce30595829ed09e7))
+
 ## [0.58.0](https://github.com/MGrin/scani-oss/compare/v0.57.0...v0.58.0) (2027-01-01)
 
 
