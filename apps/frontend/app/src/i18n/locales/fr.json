@@ -17,6 +17,7 @@
       "hintLink": "Nous vous enverrons un lien magique sécurisé pour vous connecter.",
       "newAccount": "Nouveau sur Scani ? Votre compte sera créé automatiquement.",
       "humanCheckFailed": "La vérification humaine n'a pas pu se charger. Désactivez tout bloqueur pour challenges.cloudflare.com, puis rechargez.",
+      "humanCheckSlow": "La vérification humaine n'est pas encore terminée. Avec une connexion lente, elle peut prendre quelques minutes. Si une case s'affiche, cochez-la. Si rien ne change, autorisez challenges.cloudflare.com, puis rechargez.",
       "cloudTitle": "Connexion à Scani Cloud",
       "cloudSubtitle": "Vos clés d'API se trouvent dans la console Scani Cloud. Saisissez votre e-mail pour vous connecter ou créer un compte.",
       "cloudNewAccount": "Nouveau sur Scani Cloud ? Votre compte est créé automatiquement et vous revenez directement à la console.",

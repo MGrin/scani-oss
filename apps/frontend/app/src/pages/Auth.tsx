@@ -364,6 +364,11 @@ export function Auth() {
               {turnstile.failed && (
                 <p className="text-sm text-red-600">{t('auth.signIn.humanCheckFailed')}</p>
               )}
+              {turnstile.slow && (
+                <p role="status" className="text-sm text-muted-foreground">
+                  {t('auth.signIn.humanCheckSlow')}
+                </p>
+              )}
 
               <Button type="submit" className="w-full" disabled={isLoading || needsHumanCheck}>
                 {isLoading && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
