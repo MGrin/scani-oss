@@ -40,8 +40,16 @@ import type { PriceQuote, ProviderContext } from '../../core/types';
 import { closeDayNearMidnight } from '../../core/utils/bar-day';
 import { fetchWithTimeout, isRetryableError } from '../../core/utils/fetch';
 import {
+  CHAIN_ID_TO_COINGECKO_PLATFORM,
+  COINGECKO_SOLANA_PLATFORM,
+  COINGECKO_TRON_PLATFORM,
+} from './chains';
+import {
+  type CoinDeployments,
+  claimedCoingeckoId,
   contractRefFromMetadata,
-  contradictsDeployments,
+  deploymentKey,
+  needsCoinList,
   resolveCoingeckoId,
   WELL_KNOWN_COINGECKO_IDS,
 } from './well-known-ids';
@@ -131,9 +139,29 @@ interface CoinListEntry {
   id: string;
   symbol: string;
   name: string;
-  /** Present only because `fetchCoinList` asks for `include_platform=true`. */
+  /** Present only because `loadCoinIndex` asks for `include_platform=true`. */
   platforms?: Record<string, string | null>;
 }
+
+/** What we keep of `/coins/list`: the lookups, for the platforms we hold contracts on. */
+interface CoinIndex {
+  loadedAt: number;
+  idsBySymbol: Map<string, string[]>;
+  deploymentsById: Map<string, CoinDeployments>;
+  /** By `deploymentKey`; CoinGecko lists an address under one coin. */
+  coinByDeployment: Map<string, { id: string; symbol: string }>;
+}
+
+const INDEXED_PLATFORMS: ReadonlySet<string> = new Set([
+  ...Object.values(CHAIN_ID_TO_COINGECKO_PLATFORM),
+  COINGECKO_SOLANA_PLATFORM,
+  COINGECKO_TRON_PLATFORM,
+]);
+
+/** Stored ids are checked against the list on every run, so it may not age with the process. */
+const COIN_INDEX_TTL_MS = 24 * 60 * 60 * 1000;
+/** After a failed load, go on without asking again for this long. */
+const COIN_INDEX_RETRY_MS = 10 * 60 * 1000;
 
 /** How long the public tier went on refusing after a 429: about a minute, every night (SC-1706). */
 const DEFAULT_PENALTY_MS = 60_000;
@@ -148,7 +176,9 @@ export class CoinGeckoProvider implements HistoricalPriceProvider, TokenIdentity
   ];
 
   private readonly logger: CustomLogger;
-  private coinListCache: CoinListEntry[] | null = null;
+  private coinIndex: CoinIndex | null = null;
+  private coinIndexLoad: Promise<CoinIndex | null> | null = null;
+  private coinIndexRetryAt = 0;
   private readonly searchCache = new Map<string, { at: number; results: TokenSearchResult[] }>();
 
   /** No request goes out before this, after a 429 (SC-1706). */
@@ -173,17 +203,43 @@ export class CoinGeckoProvider implements HistoricalPriceProvider, TokenIdentity
    * The CoinGecko id this token may be priced under — the single place
    * every pricing entry point asks, so none of them can resolve a
    * symbol without also weighing the contract address it came with.
+   * Call `loadIndexFor` first: without the coin list an id it must support
+   * is refused.
    */
   private coingeckoIdFor(t: Token): string | null {
-    const metadata = t.providerMetadata as TokenMetadata | null;
+    const { metadataId, contract, claimed } = this.claimOf(t);
     return resolveCoingeckoId({
-      metadataId: metadata?.coingecko?.id,
+      metadataId,
       symbol: t.symbol,
-      contract: contractRefFromMetadata(metadata),
+      contract,
+      deployments: claimed ? this.coinIndex?.deploymentsById.get(claimed) : undefined,
     });
   }
 
+  private claimOf(t: Token) {
+    const metadata = t.providerMetadata as TokenMetadata | null;
+    const metadataId = metadata?.coingecko?.id;
+    return {
+      metadataId,
+      contract: contractRefFromMetadata(metadata),
+      claimed: claimedCoingeckoId({ metadataId, symbol: t.symbol }),
+    };
+  }
+
+  private awaitsCoinList(t: Token): boolean {
+    const { claimed, contract } = this.claimOf(t);
+    return claimed !== null && needsCoinList(claimed, contract);
+  }
+
+  /** Load the coin list if one of these tokens needs it. False when it was needed and is missing. */
+  private async loadIndexFor(tokens: readonly Token[]): Promise<boolean> {
+    if (!tokens.some((t) => this.awaitsCoinList(t))) return true;
+    return (await this.loadCoinIndex()) !== null;
+  }
+
+  /** Synchronous, so before the coin list is loaded it admits an id the fetch may yet refuse. */
   canPrice(t: Token): boolean {
+    if (!this.coinIndex && this.awaitsCoinList(t)) return true;
     return Boolean(this.coingeckoIdFor(t));
   }
 
@@ -198,7 +254,8 @@ export class CoinGeckoProvider implements HistoricalPriceProvider, TokenIdentity
   ): Promise<Map<string, PriceQuote>> {
     if (tokens.length === 0) return new Map();
 
-    const filtered = tokens.filter((t) => this.canPrice(t));
+    await this.loadIndexFor(tokens);
+    const filtered = tokens.filter((t) => this.coingeckoIdFor(t));
     if (filtered.length === 0) return new Map();
 
     // Process in chunks to respect URL-length budget.
@@ -260,6 +317,10 @@ export class CoinGeckoProvider implements HistoricalPriceProvider, TokenIdentity
     to: Date,
     ctx: ProviderContext
   ): Promise<PriceQuote[]> {
+    // An unread coin list is a failed attempt, not a token without history.
+    if (!(await this.loadIndexFor([t]))) {
+      throw new ProviderError('CoinGecko coin list unavailable', 'retryable', 'coingecko');
+    }
     const id = this.coingeckoIdFor(t);
     if (!id) return [];
     if (to.getTime() < from.getTime()) return [];
@@ -322,6 +383,7 @@ export class CoinGeckoProvider implements HistoricalPriceProvider, TokenIdentity
   }
 
   async fetchHistoricalPrice(t: Token, at: Date, ctx: ProviderContext): Promise<PriceQuote | null> {
+    await this.loadIndexFor([t]);
     const id = this.coingeckoIdFor(t);
     if (!id) return null;
 
@@ -363,8 +425,8 @@ export class CoinGeckoProvider implements HistoricalPriceProvider, TokenIdentity
 
   /**
    * Probe CoinGecko's `/coins/list` to find the id for an unknown
-   * token. Idempotent — skips when the metadata key is already
-   * present unless `force` is true.
+   * token: by address when it has a contract, else by symbol. Idempotent —
+   * skips when the metadata key is already present unless `force` is true.
    */
   async enrichTokenIdentity(
     partial: Partial<NewToken>,
@@ -404,34 +466,32 @@ export class CoinGeckoProvider implements HistoricalPriceProvider, TokenIdentity
       return null;
     }
 
-    const list = await this.fetchCoinList();
-    if (!list) return null;
-    const matches = list.filter((c) => c.symbol === symbol);
-    if (matches.length === 0) return null;
-    if (matches.length > 1) {
+    const index = await this.loadCoinIndex();
+    if (!index) return null;
+
+    // With a contract the address decides and the symbol does not: a coin that
+    // merely shares the ticker is another coin, and a bridged deployment is
+    // listed under an id of its own.
+    if (contract) {
+      const coin = index.coinByDeployment.get(deploymentKey(contract.platform, contract.address));
+      return coin ? { coingecko: { id: coin.id, symbol: coin.symbol.toUpperCase() } } : null;
+    }
+
+    const ids = index.idsBySymbol.get(symbol) ?? [];
+    const [id] = ids;
+    if (!id) return null;
+    if (ids.length > 1) {
       // Symbol collision — common for short tickers (e.g. multiple
       // "USD"-named tokens). Preferring the highest-cap match needs
       // an extra `/coins/markets` round-trip that's not worth it
       // here; surface the ambiguity and let the orchestrator log it.
       this.logger.debug(
-        { symbol, candidates: matches.map((m) => m.id).slice(0, 5) },
+        { symbol, candidates: ids.slice(0, 5) },
         'CoinGecko symbol collision; not auto-resolving'
       );
       return null;
     }
-    const match = matches[0];
-    if (!match) return null;
-    // Same rule one layer out: `/coins/list?include_platform=true`
-    // carries the match's own deployments, so a single-candidate symbol
-    // match is still refused when its contract says otherwise.
-    if (contract && contradictsDeployments(match.platforms, contract)) {
-      this.logger.debug(
-        { symbol, contract, candidate: match.id },
-        'CoinGecko symbol match contradicted by contract address; not stamping'
-      );
-      return null;
-    }
-    return { coingecko: { id: match.id, symbol: match.symbol.toUpperCase() } };
+    return { coingecko: { id, symbol: symbol.toUpperCase() } };
   }
 
   /**
@@ -484,18 +544,34 @@ export class CoinGeckoProvider implements HistoricalPriceProvider, TokenIdentity
   }
 
   /**
-   * Cache `/coins/list` at process scope. CoinGecko's free tier caps
-   * the endpoint hard but the response barely changes minute-to-minute.
+   * `/coins/list` as lookups, kept at process scope for a day. CoinGecko's
+   * free tier caps the endpoint hard, so callers share one load, a failed one
+   * is not repeated at once, and an old list outlives a failed refresh.
    */
-  private async fetchCoinList(): Promise<CoinListEntry[] | null> {
-    if (this.coinListCache) return this.coinListCache;
+  private async loadCoinIndex(): Promise<CoinIndex | null> {
+    const now = Date.now();
+    if (this.coinIndex && now - this.coinIndex.loadedAt < COIN_INDEX_TTL_MS) return this.coinIndex;
+    if (now < this.coinIndexRetryAt) return this.coinIndex;
+    this.coinIndexLoad ??= this.fetchCoinIndex().finally(() => {
+      this.coinIndexLoad = null;
+    });
+    const loaded = await this.coinIndexLoad;
+    if (loaded) this.coinIndex = loaded;
+    else this.coinIndexRetryAt = Date.now() + COIN_INDEX_RETRY_MS;
+    return this.coinIndex;
+  }
+
+  private async fetchCoinIndex(): Promise<CoinIndex | null> {
     const url = `${this.baseUrl()}/coins/list?include_platform=true`;
     try {
       const response = await this.get(url, 'coins_list');
-      if (!response.ok) return null;
-      const data = (await response.json()) as CoinListEntry[];
-      this.coinListCache = data;
-      return data;
+      if (!response.ok) {
+        this.logger.warn({ status: response.status }, 'CoinGecko /coins/list returned non-OK');
+        return null;
+      }
+      const coins = (await response.json()) as CoinListEntry[];
+      // An empty list would refuse every contract; it is a failed answer.
+      return coins.length > 0 ? buildCoinIndex(coins) : null;
     } catch (err) {
       this.logger.warn({ err }, 'CoinGecko /coins/list fetch failed');
       return null;
@@ -625,6 +701,30 @@ export class CoinGeckoProvider implements HistoricalPriceProvider, TokenIdentity
   }
 }
 
+function buildCoinIndex(coins: readonly CoinListEntry[]): CoinIndex {
+  const index: CoinIndex = {
+    loadedAt: Date.now(),
+    idsBySymbol: new Map(),
+    deploymentsById: new Map(),
+    coinByDeployment: new Map(),
+  };
+  for (const { id, symbol, platforms } of coins) {
+    const ids = index.idsBySymbol.get(symbol);
+    if (ids) ids.push(id);
+    else index.idsBySymbol.set(symbol, [id]);
+
+    const held = Object.entries(platforms ?? {}).filter(
+      (entry): entry is [string, string] => INDEXED_PLATFORMS.has(entry[0]) && Boolean(entry[1])
+    );
+    if (held.length === 0) continue;
+    index.deploymentsById.set(id, Object.fromEntries(held));
+    for (const [platform, address] of held) {
+      index.coinByDeployment.set(deploymentKey(platform, address), { id, symbol });
+    }
+  }
+  return index;
+}
+
 export const coingeckoFactory: ProviderFactory = async (deps) => {
   // Keyed, 25 a minute. Keyless, CoinGecko still answered 429 under 25 every
   // night (SC-1706): its public cap is lower, and a retry spends no token.
@@ -659,8 +759,4 @@ export const coingeckoFactory: ProviderFactory = async (deps) => {
   });
 };
 
-export {
-  type ContractRef,
-  contractRefFromMetadata,
-  contradictsDeployments,
-} from './well-known-ids';
+export { type ContractRef, contractRefFromMetadata } from './well-known-ids';

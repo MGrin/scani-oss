@@ -9,7 +9,7 @@
  *    — primary backfill source for crypto, no date cap.
  *  - `token-identity`: derives the DeFiLlama coin spec — `"solana:<mint>"`
  *    for a row with a Solana mint, then `"chain:address"` for EVM, then
- *    `"coingecko:id"` as a fallback. The mint comes FIRST because it is what
+ *    `"coingecko:id"` as a fallback for a row without a contract. The mint comes FIRST because it is what
  *    such a row IS; an EVM contract beside it belongs to another token
  *    (SC-403).
  *
@@ -42,6 +42,7 @@ import { ProviderError } from '../../core/errors';
 import type { PriceQuote, ProviderContext } from '../../core/types';
 import { closeDayNearMidnight } from '../../core/utils/bar-day';
 import { fetchWithTimeout } from '../../core/utils/fetch';
+import { contractRefFromMetadata } from '../coingecko/well-known-ids';
 import { CHAIN_ID_TO_DEFILLAMA, DEFILLAMA_MIN_CONFIDENCE } from './chains';
 
 /**
@@ -304,9 +305,10 @@ export class DeFiLlamaProvider implements HistoricalPriceProvider, TokenIdentity
     }
 
     // Fall back to coingecko id (DeFiLlama accepts `coingecko:bitcoin`
-    // syntax for non-EVM majors).
+    // syntax for non-EVM majors). Not for a token with a contract: nothing
+    // here can check that the id is that contract's.
     const cg = meta?.coingecko?.id;
-    if (cg) {
+    if (cg && !contractRefFromMetadata(meta)) {
       return { defillama: { coin: `coingecko:${cg}` } };
     }
 
@@ -339,14 +341,18 @@ export class DeFiLlamaProvider implements HistoricalPriceProvider, TokenIdentity
     // for their metadata to be cleaned up.
     const foreignNative = foreignNativeChainKey(meta);
     if (foreignNative) return foreignNative;
-    if (meta?.defillama?.coin) return meta.defillama.coin;
+    // A token with a contract is never priced by CoinGecko id from here; only
+    // `CoinGeckoProvider` can check that the id is that contract's.
+    const hasContract = contractRefFromMetadata(meta) !== null;
+    const stored = meta?.defillama?.coin;
+    if (stored && !(hasContract && stored.startsWith('coingecko:'))) return stored;
     const eth = meta?.etherscan;
     if (eth?.chainId && eth.contractAddress) {
       const chainName = CHAIN_ID_TO_DEFILLAMA[eth.chainId];
       if (chainName) return `${chainName}:${eth.contractAddress.toLowerCase()}`;
     }
     const cg = meta?.coingecko?.id;
-    if (cg) return `coingecko:${cg}`;
+    if (cg && !hasContract) return `coingecko:${cg}`;
     return null;
   }
 

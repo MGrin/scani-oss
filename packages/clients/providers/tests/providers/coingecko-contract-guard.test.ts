@@ -79,28 +79,32 @@ describe('resolveCoingeckoId — an address outranks a symbol', () => {
   });
 
   /**
-   * Absence of a deployment is not a contradiction — for an id that had to
-   * be earned from `/coins/list`. CoinGecko files WETH on Base under
-   * `l2-standard-bridged-weth-base`, which records no deployments in our
-   * table, so the row resolves and keeps its DeFiLlama-sourced prices.
-   *
-   * SC-390 narrowed this to non-well-known ids only; the case below is the
-   * other half. The principle itself is unchanged and still load-bearing:
-   * SC-389 measured blanket absence-denial and rejected it.
+   * Most coins are listed on one chain, so silence about ours says nothing for
+   * an id, and an id stamped from a shared ticker looks exactly like this.
    */
-  test('a chain a non-well-known id records no deployment for is left alone', () => {
-    expect(
+  test('an id CoinGecko records on other chains only is refused', () => {
+    const resolve = (deployments: Record<string, string>) =>
       resolveCoingeckoId({
-        metadataId: 'l2-standard-bridged-weth-base',
-        symbol: 'WETH',
+        metadataId: 'some-coin',
+        symbol: 'SOME',
         contract: contractRefFromMetadata({
           etherscan: {
             chainId: 8453,
-            contractAddress: '0x4200000000000000000000000000000000000006',
+            contractAddress: '0xDEAD00000000000000000000000000000000beef',
           },
         }),
-      })
-    ).toBe('l2-standard-bridged-weth-base');
+        deployments,
+      });
+    expect(resolve({ ethereum: '0xdead00000000000000000000000000000000beef' })).toBeNull();
+    expect(resolve({ base: '0xdead00000000000000000000000000000000beef' })).toBe('some-coin');
+  });
+
+  test('a contract on a chain without a CoinGecko platform is still a contract', () => {
+    const contract = contractRefFromMetadata({
+      etherscan: { chainId: 999999, contractAddress: '0xdead00000000000000000000000000000000beef' },
+    });
+    expect(contract).not.toBeNull();
+    expect(resolveCoingeckoId({ symbol: 'USDT', contract })).toBeNull();
   });
 
   /**
