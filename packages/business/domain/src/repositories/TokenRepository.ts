@@ -1,5 +1,5 @@
 import { BaseRepository, type DatabaseTransaction } from '@scani/db';
-import type { NewToken, Token } from '@scani/db/schema';
+import type { NewToken, Token, TokenMetadata } from '@scani/db/schema';
 import * as schema from '@scani/db/schema';
 import { and, asc, desc, eq, gt, inArray, isNotNull, like, or, sql } from 'drizzle-orm';
 import { type PgColumn, union } from 'drizzle-orm/pg-core';
@@ -313,6 +313,7 @@ export class TokenRepository extends BaseRepository<Token, NewToken> {
         typeId: schema.tokens.typeId,
         decimals: schema.tokens.decimals,
         iconUrl: schema.tokens.iconUrl,
+        marketSegment: schema.tokens.marketSegment,
         providerMetadata: schema.tokens.providerMetadata,
         isActive: schema.tokens.isActive,
         createdAt: schema.tokens.createdAt,
@@ -490,6 +491,20 @@ export class TokenRepository extends BaseRepository<Token, NewToken> {
     await database
       .update(schema.tokens)
       .set({ isScamProbability: score, scamScoreVersion: version, updatedAt: new Date() })
+      .where(eq(schema.tokens.id, tokenId));
+  }
+
+  async updateListing(
+    tokenId: string,
+    listing: NonNullable<TokenMetadata['listing']>,
+    transaction?: DatabaseTransaction
+  ): Promise<void> {
+    await this.getDb(transaction)
+      .update(schema.tokens)
+      .set({
+        providerMetadata: sql`coalesce(${schema.tokens.providerMetadata}, '{}'::jsonb) || jsonb_build_object('listing', jsonb_build_object('symbol', ${listing.symbol}::text, 'checkedAt', ${listing.checkedAt}::text))`,
+        updatedAt: new Date(),
+      })
       .where(eq(schema.tokens.id, tokenId));
   }
 

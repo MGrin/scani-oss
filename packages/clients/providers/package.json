@@ -53,6 +53,7 @@
     "./providers/fio": "./src/providers/fio/index.ts",
     "./providers/investec": "./src/providers/investec/index.ts",
     "./providers/yahoo-finance": "./src/providers/yahoo-finance/index.ts",
+    "./providers/yahoo-finance/isin-listing": "./src/providers/yahoo-finance/isin-listing.ts",
     "./core/utils/fetch": "./src/core/utils/fetch.ts",
     "./core/utils/exchange-suffix": "./src/core/utils/exchange-suffix.ts",
     "./core/utils/enforce-tx-sign": "./src/core/utils/enforce-tx-sign.ts",

@@ -3,6 +3,9 @@ import { STATEMENT_INPUT_SOURCE } from '../../foundation/plan-feed-inputs';
 import { declareWindow } from '../blocks/window-declarer';
 import type { AssetRef, FeedBatch, FeedEntry, LegacyEntryColumns } from '../feed-batch';
 
+/** The market segment of a security named by its ISIN. */
+export const ISIN_SEGMENT = 'ISIN';
+
 /** A statement names a currency and nothing else, so the catalog decides the token (D-2). */
 export function currencyAsset(currency: string): AssetRef {
   return {
@@ -37,7 +40,7 @@ function tradedAsset(security: StatementTrade['security']): AssetRef {
     identity: {
       symbol: security.isin,
       name: security.name,
-      marketSegment: 'ISIN',
+      marketSegment: ISIN_SEGMENT,
       providerMetadata: { security: { isin: security.isin } },
     },
     typeCode: 'stock',

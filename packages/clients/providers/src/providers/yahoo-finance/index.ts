@@ -27,7 +27,7 @@
  * listing currencies.
  */
 
-import type { Token } from '@scani/db/schema';
+import type { Token, TokenMetadata } from '@scani/db/schema';
 import { type CustomLogger, createComponentLogger } from '@scani/logging';
 import { createOutflowLimiter, type OutflowRateLimiter } from '@scani/rate-limiter';
 import type { ProviderFactory } from '../../core/boot';
@@ -36,6 +36,7 @@ import type { PriceQuote, ProviderContext } from '../../core/types';
 import { tradingDate } from '../../core/utils/bar-day';
 import { fetchWithTimeout } from '../../core/utils/fetch';
 import { readQuoteUnit } from '../../core/utils/quote-unit';
+import { IsinListingProvider } from './isin-listing';
 import { resolveYahooStockSymbol, yahooFxPairSymbol } from './symbol';
 
 const YAHOO_BASE_URL = 'https://query1.finance.yahoo.com/v8/finance/chart';
@@ -211,6 +212,7 @@ export class YahooFinanceProvider implements HistoricalPriceProvider {
   canPrice(t: Token): boolean {
     const sym = (t.symbol ?? '').toUpperCase();
     if (!sym) return false;
+    if (t.marketSegment === ISIN_SEGMENT) return listedSymbol(t) !== null;
     if (FRANKFURTER_COVERED_FIAT.has(sym)) return false;
     if (SUPPORTED_FIAT.has(sym)) return true;
     // Stock-style symbol: 1-5 chars, optionally followed by .SUFFIX or .CLASS.
@@ -255,8 +257,10 @@ export class YahooFinanceProvider implements HistoricalPriceProvider {
     // (e.g. `XEQT.TO` for TSX listings, `BMW.DE` for Xetra). The bare
     // `t.symbol` field strips this suffix during dedup, so falling back
     // to it would query Yahoo for a US-listing look-alike or 404.
-    const symbolForYahoo = readFinnhubSymbol(t) ?? t.symbol;
-    const yahooSymbol = resolveYahooStockSymbol(symbolForYahoo);
+    const yahooSymbol =
+      t.marketSegment === ISIN_SEGMENT
+        ? listedSymbol(t)
+        : resolveYahooStockSymbol(readFinnhubSymbol(t) ?? t.symbol);
     if (!yahooSymbol) return [];
 
     const { bars: stockBars, quotedIn } = await this.fetchChartRange(yahooSymbol, from, to);
@@ -447,8 +451,31 @@ export const yahooFinanceFactory: ProviderFactory = async (deps) => {
     registeredFrom: 'providers/yahoo-finance',
     description: 'Yahoo Finance public chart: 5 req / 1s',
   });
-  return new YahooFinanceProvider(registered);
+  const figiLimiter = deps.rateLimiterRegistry.register({
+    namespace: 'openfigi',
+    // Without a key OpenFIGI answers 25 requests a minute per IP.
+    limiter: createOutflowLimiter({
+      maxRequests: 20,
+      windowMs: 60_000,
+      redis: deps.redis ?? undefined,
+      namespace: 'openfigi',
+    }),
+    registeredFrom: 'providers/yahoo-finance',
+    description: 'OpenFIGI mapping without a key: 20 req / 60s',
+  });
+  return [
+    new YahooFinanceProvider(registered),
+    new IsinListingProvider(registered, figiLimiter, USER_AGENT),
+  ];
 };
+
+/** The market segment of a security a broker's file named by its ISIN. */
+const ISIN_SEGMENT = 'ISIN';
+
+/** The listing `IsinListingProvider` found, already a Yahoo symbol. */
+function listedSymbol(t: Token): string | null {
+  return (t.providerMetadata as TokenMetadata | null)?.listing?.symbol ?? null;
+}
 
 // Pull the Finnhub-style ticker from token metadata when present —
 // it carries the exchange suffix (`.TO`, `.NEO`, `.L`, …) the

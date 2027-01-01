@@ -52,6 +52,11 @@ export interface TokenMetadata {
   kraken?: { asset: string };
   /** Finnhub stock symbol; exchange may differ from marketSegment column. */
   finnhub?: { symbol: string; exchange?: string };
+  /**
+   * The listing that prices a security known by its ISIN, as a Yahoo symbol.
+   * A null `symbol` is a verdict: no listing was clear. Absent: not asked yet.
+   */
+  listing?: { symbol: string | null; checkedAt: string };
   /** Open for future providers — index signature reserves the namespace shape. */
   [key: string]: unknown;
 }

@@ -1010,6 +1010,7 @@
         "source": "Source",
         "added": "Added",
         "price": "Price",
+        "unlistedIsinNote": "We could not tell for certain which exchange listing this ISIN belongs to, so we show no price rather than guess one. It is left out of your net worth rather than counted as zero.",
         "unpriceableNote": "No source has ever quoted this token, and we have stopped asking for now. It is left out of your net worth rather than counted as zero.",
         "priceAge": "Price age",
         "staleNote": "The quote behind this value is older than we treat as current for this kind of price. The value is what it was worth then, and it still counts toward your totals.",

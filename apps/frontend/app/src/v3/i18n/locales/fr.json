@@ -1655,6 +1655,7 @@
         "source": "Source",
         "added": "Ajoutée",
         "price": "Prix",
+        "unlistedIsinNote": "Nous n’avons pas pu établir avec certitude à quelle cotation en bourse correspond cet ISIN ; nous n’affichons donc aucun prix plutôt que d’en deviner un. Il est exclu de votre patrimoine net plutôt que compté pour zéro.",
         "unpriceableNote": "Aucune source n’a jamais coté ce jeton, et nous avons cessé de demander pour l’instant. Il est exclu de votre patrimoine net plutôt que compté pour zéro.",
         "priceAge": "Ancienneté du cours",
         "staleNote": "La cotation derrière cette valeur est plus ancienne que ce que nous considérons comme actuel pour ce type de prix. La valeur est celle de ce moment-là, et elle compte toujours dans vos totaux.",

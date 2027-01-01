@@ -11,7 +11,9 @@ import { HoldingRepository } from '../../repositories/HoldingRepository';
 import { PortfolioValueDailyRepository } from '../../repositories/PortfolioValueDailyRepository';
 import { TokenRepository } from '../../repositories/TokenRepository';
 import { BaseService } from '../BaseService';
+import { ISIN_SEGMENT } from '../feeds/legacy/statement-batch';
 import { PortfolioValuationService } from '../portfolio/PortfolioValuationService';
+import { listingOf } from '../pricing/IsinListingService';
 import { BalanceRefreshabilityService } from './BalanceRefreshabilityService';
 import { holdingKindOf } from './balance-sync-sources';
 
@@ -259,6 +261,13 @@ export class HoldingQueryService extends BaseService {
         // the reader needs told about — the number is right there.
         if (currentValue === null && unpriceableTokenIds.has(token.id)) {
           result.unpriceable = true;
+        }
+        if (
+          currentValue === null &&
+          token.marketSegment === ISIN_SEGMENT &&
+          listingOf(token)?.symbol === null
+        ) {
+          result.unlistedIsin = true;
         }
 
         const coverage = coverageMap.get(holding.id);
