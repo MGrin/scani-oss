@@ -16,7 +16,6 @@ import {
   GAP_ANSWER_ROW_SOURCES,
   type GapAnswerReceipt,
   gapAnswerRowIds,
-  readGapAnswerReceipt,
 } from '../../lib/balances/gap-answer-receipt';
 import { isExactReversal, unexplainedDrift } from '../../lib/balances/unexplained-drift';
 import { FeedInputRepository } from '../../repositories/FeedInputRepository';
@@ -30,6 +29,7 @@ import { InTransitService } from '../portfolio/InTransitService';
 import { PriceReader, type PriceSeries } from '../pricing/PriceReader';
 import { type TransferResolveResult, TransferReviewService } from '../TransferReviewService';
 import { AWAITING_LEDGER_MAX_MS, NIGHTLY_LEDGER_SOURCES } from '../transactions/ledger-cadence';
+import { answerReceipts } from './answer-receipts';
 import {
   BalanceGapListingCache,
   balanceGapListingKey,
@@ -533,7 +533,8 @@ export class BalanceGapService {
     );
     if (!observation?.gapReview) return false;
     const metadata = (observation.sourceMetadata ?? {}) as Record<string, unknown>;
-    await this.removeAnswerRows(userId, readGapAnswerReceipt(metadata), transaction);
+    const receipts = await answerReceipts(transaction, userId, [observation]);
+    await this.removeAnswerRows(userId, receipts.get(observationId), transaction);
     const { gapAnswer: priorAnswer, ...rest } = metadata;
     await transaction
       .update(schema.holdingBalanceObservations)

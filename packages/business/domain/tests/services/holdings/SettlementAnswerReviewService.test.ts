@@ -452,7 +452,11 @@ describe('SettlementAnswerReviewService.listPendingWith', () => {
  * the edit stamped from the observation's own time. Every answer in production
  * has this shape. `externalAt` lets the control break that link.
  */
-async function legacyFixture(tx: DatabaseTransaction, externalAt: Date = T1) {
+async function legacyFixture(
+  tx: DatabaseTransaction,
+  externalAt: Date = T1,
+  writeSettlements = true
+) {
   const user = await makeUser(tx);
   const usd = await makeToken(tx);
   const account = await makeAccount(tx, {
@@ -485,8 +489,10 @@ async function legacyFixture(tx: DatabaseTransaction, externalAt: Date = T1) {
     externalId: `manual-edit:${externalAt.toISOString()}`,
     sourceMetadata: { cause: 'flow' },
   });
-  await settlement(tx, cash, 'settle_out', '-990', new Date('2026-06-20T00:00:00Z'), 'trade-1');
-  await settlement(tx, cash, 'fee', '-10', new Date('2026-06-20T00:00:00Z'), 'trade-1');
+  if (writeSettlements) {
+    await settlement(tx, cash, 'settle_out', '-990', new Date('2026-06-20T00:00:00Z'), 'trade-1');
+    await settlement(tx, cash, 'fee', '-10', new Date('2026-06-20T00:00:00Z'), 'trade-1');
+  }
   return { user, cash, closing: closing! };
 }
 
@@ -526,6 +532,33 @@ describe('SettlementAnswerReviewService — an answer given as a balance edit', 
         )
       );
       expect(cash.id).toBe(group!.holdingId);
+    });
+  });
+
+  test('is undone with its row, and the question comes back', async () => {
+    await withTestDb(async (tx) => {
+      const { user, closing } = await legacyFixture(tx, T1, false);
+      expect(await candidateFor(tx, user.id, closing.id)).toBeUndefined();
+
+      expect(await new BalanceGapService().undo(user.id, closing.id, tx)).toBe(true);
+      expect(await ledger(tx, user.id)).toEqual([]);
+      expect(await candidateFor(tx, user.id, closing.id)).toMatchObject({
+        gapReview: null,
+        explained: '0',
+      });
+    });
+  });
+
+  test('called growth, it is undone without taking a row that is not its own', async () => {
+    await withTestDb(async (tx) => {
+      const { user, closing } = await legacyFixture(tx, T1, false);
+      await tx
+        .update(schema.holdingBalanceObservations)
+        .set({ gapReview: 'growth' })
+        .where(eq(schema.holdingBalanceObservations.id, closing.id));
+      const before = await ledger(tx, user.id);
+      expect(await new BalanceGapService().undo(user.id, closing.id, tx)).toBe(true);
+      expect(await ledger(tx, user.id)).toEqual(before);
     });
   });
 

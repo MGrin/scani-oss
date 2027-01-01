@@ -10,7 +10,6 @@ import {
   type GapAnswerReceipt,
   gapAnswerOutflowDecision,
   gapAnswerRowIds,
-  readGapAnswerReceipt,
 } from '../../lib/balances/gap-answer-receipt';
 import { unexplainedDrift } from '../../lib/balances/unexplained-drift';
 import { readCreatedDestination } from '../../lib/created-destination';
@@ -20,6 +19,7 @@ import { HoldingTransactionRepository } from '../../repositories/HoldingTransact
 import { type CacheWrite, HoldingCacheWriter } from '../feeds/HoldingCacheWriter';
 import { FoundationClassificationService } from '../foundation/FoundationClassificationService';
 import { TransferReviewService } from '../TransferReviewService';
+import { answerReceipts } from './answer-receipts';
 import { BalanceGapService } from './BalanceGapService';
 
 type Database = DatabaseTransaction | ReturnType<typeof getDb>;
@@ -446,6 +446,7 @@ export class SettlementAnswerReviewService {
         holdingId: schema.holdingBalanceObservations.holdingId,
         observedAt: schema.holdingBalanceObservations.observedAt,
         sourceMetadata: schema.holdingBalanceObservations.sourceMetadata,
+        gapReview: schema.holdingBalanceObservations.gapReview,
         gapReviewedAt: schema.holdingBalanceObservations.gapReviewedAt,
       })
       .from(schema.holdingBalanceObservations)
@@ -561,67 +562,6 @@ export class SettlementAnswerReviewService {
       .limit(1);
     return !!row;
   }
-}
-
-/** The external id a balance edit gave its row before answers kept a receipt. */
-const legacyAnswerExternalId = (observedAt: Date) => `manual-edit:${observedAt.toISOString()}`;
-
-/**
- * Each answered observation's receipt. An answer given through
- * `BalanceGapService.answer` carries one in `source_metadata.gapAnswer`; one
- * given as a balance edit before that existed carries none, and its row is
- * found by the external id the edit stamped from the observation's own time.
- * Production's answers are all of the second kind, so without this the review
- * never lists them.
- */
-async function answerReceipts(
-  database: Database,
-  userId: string,
-  observations: ReadonlyArray<{
-    id: string;
-    holdingId: string;
-    observedAt: Date;
-    sourceMetadata: unknown;
-    gapReviewedAt: Date | null;
-  }>
-): Promise<Map<string, GapAnswerReceipt>> {
-  const receipts = new Map<string, GapAnswerReceipt>();
-  const legacy = observations.filter((observation) => {
-    const receipt = readGapAnswerReceipt(observation.sourceMetadata);
-    if (receipt) receipts.set(observation.id, receipt);
-    return !receipt;
-  });
-  if (legacy.length === 0) return receipts;
-  const rows = await database
-    .select({
-      id: schema.holdingTransactions.id,
-      holdingId: schema.holdingTransactions.holdingId,
-      externalId: schema.holdingTransactions.externalId,
-    })
-    .from(schema.holdingTransactions)
-    .where(
-      and(
-        eq(schema.holdingTransactions.userId, userId),
-        inArray(schema.holdingTransactions.source, [...GAP_ANSWER_ROW_SOURCES]),
-        inArray(
-          schema.holdingTransactions.externalId,
-          legacy.map((observation) => legacyAnswerExternalId(observation.observedAt))
-        )
-      )
-    );
-  for (const observation of legacy) {
-    const row = rows.find(
-      (candidate) =>
-        candidate.holdingId === observation.holdingId &&
-        candidate.externalId === legacyAnswerExternalId(observation.observedAt)
-    );
-    if (row)
-      receipts.set(observation.id, {
-        transactionId: row.id,
-        answeredAt: observation.gapReviewedAt?.toISOString(),
-      });
-  }
-  return receipts;
 }
 
 function group(assessed: Assessed[]): SettlementAnswerHolding[] {
