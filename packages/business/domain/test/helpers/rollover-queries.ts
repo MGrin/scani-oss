@@ -23,6 +23,12 @@ export function metadataWork(plan: PlanNode): { lookups: number; rows: number } 
   };
 }
 
+/** How often each scan of `relation` in the plan ran. */
+export function relationLoops(plan: PlanNode, relation: string): number[] {
+  const own = plan['Relation Name'] === relation ? [plan['Actual Loops']] : [];
+  return [...own, ...(plan.Plans ?? []).flatMap((child) => relationLoops(child, relation))];
+}
+
 export async function observeRollover<T>(work: () => Promise<T>) {
   const db = getDb();
   const original = db.transaction.bind(db);
