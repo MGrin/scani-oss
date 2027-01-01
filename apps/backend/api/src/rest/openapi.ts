@@ -1,5 +1,6 @@
 import type { OpenAPIV3_1 } from 'openapi-types';
 import { AGENT_HEAVY_READS_PER_MINUTE, AGENT_REQUESTS_PER_MINUTE } from '../agent-access/limits';
+import { MCP_BILL_TOOLS } from '../mcp/bill-tools';
 import { outputJsonSchema } from '../mcp/outputs';
 import { MCP_TOOLS, type McpTool } from '../mcp/tools';
 import { MCP_WRITE_SUPPORT_TOOLS, MCP_WRITE_TOOLS } from '../mcp/write-tools';
@@ -27,12 +28,20 @@ interface JsonInput {
   required?: string[];
 }
 
-const TOOLS: readonly McpTool[] = [...MCP_TOOLS, ...MCP_WRITE_SUPPORT_TOOLS, ...MCP_WRITE_TOOLS];
+const TOOLS: readonly McpTool[] = [
+  ...MCP_TOOLS,
+  ...MCP_WRITE_SUPPORT_TOOLS,
+  ...MCP_BILL_TOOLS,
+  ...MCP_WRITE_TOOLS,
+];
 
 const ERRORS = {
   '400': ['BadRequest', 'The request is not valid. `issues` names each problem.'],
   '401': ['Unauthenticated', 'No token, or one that is unknown or revoked.'],
-  '403': ['Forbidden', 'A write with a read-only token, or agent access is off for the account.'],
+  '403': [
+    'Forbidden',
+    'The token does not cover this route, or agent access is off for the account.',
+  ],
   '404': ['NotFound', "No such route, or an id that is not the token owner's."],
   '409': ['Conflict', 'The change cannot be made as things stand; nothing was changed.'],
   '429': ['RateLimited', 'A budget is spent. `Retry-After` says when to try again.'],
@@ -49,7 +58,7 @@ Operation ids are the names of Scani's agent tools; a description that names ano
 
 ## Authentication
 
-Send a personal access token: \`Authorization: Bearer scani_pat_…\`. Create one in Scani under Settings. A token reads. A token created with "Allow changes" also writes.
+Send a personal access token: \`Authorization: Bearer scani_pat_…\`. Create one in Scani under Settings. A token reads. A token created with "Allow changes" also writes. A token created with "Bills only" reads \`GET ${REST_BASE}/bills\` and nothing else, and no other token reads bills.
 
 ## Limits
 
@@ -125,6 +134,7 @@ function operation(route: RestRoute, tool: McpTool): OpenAPIV3_1.OperationObject
       ? `A heavy read: it shares ${AGENT_HEAVY_READS_PER_MINUTE} a minute per user with the other heavy reads.`
       : null,
     tool.writes ? 'Needs a token created with "Allow changes".' : null,
+    tool.scope ? 'Needs a token created with "Bills only".' : null,
   ].filter(Boolean);
 
   return {

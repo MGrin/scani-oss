@@ -9,6 +9,7 @@ import {
 } from '@scani/shared';
 import { z } from 'zod';
 import { zodToJsonSchema } from 'zod-to-json-schema';
+import { BILL_STATUSES } from './bill-tools';
 
 /**
  * What each routed agent tool answers (SC-1648), after `compact`: a null or
@@ -270,6 +271,25 @@ export const TOOL_OUTPUTS: Readonly<Record<string, z.ZodTypeAny>> = {
           })
           .strict()
       ),
+    })
+    .strict(),
+
+  list_bills: z
+    .object({
+      bills: z.array(
+        z
+          .object({
+            id: z.string(),
+            payee: z.string(),
+            dueDate: z.string(),
+            status: z.enum(BILL_STATUSES),
+            currency: z.string(),
+            expectedAmount: decimal.optional(),
+            paidAmount: decimal.optional(),
+          })
+          .strict()
+      ),
+      hasMore: z.boolean(),
     })
     .strict(),
 

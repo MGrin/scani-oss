@@ -6,6 +6,7 @@ import { eq, inArray } from 'drizzle-orm';
 import {
   MAX_LIVE_TOKENS_PER_USER,
   PERSONAL_ACCESS_TOKEN_PREFIX,
+  PersonalAccessTokenAccessError,
   PersonalAccessTokenLimitError,
   PersonalAccessTokenService,
 } from '../../src/auth/personal-access-tokens';
@@ -55,6 +56,16 @@ describe('PersonalAccessTokenService', () => {
 
     const verified = await service.verify(minted.token);
     expect(verified).toEqual({ tokenId: minted.id, userId: alice.id, scopes: ['portfolio:read'] });
+  });
+
+  test('a bills-only token holds that one scope, and cannot also write', async () => {
+    const dave = await makeUser('dave');
+    const minted = await service.create(dave.id, 'home', { billsOnly: true });
+    expect(minted.scopes).toEqual(['bills:read']);
+    expect((await service.verify(minted.token))?.scopes).toEqual(['bills:read']);
+    await expect(
+      service.create(dave.id, 'both', { billsOnly: true, allowWrites: true })
+    ).rejects.toBeInstanceOf(PersonalAccessTokenAccessError);
   });
 
   test('an unknown, malformed or revoked token does not verify', async () => {

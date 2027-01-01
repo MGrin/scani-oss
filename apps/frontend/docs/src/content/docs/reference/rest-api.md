@@ -28,8 +28,10 @@ every request:
 curl -H "Authorization: Bearer scani_pat_…" https://<your-api>/api/v1/holdings
 ```
 
-- A token reads everything the routes below read.
+- A token reads everything the routes below read, except bills.
 - A token created with **Allow changes** also writes.
+- A token created with **Bills only** reads `GET /api/v1/bills` and nothing
+  else. No other token reads bills.
 - A token is shown once. Scani stores only its hash, so a lost token is
   revoked and replaced, not recovered.
 - An account holds at most 10 live tokens.
@@ -51,6 +53,7 @@ not accepted.
 | `GET /api/v1/holdings` | Every visible holding, optionally one `accountId`. |
 | `GET /api/v1/lots` | Open tax lots, optionally for some `holdingIds`. Heavy. |
 | `GET /api/v1/transactions` | Recorded movements, newest first. Paged by `limit` and `offset`. |
+| `GET /api/v1/bills` | Bills by due date, with what was paid. Needs a **Bills only** token. |
 | `GET /api/v1/tokens` | Finds a currency, stock or crypto token by `query`. |
 | `GET /api/v1/review-questions` | Open questions: unexplained transfers and balance changes. |
 | `GET /api/v1/changes` | Every change a token made, and whether it was undone. |
@@ -62,6 +65,47 @@ not accepted.
 
 Parameter and field names are camelCase. A list parameter repeats its key:
 `?holdingIds=a&holdingIds=b`. An unknown parameter or body field answers 400.
+
+## Bills
+
+`GET /api/v1/bills` lists one row per due date, earliest first, so a home
+dashboard or a script can follow what is due and what was paid.
+
+```bash
+curl -H "Authorization: Bearer scani_pat_…" \
+  "https://<your-api>/api/v1/bills?from=2026-01-01&to=2026-01-31"
+```
+
+```json
+{
+  "bills": [
+    {
+      "id": "00000000-0000-4000-8000-000000000001",
+      "payee": "Example Power",
+      "dueDate": "2026-01-05",
+      "status": "paid",
+      "currency": "EUR",
+      "expectedAmount": "40.00",
+      "paidAmount": "42.50"
+    }
+  ],
+  "hasMore": false
+}
+```
+
+| Parameter | What it does |
+|---|---|
+| `status` | `scheduled`, `paid`, `skipped` or `missed`. Left out, every status. |
+| `from`, `to` | Due dates as `YYYY-MM-DD`, both inclusive. |
+| `limit`, `offset` | A page: 50 rows unless `limit` says otherwise, 100 at most. Ask again with a higher `offset` while `hasMore` is true. |
+
+- A `scheduled` bill with a past `dueDate` is overdue.
+- `paidAmount` is there only on a `paid` bill. It is absent when the bill was
+  marked paid without an amount.
+- `expectedAmount` is absent when the bill has no estimate.
+- `id` names one due date of one bill, and stays the same when it is paid.
+- Expected income is not listed, and neither is an unpaid bill that is paused
+  or ended.
 
 ## Numbers and absent values
 
@@ -103,6 +147,7 @@ is running answers 409; retry it.
 | 400 | `invalid_input` | A parameter or field is wrong. `issues` names each. |
 | 401 | `unauthenticated` | No token, or one that is unknown or revoked. |
 | 403 | `read_only_token` | A write with a token that only reads. |
+| 403 | `missing_scope` | A read the token does not cover: bills with a portfolio token, or the portfolio with a **Bills only** token. |
 | 403 | `agent_access_off` | Agent access is off for the account. |
 | 403 | `forbidden` | The deployment refuses this change. |
 | 404 | `not_found` | No such route, or an id that is not the token owner's. |

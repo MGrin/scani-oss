@@ -53,7 +53,8 @@ const QUERY: Record<string, (t: Tenant) => string> = {
   '/changes': () => '',
 };
 
-const READS = REST_ROUTES.filter((r) => r.method === 'GET');
+// Bills take a token of their own; `rest-bills.test.ts` has them.
+const READS = REST_ROUTES.filter((r) => r.method === 'GET' && r.tool !== 'list_bills');
 
 async function calls(userId: string) {
   return db

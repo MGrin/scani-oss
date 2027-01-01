@@ -3,12 +3,10 @@ import { db } from '@scani/db/connection';
 import { personalAccessTokens } from '@scani/db/schema';
 import { and, count, desc, eq, isNull } from 'drizzle-orm';
 import { Service } from 'typedi';
+import { AGENT_READ_SCOPE, AGENT_WRITE_SCOPE, BILLS_READ_SCOPE } from './agent-scopes';
 
 export const PERSONAL_ACCESS_TOKEN_PREFIX = 'scani_pat_';
 export const MAX_LIVE_TOKENS_PER_USER = 10;
-export const AGENT_READ_SCOPE = 'portfolio:read';
-/** Lists and runs the write tools; every write is logged and undoable (SC-1617). */
-export const AGENT_WRITE_SCOPE = 'portfolio:write';
 
 // Enough after the prefix to tell two tokens apart in a list; far short of
 // guessable.
@@ -17,6 +15,12 @@ const DISPLAY_HEX_CHARS = 6;
 export class PersonalAccessTokenLimitError extends Error {
   constructor() {
     super(`At most ${MAX_LIVE_TOKENS_PER_USER} live tokens per account — revoke one first`);
+  }
+}
+
+export class PersonalAccessTokenAccessError extends Error {
+  constructor() {
+    super('A token that reads bills only cannot also allow changes');
   }
 }
 
@@ -49,8 +53,9 @@ export class PersonalAccessTokenService {
   async create(
     userId: string,
     name: string,
-    opts: { allowWrites?: boolean } = {}
+    opts: { allowWrites?: boolean; billsOnly?: boolean } = {}
   ): Promise<PersonalAccessTokenSummary & { token: string }> {
+    if (opts.billsOnly && opts.allowWrites) throw new PersonalAccessTokenAccessError();
     const [live] = await db
       .select({ n: count() })
       .from(personalAccessTokens)
@@ -65,7 +70,11 @@ export class PersonalAccessTokenService {
         name,
         tokenPrefix: token.slice(0, PERSONAL_ACCESS_TOKEN_PREFIX.length + DISPLAY_HEX_CHARS),
         hashedToken: hashToken(token),
-        scopes: opts.allowWrites ? [AGENT_READ_SCOPE, AGENT_WRITE_SCOPE] : [AGENT_READ_SCOPE],
+        scopes: opts.billsOnly
+          ? [BILLS_READ_SCOPE]
+          : opts.allowWrites
+            ? [AGENT_READ_SCOPE, AGENT_WRITE_SCOPE]
+            : [AGENT_READ_SCOPE],
       })
       .returning();
     if (!row) throw new Error('personal_access_tokens insert returned no row');

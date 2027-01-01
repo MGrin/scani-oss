@@ -9,6 +9,7 @@ import {
 } from '../../agent-writes/journal';
 import { ConnectedAppsService } from '../../auth/oauth-connector';
 import {
+  PersonalAccessTokenAccessError,
   PersonalAccessTokenLimitError,
   PersonalAccessTokenService,
 } from '../../auth/personal-access-tokens';
@@ -52,6 +53,7 @@ export const agentTokensRouter = router({
         z.object({
           name: z.string().trim().min(1).max(60),
           allowWrites: z.boolean().optional(),
+          billsOnly: z.boolean().optional(),
         })
       )
     )
@@ -59,9 +61,15 @@ export const agentTokensRouter = router({
       const { dbUser } = await requireAuth(ctx);
       await requireAgentAccess(dbUser.id);
       try {
-        return await tokens().create(dbUser.id, input.name, { allowWrites: input.allowWrites });
+        return await tokens().create(dbUser.id, input.name, {
+          allowWrites: input.allowWrites,
+          billsOnly: input.billsOnly,
+        });
       } catch (error) {
-        if (error instanceof PersonalAccessTokenLimitError) {
+        if (
+          error instanceof PersonalAccessTokenLimitError ||
+          error instanceof PersonalAccessTokenAccessError
+        ) {
           throw new TRPCError({ code: 'BAD_REQUEST', message: error.message });
         }
         throw error;
