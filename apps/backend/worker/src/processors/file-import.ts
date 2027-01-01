@@ -17,13 +17,19 @@ import {
   TransferReviewService,
   UploadedFileService,
 } from '@scani/domain/services';
-import { parseStatement, type SpreadsheetRefusalReason } from '@scani/file-import';
+import {
+  type BrokerRefusal,
+  parseStatement,
+  type SpreadsheetRefusalReason,
+} from '@scani/file-import';
 import {
   type StatementClose,
   type StatementLine,
   type StatementPosition,
+  type StatementTrade,
   StatementTransactionIngester,
   statementWarnings,
+  tradedSymbol,
 } from '@scani/ingesters';
 import {
   FILE_IMPORT,
@@ -122,6 +128,21 @@ const SPREADSHEET_REFUSALS: Record<SpreadsheetRefusalReason, string> = {
     'Scani could not read this file as a spreadsheet. Save it as .xlsx or CSV and upload again.',
 };
 
+const BROKER_NAMES: Record<BrokerRefusal['broker'], string> = {
+  'trade-republic': 'Trade Republic',
+  trading212: 'Trading 212',
+  degiro: 'DEGIRO',
+};
+
+function describeBrokerRefusal(refusal: BrokerRefusal): string {
+  const broker = BROKER_NAMES[refusal.broker];
+  if (refusal.reason === 'trades-only-file') {
+    return `This is ${broker}'s Transactions file, which has no dividends and no cash. Export the Account statement instead: it holds the trades too.`;
+  }
+  const columns = refusal.columns.map((name) => `"${name}"`).join(', ');
+  return `This ${broker} file has ${refusal.columns.length === 1 ? 'a column' : 'columns'} Scani does not know: ${columns}. Reading it could miss money or shares.`;
+}
+
 @Service()
 export class FileImportProcessor extends UserJobProcessor<FileImportJob, FileImportResult> {
   readonly descriptor = FILE_IMPORT;
@@ -165,10 +186,20 @@ export class FileImportProcessor extends UserJobProcessor<FileImportJob, FileImp
       );
     }
 
+    if (parsed.brokerRefusal) {
+      throw userFacing(
+        new UnrecoverableError(
+          `${describeBrokerRefusal(parsed.brokerRefusal)} Nothing was imported.`
+        )
+      );
+    }
+
     logger.info(
       {
         jobId: ctx.job.id,
         format: parsed.format,
+        broker: parsed.broker,
+        tradeCount: parsed.trades?.length ?? 0,
         transactionCount: parsed.transactions.length,
         holdingCount: parsed.holdings.length,
         warnings: parsed.warnings.length,
@@ -272,8 +303,9 @@ export class FileImportProcessor extends UserJobProcessor<FileImportJob, FileImp
         `Resolving ${currencies.length} ${currencies.length === 1 ? 'currency' : 'currencies'}…`
       );
     }
+    const rowCount = parsed.transactions.length + statement.trades.length;
     await ctx.reportStatus(
-      `Ingesting ${parsed.transactions.length} ${parsed.transactions.length === 1 ? 'transaction' : 'transactions'}…`
+      `Ingesting ${rowCount} ${rowCount === 1 ? 'transaction' : 'transactions'}…`
     );
     await ctx.reportStatus('Saving transactions to your account…');
 
@@ -287,34 +319,36 @@ export class FileImportProcessor extends UserJobProcessor<FileImportJob, FileImp
     // after the commit, a failure would fail a job whose import had landed,
     // and the retry would find nothing changed and rebuild 400 days over rows
     // older than that (ruling R26).
-    const imported = (await this.knowsAny(currencies, securities))
-      ? await getDb()
-          .transaction(async (tx) => {
-            const ingested = await Container.get(FeedIngestService).ingest(
-              legacyStatementBatch({
-                userId: data.userId,
-                accountId: data.accountId,
-                result: statement,
-                uploadRef: data.r2Key,
-                documentId: document?.id,
-                // The same file is the same document, so it is the same fetch and
-                // a second upload of it records no second window.
-                fetchedAt: document?.createdAt ?? new Date(),
-              }),
-              tx
-            );
-            const tokens = await Container.get(TokenRepository).findByIds(
-              ingested.holdings.map((h) => h.tokenId),
-              tx
-            );
-            return { ingested, tokens };
-          })
-          // The feed write refuses an account the user does not have, and
-          // refuses it again on the retry RETRY_HEAVY allows (SC-1545).
-          .catch((error: unknown) => {
-            throw asJobFailure(error, ctx.job.id);
-          })
-      : null;
+    // A trade's security is found or created, so a file with one always has something to write.
+    const imported =
+      statement.trades.length > 0 || (await this.knowsAny(currencies, securities))
+        ? await getDb()
+            .transaction(async (tx) => {
+              const ingested = await Container.get(FeedIngestService).ingest(
+                legacyStatementBatch({
+                  userId: data.userId,
+                  accountId: data.accountId,
+                  result: statement,
+                  uploadRef: data.r2Key,
+                  documentId: document?.id,
+                  // The same file is the same document, so it is the same fetch and
+                  // a second upload of it records no second window.
+                  fetchedAt: document?.createdAt ?? new Date(),
+                }),
+                tx
+              );
+              const tokens = await Container.get(TokenRepository).findByIds(
+                ingested.holdings.map((h) => h.tokenId),
+                tx
+              );
+              return { ingested, tokens };
+            })
+            // The feed write refuses an account the user does not have, and
+            // refuses it again on the retry RETRY_HEAVY allows (SC-1545).
+            .catch((error: unknown) => {
+              throw asJobFailure(error, ctx.job.id);
+            })
+        : null;
     const ingested = imported?.ingested ?? null;
     const unknown = new Set(ingested ? ingested.skippedAssets.map((a) => a.symbol) : currencies);
     for (const symbol of unknown) {
@@ -354,10 +388,12 @@ export class FileImportProcessor extends UserJobProcessor<FileImportJob, FileImp
     const written = lines.filter((line) => !unknown.has(line.currency));
     const closes = statement.closes.filter((close) => !unknown.has(close.currency));
     const positions = statement.positions.filter((position) => !unknown.has(position.symbol));
-    const transactionCount = written.reduce((count, line) => count + line.rows.length, 0);
+    const trades = statement.trades.filter((trade) => !unknown.has(tradedSymbol(trade.security)));
+    const transactionCount =
+      written.reduce((count, line) => count + line.rows.length, 0) + trades.length;
     const observationCount = closes.length + positions.length;
     const holdingsTouched = imported
-      ? this.summarize(imported.ingested, imported.tokens, written, closes, positions)
+      ? this.summarize(imported.ingested, imported.tokens, written, closes, positions, trades)
       : [];
 
     // Auto-stamp `action_taken_at` — structured CSV imports have no
@@ -451,7 +487,8 @@ export class FileImportProcessor extends UserJobProcessor<FileImportJob, FileImp
     tokens: readonly Token[],
     written: readonly StatementLine[],
     closes: readonly StatementClose[],
-    positions: readonly StatementPosition[]
+    positions: readonly StatementPosition[],
+    trades: readonly StatementTrade[]
   ): FileImportSummary['holdingsTouched'] {
     const anchors = [
       ...closes.map((close) => ({ symbol: close.currency, balance: close.balance })),
@@ -473,9 +510,11 @@ export class FileImportProcessor extends UserJobProcessor<FileImportJob, FileImp
           tokenId: token.id,
           symbol: token.symbol,
           name: token.name,
-          transactionCount: written
-            .filter((line) => line.currency === token.symbol)
-            .reduce((count, line) => count + line.rows.length, 0),
+          transactionCount:
+            written
+              .filter((line) => line.currency === token.symbol)
+              .reduce((count, line) => count + line.rows.length, 0) +
+            trades.filter((trade) => tradedSymbol(trade.security) === token.symbol).length,
           closingBalance: close?.balance ?? null,
           balanceFrom: close
             ? 'statement-close'

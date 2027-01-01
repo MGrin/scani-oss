@@ -28,7 +28,52 @@ export interface ParsedTransaction {
   balance?: number;
   /** Original row data for debugging */
   raw?: Record<string, string>;
+  /** The source's own id for the row, unique in the file and the same in a later export. */
+  id?: string;
+  /** What the source says the row is. Absent: money in or out, by the sign of `amount`. */
+  kind?: 'deposit' | 'withdraw' | 'interest' | 'reward' | 'fee' | 'swap_in' | 'swap_out';
+  income?: 'dividend';
+  /** The security a dividend, or the tax on it, was paid for. */
+  paidBy?: { isin: string; symbol?: string };
+  /** The two sides of one currency conversion share it. */
+  group?: string;
 }
+
+export type BrokerCode = 'trade-republic' | 'trading212' | 'degiro';
+
+export interface TradeMoney {
+  amount: string;
+  currency: string;
+}
+
+export type TradedSecurity =
+  | { type: 'isin'; isin: string; name: string; ticker?: string }
+  | { type: 'crypto'; symbol: string; name: string };
+
+/** One movement of a security, as a broker's file states it. Amounts are decimal strings. */
+export interface ParsedTrade {
+  id: string;
+  date: Date;
+  /** A transfer is shares that moved without a payment, such as a split. */
+  kind: 'buy' | 'sell' | 'transfer_in' | 'transfer_out';
+  security: TradedSecurity;
+  /** Signed: negative when shares leave. */
+  quantity: string;
+  description: string;
+  /** Per share, in the currency the file quotes it in. */
+  price?: TradeMoney;
+  /** Signed, without the fee. */
+  cash?: TradeMoney;
+  /** Unsigned, charged on top of `cash`. */
+  fee?: TradeMoney;
+  raw: Record<string, string>;
+}
+
+/** A broker's file that is not read at all, and why. */
+export type BrokerRefusal = { broker: BrokerCode } & (
+  | { reason: 'unknown-columns'; columns: string[] }
+  | { reason: 'trades-only-file' }
+);
 
 /** Result of parsing a bank statement file */
 export interface ParseResult {
@@ -66,6 +111,10 @@ export interface ParseResult {
    * `.xls`. `transactions` is then empty, and the caller tells the owner why.
    */
   refusal?: SpreadsheetRefusalReason;
+  /** Set when the file is a broker's own export, whose trades are then in `trades`. */
+  broker?: BrokerCode;
+  trades?: ParsedTrade[];
+  brokerRefusal?: BrokerRefusal;
 }
 
 /**

@@ -76,6 +76,10 @@ export const SETTLEMENT_DERIVED_SOURCES: ReadonlySet<string> = new Set([
   'mexc-api',
   'huobi-api',
   'bitstamp-api',
+  // Broker files, whose rows `StatementTransactionIngester` tags by broker.
+  'statement-trade-republic',
+  'statement-trading212',
+  'statement-degiro',
 ]);
 
 /** Exchange/broker transaction-import source tags. */

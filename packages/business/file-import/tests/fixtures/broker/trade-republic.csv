@@ -1,0 +1,5 @@
+"datetime","date","account_type","category","type","asset_class","name","symbol","shares","price","amount","fee","tax","currency","original_amount","original_currency","fx_rate","description","transaction_id","counterparty_name","counterparty_iban","payment_reference","mcc_code"
+"2026-03-02T09:00:00.000Z","2026-03-02","DEFAULT","CASH","CUSTOMER_INBOUND","","","","","","1000.00","","","EUR","","","","Deposit","00000000-0000-4000-8000-000000000001","","","",""
+"2026-03-03T10:20:05.865Z","2026-03-03","DEFAULT","TRADING","BUY","STOCK","Example Corp","XX0000000019","10.00","20.00","-200.00","-1.00","","EUR","","","","Buy trade","00000000-0000-4000-8000-000000000002","","","",""
+"2026-04-03T10:20:05.865Z","2026-04-03","DEFAULT","TRADING","SELL","STOCK","Example Corp","XX0000000019","-4.00","25.00","100.00","-1.00","-2.00","EUR","","","","Sell trade","00000000-0000-4000-8000-000000000003","","","",""
+"2026-05-04T00:00:00.000000Z","2026-05-04","DEFAULT","CASH","DIVIDEND","STOCK","Example Corp","XX0000000019","6.00","","5.00","","-1.00","EUR","","","","Cash Dividend","00000000-0000-4000-8000-000000000004","","","",""

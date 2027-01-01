@@ -53,6 +53,7 @@ const statement = (fields: Partial<StatementIngesterResult> = {}): StatementInge
   ],
   closes: [{ currency: 'USD', at: D3, balance: '855' }],
   positions: [],
+  trades: [],
   warnings: [],
   ...fields,
 });
@@ -278,5 +279,45 @@ describe('legacyStatementBatch', () => {
     expect(() => batchOf(statement({ lines: [], closes: [] }))).toThrow(
       'a statement-upload needs at least one date'
     );
+  });
+
+  test("a broker's trade is one entry under its ISIN, and ingest is asked for its cash and fee rows", () => {
+    const batch = batchOf(
+      statement({
+        lines: [],
+        closes: [],
+        trades: [
+          {
+            externalId: 't1',
+            kind: 'buy',
+            security: { type: 'isin', isin: 'XX0000000019', name: 'Example Corp' },
+            quantity: '10',
+            price: { amount: '20', currency: 'EUR' },
+            cash: { amount: '-200', currency: 'EUR' },
+            fee: { amount: '1', currency: 'EUR' },
+            occurredAt: D1,
+            source: 'statement-degiro',
+            sourceMetadata: {},
+            rawPayload: null,
+          },
+        ],
+      })
+    );
+    expect(validateBatch(batch, NOW)).toEqual([]);
+    expect(batch.legacy.derivesTradeLegs).toBe(true);
+    expect(batch.window).toMatchObject({ from: D1, to: D1 });
+    expect(batch.entries).toMatchObject([
+      {
+        externalId: 't1',
+        amount: '10',
+        asset: {
+          identity: { symbol: 'XX0000000019', marketSegment: 'ISIN' },
+          typeCode: 'stock',
+          lookup: 'identity',
+        },
+        legacyAssets: { counter: catalog('EUR'), fee: catalog('EUR'), priceQuote: catalog('EUR') },
+        legacy: { kind: 'buy', priceNative: '20', counterQuantity: '-200', feeQuantity: '-1' },
+      },
+    ]);
   });
 });

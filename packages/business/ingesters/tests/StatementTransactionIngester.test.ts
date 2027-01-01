@@ -333,4 +333,53 @@ describe('a statement that states its own closing balance (SC-1726)', () => {
       quantity: '-40',
     });
   });
+
+  it("keeps a broker's own row ids and kinds, tags rows by broker, and passes its trades on", () => {
+    const date = new Date('2026-03-03T10:00:00Z');
+    const result = ingest(
+      [
+        {
+          date,
+          description: 'Dividend',
+          amount: 5,
+          currency: 'EUR',
+          id: 'degiro:1',
+          kind: 'reward',
+          income: 'dividend',
+          paidBy: { isin: 'XX0000000019' },
+        },
+        { date, description: 'FX', amount: -9, currency: 'USD', id: 'degiro:2', group: 'g1' },
+      ],
+      {
+        broker: 'degiro',
+        trades: [
+          {
+            id: 'degiro:3',
+            date,
+            kind: 'buy',
+            security: { type: 'isin', isin: 'XX0000000019', name: 'Example Corp' },
+            quantity: '10',
+            description: 'Buy 10',
+            cash: { amount: '-200', currency: 'EUR' },
+            raw: {},
+          },
+        ],
+      }
+    );
+    expect(rowsOf(result)).toMatchObject([
+      {
+        externalId: 'degiro:1',
+        kind: 'reward',
+        source: 'statement-degiro',
+        sourceMetadata: { income: 'dividend', paidBy: { isin: 'XX0000000019' } },
+      },
+      { externalId: 'degiro:2', kind: 'withdraw', groupKey: 'g1' },
+    ]);
+    expect(result.trades).toMatchObject([
+      { externalId: 'degiro:3', source: 'statement-degiro', quantity: '10', occurredAt: date },
+    ]);
+    expect(statementWarnings(result, new Set(['XX0000000019']))).toContain(
+      "Could not identify 'XX0000000019' — its trade was not imported"
+    );
+  });
 });
