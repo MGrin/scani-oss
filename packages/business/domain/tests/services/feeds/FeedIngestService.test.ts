@@ -234,6 +234,7 @@ describe('FeedIngestService.ingest', () => {
         entriesWritten: 4,
         insertedEntryIds: expect.any(Array),
         merges: [],
+        unmatchedPlainRows: 0,
         checkpointsWritten: 1,
         windowRecorded: true,
         mirrorHoldingIds: [],

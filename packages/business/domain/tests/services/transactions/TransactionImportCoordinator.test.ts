@@ -195,6 +195,7 @@ function persistWithStubs(
       entriesWritten: run.rows.length,
       insertedEntryIds: [],
       merges,
+      unmatchedPlainRows: 0,
       checkpointsWritten: 0,
       windowRecorded: true,
       mirrorHoldingIds: [],

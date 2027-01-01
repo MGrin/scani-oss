@@ -1,4 +1,4 @@
-export { isTradeRepublic, tradeRepublicId } from './broker/trade-republic';
+export { brokerRowIds } from './broker';
 export type { BudgetAppRegisterParse } from './budget-app-register';
 export { parseBudgetAppRegister } from './budget-app-register';
 export { statementFeeFromRawPayload } from './csv-parser';

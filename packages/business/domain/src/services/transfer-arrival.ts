@@ -15,6 +15,9 @@ import { holdingKindOf } from './holdings/balance-sync-sources';
  * is not there yet is opened by `TransferDestinationOpener`, for both.
  */
 
+/** The source of a feed's mirror leg, the arrival `MirrorLegWriter` writes. */
+export const MIRROR_LEG_SOURCE = 'feed-mirror';
+
 /** How far a typed deposit may sit from the transfer and still be its arrival. */
 const TYPED_DEPOSIT_WINDOW_MS = 24 * 60 * 60 * 1000;
 

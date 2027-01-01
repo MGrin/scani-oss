@@ -39,6 +39,7 @@ import {
   unheldCheckpointNotice,
   unresolvedLegsNotice,
 } from './ingest/notices';
+import { PlainCsvAdopter } from './ingest/PlainCsvAdopter';
 import type { IngestOutcome } from './ingest-outcome';
 import { balanceWithoutClose } from './legacy/balance-without-close';
 
@@ -55,6 +56,11 @@ export interface IngestResult extends IngestOutcome {
   /** The ledger rows this batch inserted, a re-sent row excluded: what its undo removes (SC-1649). */
   insertedEntryIds: string[];
   merges: BulkUpsertMerge[];
+  /**
+   * Rows of this broker's file, stored when it was read as plain money, that
+   * fit no row of it surely and so stay beside what the file writes now.
+   */
+  unmatchedPlainRows: number;
   /** A checkpoint whose (holding, instant, source) is already held is not appended. */
   checkpointsWritten: number;
   /** False when this fetch's window was already recorded. */
@@ -126,6 +132,7 @@ export class FeedIngestService {
   private readonly assets = Container.get(AssetResolver);
   private readonly planner = Container.get(LandingPlanner);
   private readonly placer = Container.get(HoldingPlacer);
+  private readonly plainCsv = Container.get(PlainCsvAdopter);
   private readonly holdings = Container.get(HoldingRepository);
   private readonly ledger = Container.get(HoldingTransactionRepository);
   private readonly observations = Container.get(HoldingBalanceObservationRepository);
@@ -247,13 +254,14 @@ export class FeedIngestService {
       new Set(sent.map(({ row }) => row.holdingId)),
       tx
     );
-    if (batch.idFromRaw) {
-      await this.ledger.adoptPlainCsvRows(
-        { userId, accountId: batch.input.accountId, idFromRaw: batch.idFromRaw },
-        sent.map(({ row }) => row),
-        tx
-      );
-    }
+    const adopted = batch.idFromRaw
+      ? await this.plainCsv.adopt(
+          { userId, accountId: batch.input.accountId, idFromRaw: batch.idFromRaw },
+          rows,
+          legs.rows,
+          tx
+        )
+      : null;
     // Labelled by the upsert itself, and the legs again once linked (D-5).
     // Keyed by the input, so a re-sent event updates its one row, wherever
     // it is now placed (D-7).
@@ -413,6 +421,11 @@ export class FeedIngestService {
       tx
     );
 
+    // A row adopted into another holding left one the batch may not name.
+    const placed = new Set(placements.map((p) => p.holding.id));
+    const left = (adopted?.holdingIds ?? []).filter((id) => !placed.has(id));
+    await this.cacheWriter.refresh(userId, [...new Set(left)], tx);
+
     const created = placements.filter((p) => p.created);
     const noticeDetails: JobNotice[] = [
       ...batch.notices.map(toJobNotice),
@@ -444,6 +457,7 @@ export class FeedIngestService {
         ...created.map((p) => p.earliest),
         ...classified.mirrorLegs.map((leg) => leg.at),
         ...zeroed.map((z) => z.at),
+        ...(adopted?.changedAt ?? []),
       ]),
       notices: noticeDetails.map((notice) => notice.text),
       noticeDetails,
@@ -455,6 +469,7 @@ export class FeedIngestService {
       entriesWritten: written.rows.length,
       insertedEntryIds: written.inserted,
       merges: written.merges,
+      unmatchedPlainRows: adopted?.unmatched ?? 0,
       checkpointsWritten,
       windowRecorded,
       mirrorHoldingIds: [...new Set(classified.mirrorLegs.map((leg) => leg.holdingId))],

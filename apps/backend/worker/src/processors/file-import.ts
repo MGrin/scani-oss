@@ -371,6 +371,12 @@ export class FileImportProcessor extends UserJobProcessor<FileImportJob, FileImp
     if (merged) {
       warnings.push(`${merged} Check the statement for genuinely repeated entries.`);
     }
+    const left = ingested?.unmatchedPlainRows ?? 0;
+    if (left > 0) {
+      warnings.push(
+        `${left} ${left === 1 ? 'entry' : 'entries'} from an earlier upload of this broker's file, when Scani read it as plain money, could not be matched with certainty and stayed as they were. Their money may be counted twice. Check your cash balance against the broker`
+      );
+    }
     // A statement's payments carry the counterparty a destination rule is keyed
     // on, so an outflow to a marked destination is answered here, when it is
     // written, rather than by whoever reads the queue next (SC-1071).

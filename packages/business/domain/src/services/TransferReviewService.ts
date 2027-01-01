@@ -39,7 +39,20 @@ import {
   txHashFromPayload,
 } from '@scani/shared';
 import Decimal from 'decimal.js';
-import { and, desc, eq, gte, inArray, isNotNull, isNull, lte, ne, or, sql } from 'drizzle-orm';
+import {
+  and,
+  desc,
+  eq,
+  gte,
+  inArray,
+  isNotNull,
+  isNull,
+  lte,
+  ne,
+  or,
+  type SQL,
+  sql,
+} from 'drizzle-orm';
 import Container, { Service } from 'typedi';
 import type { HoldingKind } from '../engine/types';
 import { movedBalance } from '../lib/balances/moved-balance';
@@ -93,7 +106,7 @@ import { HoldingCacheWriter } from './feeds/HoldingCacheWriter';
 import { manualEditFeeExternalId } from './holdings/ManualBalanceEditService';
 import { PriceReader, type PriceSeries } from './pricing/PriceReader';
 import { TransferDestinationOpener } from './TransferDestinationOpener';
-import { adoptTypedDeposit, anchorIsUnobserved } from './transfer-arrival';
+import { adoptTypedDeposit, anchorIsUnobserved, MIRROR_LEG_SOURCE } from './transfer-arrival';
 
 /**
  * Why an answer was refused, in terms the API can turn into the right status.
@@ -2069,8 +2082,8 @@ export class TransferReviewService {
     userId: string,
     transactionId: string,
     attribution: AnswerAttribution | null
-  ): Promise<void> {
-    await this.withdrawArrivals(tx, userId, transactionId);
+  ): Promise<Date[]> {
+    const changedAt = await this.withdrawArrivals(tx, userId, transactionId);
 
     await tx
       .update(schema.holdingTransactions)
@@ -2087,12 +2100,65 @@ export class TransferReviewService {
         updatedAt: sql`now()`,
       })
       .where(eq(schema.holdingTransactions.id, transactionId));
+    return changedAt;
+  }
+
+  /**
+   * For a file read anew that says a stored row is not the movement it was
+   * taken for, such as a trade's payment: takes back every answer and link
+   * about where its money went, and what they wrote into other accounts, the
+   * arrival of a feed's rule included. The row the money was linked to goes
+   * back to the queue. Returns the instants the ledger changed at.
+   */
+  async withdrawForNewReading(
+    tx: DatabaseTransaction,
+    userId: string,
+    row: { id: string; externalId: string; inputId: string | null }
+  ): Promise<Date[]> {
+    const t = schema.holdingTransactions;
+    const facts = {
+      id: t.id,
+      transferReview: t.transferReview,
+      transferGroupId: t.transferGroupId,
+      occurredAt: t.occurredAt,
+    };
+    const [own] = await tx
+      .select(facts)
+      .from(t)
+      .where(and(eq(t.id, row.id), eq(t.userId, userId)))
+      .limit(1);
+    if (!own) return [];
+    const groupId = own.transferGroupId;
+    const partners = groupId
+      ? await tx
+          .select(facts)
+          .from(t)
+          .where(and(eq(t.userId, userId), eq(t.transferGroupId, groupId), ne(t.id, own.id)))
+      : [];
+
+    const changedAt = partners.map((partner) => partner.occurredAt);
+    for (const leg of [own, ...partners]) {
+      if (leg.transferReview === null) continue;
+      changedAt.push(
+        ...(await this.clearAnswer(tx, userId, leg.id, leg.id === own.id ? null : 'repair'))
+      );
+    }
+    if (row.inputId) {
+      changedAt.push(
+        ...(await this.withdrawArrivalRows(tx, userId, [
+          eq(t.source, MIRROR_LEG_SOURCE),
+          eq(t.inputId, row.inputId),
+          eq(t.externalId, `${row.externalId}:mirror`),
+        ]))
+      );
+    }
+    if (groupId) await this.ledger.releaseTransferGroup(userId, groupId, tx);
+    return changedAt;
   }
 
   /**
    * Delete the arrivals an answer wrote for this outflow, and undo what each
-   * one did to its holding: the holding it opened, the anchor it moved, the
-   * balance edit it adopted. `holdingId` limits it to the arrival in that one
+   * one did to its holding. `holdingId` limits it to the arrival in that one
    * holding (SC-1684).
    */
   private async withdrawArrivals(
@@ -2100,19 +2166,31 @@ export class TransferReviewService {
     userId: string,
     transactionId: string,
     holdingId?: string
-  ): Promise<void> {
+  ): Promise<Date[]> {
+    return await this.withdrawArrivalRows(tx, userId, [
+      eq(schema.holdingTransactions.source, TRANSFER_REVIEW_CREATED_SOURCE),
+      eq(schema.holdingTransactions.externalId, transactionId),
+      ...(holdingId ? [eq(schema.holdingTransactions.holdingId, holdingId)] : []),
+    ]);
+  }
+
+  /**
+   * Delete the arrivals `which` names, of an answer or of a feed's rule, and
+   * undo what each one did to its holding: the holding it opened, the anchor
+   * it moved, the balance edit it adopted. Both writers record those on the
+   * arrival alike (`arrivalMetadata`). Returns the instants the ledger changed at.
+   */
+  private async withdrawArrivalRows(
+    tx: DatabaseTransaction,
+    userId: string,
+    which: readonly [SQL, ...SQL[]]
+  ): Promise<Date[]> {
     const removed = await tx
       .delete(schema.holdingTransactions)
-      .where(
-        and(
-          eq(schema.holdingTransactions.userId, userId),
-          eq(schema.holdingTransactions.source, TRANSFER_REVIEW_CREATED_SOURCE),
-          eq(schema.holdingTransactions.externalId, transactionId),
-          holdingId ? eq(schema.holdingTransactions.holdingId, holdingId) : undefined
-        )
-      )
+      .where(and(eq(schema.holdingTransactions.userId, userId), ...which))
       .returning({
         holdingId: schema.holdingTransactions.holdingId,
+        occurredAt: schema.holdingTransactions.occurredAt,
         quantity: schema.holdingTransactions.quantity,
         sourceMetadata: schema.holdingTransactions.sourceMetadata,
       });
@@ -2133,6 +2211,7 @@ export class TransferReviewService {
     // an observation and no transaction at all.
     //
     // The arrival is already gone by this point, so it does not count itself.
+    const changedAt = removed.map((row) => row.occurredAt);
     const survivors: string[] = [];
     const putBackHoldings: string[] = [];
     const restore: { holdingId: string; quantity: string }[] = [];
@@ -2165,6 +2244,7 @@ export class TransferReviewService {
       const adoptedEdit = readAdoptedBalanceEdit(row.sourceMetadata);
       if (adoptedEdit) {
         putBackHoldings.push(adoptedEdit.holdingId);
+        changedAt.push(new Date(adoptedEdit.occurredAt));
         const putBack = await tx
           .insert(schema.holdingTransactions)
           .values({
@@ -2216,6 +2296,7 @@ export class TransferReviewService {
     // The arrivals are gone and any adopted edit is back, so the engine's
     // balance moved without a balance stated for it (A5 D-18).
     await this.cacheWriter.refresh(userId, [...new Set([...survivors, ...putBackHoldings])], tx);
+    return changedAt;
   }
 
   /**

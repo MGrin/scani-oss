@@ -1,4 +1,4 @@
-import { isTradeRepublic, tradeRepublicId } from '@scani/file-import';
+import { brokerRowIds } from '@scani/file-import';
 import type { StatementIngesterResult, StatementRow, StatementTrade } from '@scani/ingesters';
 import { STATEMENT_INPUT_SOURCE } from '../../foundation/plan-feed-inputs';
 import { declareWindow } from '../blocks/window-declarer';
@@ -120,6 +120,7 @@ export function legacyStatementBatch(input: {
   fetchedAt: Date;
 }): FeedBatch {
   const { result } = input;
+  const idFromRaw = brokerRowIds(result.bankTemplate);
   const entries = [
     ...result.lines.flatMap((line) =>
       'skipped' in line ? [] : line.rows.map((row) => entryOf(currencyAsset(line.currency), row))
@@ -170,12 +171,7 @@ export function legacyStatementBatch(input: {
     })),
     entries,
     absences: [],
-    ...(result.bankTemplate === 'trade-republic'
-      ? {
-          idFromRaw: (raw: Readonly<Record<string, unknown>>) =>
-            isTradeRepublic(Object.keys(raw)) ? tradeRepublicId(raw) : null,
-        }
-      : {}),
+    ...(idFromRaw ? { idFromRaw } : {}),
     legacy: {
       holdingMatch: 'account-token',
       holdingPolicy: 'create',

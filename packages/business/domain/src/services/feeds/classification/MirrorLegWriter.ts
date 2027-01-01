@@ -18,11 +18,9 @@ import {
 import { SYNC_CAPTURE_SOURCE } from '../../foundation/legacy-ledger-kinds';
 import { ObservationLabeller } from '../../foundation/ObservationLabeller';
 import { TransferDestinationOpener } from '../../TransferDestinationOpener';
-import { adoptTypedDeposit, anchorIsUnobserved } from '../../transfer-arrival';
+import { adoptTypedDeposit, anchorIsUnobserved, MIRROR_LEG_SOURCE } from '../../transfer-arrival';
 import { deterministicUuid } from '../deterministic-id';
 import { HoldingCacheWriter } from '../HoldingCacheWriter';
-
-const MIRROR_LEG_SOURCE = 'feed-mirror';
 
 /** The entry a mirror leg answers: a feed's outflow, as written. */
 export interface MirrorSource {

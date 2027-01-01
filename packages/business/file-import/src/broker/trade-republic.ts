@@ -197,13 +197,16 @@ export function parseTradeRepublic(table: BrokerTable): BrokerRows {
 
     const isTrade = category === 'TRADING';
     const isMove = category === 'CORPORATE_ACTION' || category === 'DELIVERY';
+    // Shares for money is a trade, whatever the broker files it under. Shares
+    // and money on the same side are two facts, such as cash beside new shares.
     if ((!isTrade && !isMove) || !shares || shares.isZero() || symbol === '') {
       unread.add(`${category} ${type}`);
       return;
     }
     const arrives = shares.isPositive();
     const pays = amount !== null && !amount.isZero();
-    if (pays && amount.isPositive() === arrives) {
+    const bothWays = pays && amount.isPositive() !== arrives;
+    if (isTrade && pays && !bothWays) {
       unread.add(`${category} ${type}`);
       return;
     }
@@ -215,17 +218,22 @@ export function parseTradeRepublic(table: BrokerTable): BrokerRows {
     result.trades.push({
       id,
       date,
-      kind: isTrade ? (arrives ? 'buy' : 'sell') : arrives ? 'transfer_in' : 'transfer_out',
+      kind:
+        isTrade || bothWays ? (arrives ? 'buy' : 'sell') : arrives ? 'transfer_in' : 'transfer_out',
       security,
       quantity: shares.toFixed(),
       description: row.description || type,
       ...(price && currency ? { price: { amount: price.toFixed(), currency } } : {}),
-      ...(pays ? { cash: { amount: amount.toFixed(), currency } } : {}),
-      ...(fee?.isNegative() ? { fee: { amount: fee.abs().toFixed(), currency } } : {}),
+      ...(bothWays ? { cash: { amount: amount.toFixed(), currency } } : {}),
+      ...(bothWays && fee?.isNegative() ? { fee: { amount: fee.abs().toFixed(), currency } } : {}),
       raw: row,
     });
-    if (!pays) costless.add(type);
-    if (fee?.isPositive()) cash(':charge', fee, 'reward');
+    if (!bothWays) costless.add(type);
+    if (pays && !bothWays) cash(':cash', amount, amount.isNegative() ? 'fee' : 'reward');
+    // Ingest writes the fee of a trade that has a payment; any other fee is a row here.
+    if (fee && !(bothWays && fee.isNegative())) {
+      cash(':charge', fee, fee.isNegative() ? 'fee' : 'reward');
+    }
     if (tax) cash(':tax', tax, tax.isNegative() ? 'fee' : 'reward');
   });
 
