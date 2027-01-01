@@ -49,6 +49,7 @@
       "subtitle": "Introduce tu correo para iniciar sesión o crear una cuenta",
       "title": "Bienvenido",
       "humanCheckFailed": "No se pudo cargar la verificación humana. Desactiva cualquier bloqueador para challenges.cloudflare.com y recarga.",
+      "humanCheckSlow": "La verificación humana aún no ha terminado. Con una conexión lenta puede tardar unos minutos. Si muestra una casilla, márcala. Si nada cambia, permite challenges.cloudflare.com y recarga.",
       "cloudTitle": "Inicia sesión en Scani Cloud",
       "cloudSubtitle": "Tus claves de API están en la consola de Scani Cloud. Introduce tu correo para iniciar sesión o crear una cuenta.",
       "cloudNewAccount": "¿Nuevo en Scani Cloud? Tu cuenta se crea automáticamente y vuelves directamente a la consola.",

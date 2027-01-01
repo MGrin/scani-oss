@@ -17,6 +17,7 @@
       "hintLink": "サインイン用の安全なマジックリンクをお送りします。",
       "newAccount": "Scaniは初めてですか？アカウントは自動的に作成されます。",
       "humanCheckFailed": "人間確認を読み込めませんでした。challenges.cloudflare.com のブロッカーを無効にしてから再読み込みしてください。",
+      "humanCheckSlow": "人間確認はまだ完了していません。接続が遅い場合は数分かかることがあります。チェックボックスが表示されたらチェックを入れてください。変化がない場合は、challenges.cloudflare.com を許可してから再読み込みしてください。",
       "cloudTitle": "Scani Cloud にサインイン",
       "cloudSubtitle": "API キーは Scani Cloud コンソールで管理します。メールアドレスを入力してサインインまたはアカウントを作成してください。",
       "cloudNewAccount": "Scani Cloud は初めてですか？アカウントは自動で作成され、そのままコンソールに戻ります。",

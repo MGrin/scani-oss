@@ -17,6 +17,7 @@
       "hintLink": "We'll send you a secure magic link to sign in.",
       "newAccount": "New to Scani? Your account will be created automatically.",
       "humanCheckFailed": "The human check could not load. Disable any blocker for challenges.cloudflare.com, then reload.",
+      "humanCheckSlow": "The human check is not finished yet. On a slow connection it can take a few minutes. If it shows a box, tick it. If nothing changes, allow challenges.cloudflare.com and reload.",
       "cloudTitle": "Sign in to Scani Cloud",
       "cloudSubtitle": "Your API keys live in the Scani Cloud console. Enter your email to sign in or create an account.",
       "cloudNewAccount": "New to Scani Cloud? Your account is created automatically, and you go straight back to the console.",
