@@ -10,6 +10,7 @@ import { Info, Pencil, PieChart, Tags, Wallet } from 'lucide-react';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, useNavigate } from 'react-router-dom';
+import { useIsDemo } from '@/contexts/auth-context';
 import { useRelativeTimeTick } from '@/v3/hooks/useRelativeTimeTick';
 import {
   type AccountRow,
@@ -124,6 +125,7 @@ export function AccountsList({
 }: AccountsListProps) {
   useRelativeTimeTick();
   const { t } = useTranslation();
+  const isDemo = useIsDemo();
   const navigate = useNavigate();
   const openCapture = useOpenCapture();
   const [editing, setEditing] = useState<AccountRow | null>(null);
@@ -407,7 +409,9 @@ export function AccountsList({
           content: (
             <>
               <ReturnsBlock scope={{ kind: 'account', id: account.id }} />
-              {accountTypes?.find((type) => type.id === account.typeId)?.class === 'asset' ? (
+              {/* The demo server refuses this report, so its form would lead nowhere. */}
+              {!isDemo &&
+              accountTypes?.find((type) => type.id === account.typeId)?.class === 'asset' ? (
                 <AccountCashFunding key={account.id} accountId={account.id} />
               ) : null}
               <StatementsBlock accountId={account.id} />
