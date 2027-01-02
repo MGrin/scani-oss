@@ -188,7 +188,9 @@ describe('FileImportProcessor: a broker export', () => {
         owner.isin
       );
 
-      await upload(owner, csv);
+      const first = await upload(owner, csv);
+      // A trade is one transaction, though its cash and fee are rows of their own.
+      expect(first.newTransactionCount).toBe(first.transactionCount);
       const held = { [currency]: cash, [owner.isin]: '6' };
       expect(await balancesOf(owner.accountId)).toEqual(held);
       const ledger = await ledgerOf(owner.userId);
@@ -197,7 +199,11 @@ describe('FileImportProcessor: a broker export', () => {
       );
 
       // A later export of the same account: other bytes, the same rows.
-      await upload(owner, `${csv}\n`);
+      const second = await upload(owner, `${csv}\n`);
+      expect({ sent: second.transactionCount, added: second.newTransactionCount }).toEqual({
+        sent: first.transactionCount,
+        added: 0,
+      });
       expect(await ledgerOf(owner.userId)).toEqual(ledger);
       expect(await balancesOf(owner.accountId)).toEqual(held);
     }

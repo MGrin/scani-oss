@@ -31,7 +31,13 @@ import { type CacheWrite, HoldingCacheWriter } from './HoldingCacheWriter';
 import { BatchTokens, tokenModeOf } from './ingest/BatchTokens';
 import { HoldingPlacer, type Placement } from './ingest/HoldingPlacer';
 import { LandingPlanner } from './ingest/LandingPlanner';
-import { deriveTradeLegs, entryRows, type LedgerRow, legLinks } from './ingest/ledger-rows';
+import {
+  deriveTradeLegs,
+  entryRows,
+  insertedEntryCount,
+  type LedgerRow,
+  legLinks,
+} from './ingest/ledger-rows';
 import {
   duplicatePlacementNotice,
   holdingFailedNotice,
@@ -57,6 +63,8 @@ export interface IngestResult extends IngestOutcome {
   entriesWritten: number;
   /** The ledger rows this batch inserted, a re-sent row excluded: what its undo removes (SC-1649). */
   insertedEntryIds: string[];
+  /** Of those, the batch's own entries: a trade's derived cash and fee legs are not counted. */
+  entriesInserted: number;
   merges: BulkUpsertMerge[];
   /** What reading a broker's file anew did to rows an earlier reading stored. */
   reread: Pick<PlainCsvAdoption, 'unmatched' | 'answersTakenBack' | 'accounts'>;
@@ -503,6 +511,7 @@ export class FeedIngestService {
       inputId: input.id,
       entriesWritten: written.rows.length,
       insertedEntryIds: written.inserted,
+      entriesInserted: insertedEntryCount(sent, written),
       merges: written.merges,
       reread: {
         unmatched: adopted?.unmatched ?? 0,

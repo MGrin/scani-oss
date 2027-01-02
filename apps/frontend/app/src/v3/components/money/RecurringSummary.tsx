@@ -5,6 +5,7 @@ import type { RouterOutputs } from '@/lib/trpc';
 import {
   asPaymentIntervalUnit,
   type HistoryEstimate,
+  isOneOff,
   sumMonthlyEquivalentByCurrency,
   unestimatedCount,
 } from '../../lib/paymentTotals';
@@ -26,7 +27,8 @@ import { ConvertedTotal } from '../ConvertedTotal';
  * Within that set, only what is still running counts. A paused or ended payment
  * is not a commitment, and counting it would make the figure disagree with the
  * bank. Filter to `paused` and the figure is zero — which is the honest reading
- * of "what do these rows commit me to each month".
+ * of "what do these rows commit me to each month". A one-off is left out for the
+ * same reason, and without a line about it: its row says what it is.
  *
  * ## The denominator this figure did not have (SC-625)
  *
@@ -80,7 +82,10 @@ export function RecurringSummary({
 }: RecurringSummaryProps) {
   const { t } = useTranslation();
   const counted = payments
-    .filter((payment) => payment.status === 'active' && payment.direction === 'outflow')
+    .filter(
+      (payment) =>
+        payment.status === 'active' && payment.direction === 'outflow' && !isOneOff(payment)
+    )
     .map((payment) => ({
       expectedAmount: payment.expectedAmount,
       intervalUnit: asPaymentIntervalUnit(payment.intervalUnit),

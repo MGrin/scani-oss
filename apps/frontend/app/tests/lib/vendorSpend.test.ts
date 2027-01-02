@@ -62,6 +62,8 @@ const payment = (overrides: Partial<CommitmentInput> = {}): CommitmentInput => (
   currencyTokenId: EUR,
   direction: 'outflow',
   status: 'active',
+  anchorDate: '2026-01-15',
+  endDate: null,
   ...overrides,
 });
 
@@ -93,6 +95,18 @@ describe('monthlyCommitmentByVendor', () => {
         payment({ status: 'active', expectedAmount: '10' }),
         payment({ status: 'paused', expectedAmount: '99' }),
         payment({ status: 'ended', expectedAmount: '99' }),
+      ],
+      OUTFLOW,
+      NO_HISTORY
+    );
+    expect(commitment.get('v1')?.get(EUR)?.toString()).toBe('10');
+  });
+
+  test('a one-off is spent once, so it is no monthly commitment (SCANI-144)', () => {
+    const commitment = monthlyCommitmentByVendor(
+      [
+        payment({ expectedAmount: '10' }),
+        payment({ id: 'p2', expectedAmount: '99', endDate: '2026-01-15' }),
       ],
       OUTFLOW,
       NO_HISTORY

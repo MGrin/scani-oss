@@ -1622,6 +1622,8 @@
         "format": "Formato",
         "holdingsTitle": "Posições tocadas",
         "importAnother": "Importar outro ficheiro",
+        "newTransactions": "Novas transações",
+        "allHereAlready": "Todas as transações deste ficheiro já cá estavam, por isso não foi adicionada nenhuma.",
         "newHoldings": "Novas posições",
         "nothingBody": "O ficheiro foi analisado, mas não trazia transações, saldos nem posições que pudéssemos usar. Confirme que é mesmo a exportação que queria carregar.",
         "row": {

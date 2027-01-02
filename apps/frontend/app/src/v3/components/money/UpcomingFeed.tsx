@@ -40,8 +40,9 @@ import {
   withinDays,
 } from '../../lib/money';
 import {
-  formatPaymentInterval,
+  formatPaymentSchedule,
   type HistoryEstimate,
+  isOneOff,
   todayDateString,
 } from '../../lib/paymentTotals';
 import { PAYMENT_SHEET, V3_ROUTES } from '../../lib/routes';
@@ -235,12 +236,10 @@ export function upcomingPeekSpec({
         value: directionLabel(occurrence.payment.direction, t),
       },
       {
-        label: t('v3.money.peek.repeats'),
-        value: formatPaymentInterval(
-          t,
-          occurrence.payment.intervalUnit,
-          occurrence.payment.intervalCount
-        ),
+        label: isOneOff(occurrence.payment)
+          ? t('v3.money.peek.schedule')
+          : t('v3.money.peek.repeats'),
+        value: formatPaymentSchedule(t, occurrence.payment),
       },
       {
         // "Amount is", not "Amount" — the figure above the facts is the
@@ -659,11 +658,7 @@ export function UpcomingFeed({
                   sublabel={
                     group.overdue
                       ? formatOverdueBy(occurrence.dueDate, today, t)
-                      : formatPaymentInterval(
-                          t,
-                          occurrence.payment.intervalUnit,
-                          occurrence.payment.intervalCount
-                        )
+                      : formatPaymentSchedule(t, occurrence.payment)
                   }
                   value={
                     <Numeric

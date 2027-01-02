@@ -3142,6 +3142,8 @@
         "nothingBody": "文件解析成功，但里面没有我们可以使用的交易、余额或持仓。请确认这是你想上传的那个导出文件。",
         "format": "格式",
         "transactions": "交易",
+        "newTransactions": "新增交易",
+        "allHereAlready": "此文件中的交易都已存在，因此没有新增任何交易。",
         "newHoldings": "新增持仓",
         "holdingsTitle": "涉及的持仓",
         "row": {

@@ -194,6 +194,7 @@ function persistWithStubs(
       rowsSent: run.rows.length,
       entriesWritten: run.rows.length,
       insertedEntryIds: [],
+      entriesInserted: 0,
       merges,
       reread: { unmatched: 0, answersTakenBack: 0, accounts: [] },
       checkpointsWritten: 0,
