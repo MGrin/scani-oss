@@ -78,6 +78,8 @@ for (const wallet of WALLETS) {
       const importId = decodeURIComponent(new URL(page.url()).pathname.split('/').pop() ?? '');
       const imported = await waitForJob(page, importId, { timeoutMs: 90_000 });
       expect(imported.state).toBe('completed');
+      // A completed import can still have left a coin out, and says so here.
+      expect((imported.returnvalue as { errors?: unknown[] } | null)?.errors).toEqual([]);
       await expect(page.getByRole('heading', { name: 'Wallet imported' })).toBeVisible();
 
       // Confirmed again, as from a second tab: the same import, no second one.
@@ -98,7 +100,13 @@ for (const wallet of WALLETS) {
       );
       expect(holdings.map((holding) => holding.token.symbol)).toEqual([wallet.symbol]);
 
+      // A full load takes the dev server 5 to 8 s on a CI runner, longer than an
+      // assertion waits: wait for the answer the heading is drawn from.
+      const jobLoaded = page.waitForResponse(
+        (response) => response.url().includes('jobs.getMine') && response.ok()
+      );
       await page.goto(`/jobs/${encodeURIComponent(jobId)}`);
+      await jobLoaded;
       await expect(page.getByRole('heading', { name: 'Wallet imported' })).toBeVisible();
     });
   });
