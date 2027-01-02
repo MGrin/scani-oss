@@ -51,7 +51,12 @@ import {
   seedReading,
 } from '../../../../../packages/business/domain/test/helpers/factories-extra';
 import { afterLedgerRows } from '../../src/lib/after-ledger-rows';
-import { boundToHistory, runChunkedRollup } from '../../src/processors/portfolio-history-backfill';
+import {
+  boundToHistory,
+  handleMemoryStop,
+  RollupMemoryStop,
+  runChunkedRollup,
+} from '../../src/processors/portfolio-history-backfill';
 
 restoreContainerAfterAll();
 
@@ -395,6 +400,48 @@ describe('a removal rebuilds from the first day it moves, and no day is left beh
     });
 
     expect(await expectSameAsWhole(p.userId)).toEqual({ narrow: 7 + 36, whole: 62 });
+  });
+});
+
+describe('rebuilds stopped by low memory', () => {
+  /** A job as the worker runs it: on from its saved offset, and after `stopAt` days out of memory. */
+  const run = async (job: Job, stopAt?: number): Promise<number> => {
+    job.state = 'active';
+    const data = await boundToHistory(job.data);
+    const start = data.rollupProgress ?? { anchor: new Date().toISOString(), nextDayOffset: 0 };
+    const days = rebuildWindowDays(data.lookbackDays, data.fromDay, new Date(start.anchor));
+    const walked = await runChunkedRollup(data.userId, days, start, {
+      rollup: (opts) => Container.get(RollupPortfolioValueDailyUseCase).execute(opts),
+      saveProgress: async () => {},
+      onChunk: async () => {},
+      memoryStopReason: (from) => (from === stopAt ? 'worker RSS is over' : null),
+    }).catch(async (error: unknown) => {
+      if (!(error instanceof RollupMemoryStop)) throw error;
+      await handleMemoryStop(data, start.anchor, error, queue());
+      return { daysComputed: error.nextDayOffset };
+    });
+    job.state = 'completed';
+    return walked.daysComputed;
+  };
+
+  test('two of one user, each with days of its own left, leave no day behind', async () => {
+    const p = await portfolio();
+    await rebuild(wholeJob(p.userId));
+    const late = await p.holding('feed', 55);
+    await p.move(late, 'buy', '3', 55);
+    const asked = (requestId: string, lookbackDays: number): Job => ({
+      data: { userId: p.userId, requestId, tokenIds: [], lookbackDays },
+      state: 'delayed',
+    });
+
+    // The narrow one stops first, and the whole one before the rest of that has run.
+    await run(asked('tx-import', 45), 30);
+    await run(asked('mutation-1', PORTFOLIO_HISTORY_LOOKBACK_DAYS), 30);
+
+    let walked = 0;
+    for (let job = pending()[0]; job; job = pending()[0]) walked += await run(job);
+    expect(walked).toBe(32);
+    await expectSameAsWhole(p.userId);
   });
 });
 

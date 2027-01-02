@@ -22,6 +22,7 @@ export {
   backfillQueueOf,
   earliestFromDay,
   enqueueCoalescedBackfill,
+  enqueueContinuation,
   mergeFromDay,
   mergeWindows,
   PORTFOLIO_HISTORY_BACKFILL,
