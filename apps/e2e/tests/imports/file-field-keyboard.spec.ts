@@ -36,10 +36,16 @@ for (const { what, path, prompt } of SCREENS) {
     );
     expect(ring, 'the zone shows no focus ring').not.toBe('none');
 
-    for (const key of ['Enter', 'Space']) {
-      const chooser = page.waitForEvent('filechooser', { timeout: 5_000 });
+    // One listener for both keys: Playwright catches choosers only while one is
+    // attached, and turning that on races a key pressed straight after.
+    let opened = 0;
+    page.on('filechooser', () => {
+      opened += 1;
+    });
+    await page.evaluate(() => null);
+    for (const [index, key] of ['Enter', 'Space'].entries()) {
       await page.keyboard.press(key);
-      await chooser;
+      await expect.poll(() => opened, { message: `${key} opened no chooser` }).toBe(index + 1);
       expect(await focused(), `${key} moved the focus away`).toBe(true);
     }
   });
