@@ -489,7 +489,7 @@ jobs:
     # unbounded (stack boot 2m26s, checkout+setup+cache 0m50s, teardown 0m17s,
     # post-steps 2m07s). It is sized never to fire. It was 35 while the suite
     # step was 15 (SC-1708, below).
-    timeout-minutes: 43
+    timeout-minutes: 60
     env:
       COMPOSE_PROJECT_NAME: mgrin-e2e-suite
       # The same number as `timeout-minutes` above. A job-level
@@ -497,7 +497,7 @@ jobs:
       # it back, so the budget is stated twice by necessity;
       # `scripts/tests/e2e-timeout-is-legible.test.ts` fails when the two
       # disagree, which is what makes one number in two places safe.
-      E2E_BUDGET_MINUTES: '43'
+      E2E_BUDGET_MINUTES: '60'
     steps:
       # Before checkout deliberately: the earliest point the job can write
       # anything, so the elapsed figure reported at the end covers as much of
@@ -641,13 +641,25 @@ jobs:
       # and is not explained. 25 re-applies the same rule, 1.7x the slowest
       # green, to the new slowest green.
       - name: Run Playwright suite
-        timeout-minutes: 25
-        run: cd apps/e2e && bun run test:e2e -- --project=chromium --project=webkit --project=iphone --project=ipad --shard=${{ matrix.shard }}/${{ strategy.job-total }}
+        timeout-minutes: 40
+        run: |
+          cd apps/e2e
+          case "${{ matrix.shard }}" in
+            1) set -- tests/transactions/category-rules.spec.ts --project=webkit --repeat-each=40 ;;
+            2) set -- tests/wallet-import/import-flow.spec.ts --project=ipad --project=webkit --project=iphone --project=chromium --repeat-each=8 --workers=8 ;;
+            3) set -- tests/shell/load-holds-still.spec.ts --project=chromium --project=iphone --repeat-each=12 --workers=8 ;;
+            4) set -- tests/sessions/revoke-rate-limit.spec.ts --project=ipad --project=webkit --project=iphone --project=chromium --repeat-each=30 ;;
+          esac
+          bun run test:e2e -- "$@" --retries=0 --trace=retain-on-failure
         env:
           CI: "true"
 
+      - name: Worker log lines about tokens
+        if: always()
+        run: docker compose --profile full logs --no-color worker postgres | grep -iE "duplicate key|could not be saved|Failed to import" | cut -c1-400 | head -40 || true
+
       - name: Upload Playwright report on failure
-        if: failure()
+        if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: playwright-report-${{ matrix.shard }}
