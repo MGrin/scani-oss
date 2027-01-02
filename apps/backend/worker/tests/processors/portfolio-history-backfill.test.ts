@@ -766,12 +766,14 @@ describe('the start day survives retries and continuations (SC-1607)', () => {
   };
 
   function pendingQueue() {
-    const rows = new Map<string, { data: Data; state: 'delayed' | 'active' }>();
+    const rows = new Map<string, { data: Data; state: 'delayed' | 'active' | 'completed' }>();
     const queue = {
       add: async (descriptor: unknown, payload: unknown, _opts?: unknown) => {
         const data = payload as Data;
         const id = (descriptor as typeof PORTFOLIO_HISTORY_BACKFILL).computeJobId(data);
-        if (!rows.has(id)) rows.set(id, { data, state: 'delayed' });
+        // The enqueue service evicts a finished job of the same id.
+        const known = rows.get(id)?.state;
+        if (known !== 'delayed' && known !== 'active') rows.set(id, { data, state: 'delayed' });
         return id;
       },
       getJobState: async (jobId: string) => rows.get(jobId)?.state ?? 'unknown',
@@ -911,6 +913,29 @@ describe('the start day survives retries and continuations (SC-1607)', () => {
     expect(q.pending().map(({ data }) => data.lookbackDays)).toEqual([400, 90]);
     const own = q.pending()[1]!.data.requestId;
     expect(nextMemoryDeferRequestId(own)).toBe(`${MEMORY_DEFER_REQUEST_PREFIX}2`);
+  });
+
+  /** The waiting job ends just as it is widened, as one does that finds the user's lock held. */
+  const endsWhenJoined = (q: ReturnType<typeof pendingQueue>) => ({
+    ...q.queue,
+    updateJobData: async (jobId: string, data: unknown) => {
+      await q.queue.updateJobData(jobId, data);
+      for (const row of q.pending()) row.state = 'completed';
+    },
+  });
+
+  it('one whose join finds the earlier rest ended still runs', async () => {
+    const q = pendingQueue();
+    await scheduleMemoryDeferral(whole, stoppedAt(60), q.queue);
+    await scheduleMemoryDeferral(narrow, stoppedAt(30), endsWhenJoined(q));
+    expect(q.pending().map(({ data }) => data.rollupProgress)).toEqual([stoppedAt(30)]);
+  });
+
+  it('a request whose join finds the waiting rebuild ended still runs', async () => {
+    const q = pendingQueue();
+    await scheduleLockHeldRetry('user-1', q.queue, 7);
+    await scheduleLockHeldRetry('user-1', endsWhenJoined(q), 400);
+    expect(q.pending().map(({ data }) => data.lookbackDays)).toEqual([400]);
   });
 
   it('one that stops while the earlier rest runs is not dropped onto it', async () => {

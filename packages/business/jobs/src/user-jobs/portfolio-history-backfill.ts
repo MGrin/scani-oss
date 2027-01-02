@@ -162,7 +162,7 @@ const PENDING_STATES = new Set(['waiting', 'delayed', 'prioritized', 'waiting-ch
  * neither request's oldest days are dropped (SC-1323, SC-1607). False when the
  * job cannot take the request, which then needs a job of its own: one stopped
  * part-way resumes behind the days it has already walked and would never read
- * the change on them, and one that started meanwhile has read its window.
+ * the change on them, and one that started or ended meanwhile has read its window.
  */
 async function joinPending(
   queue: BackfillQueue,
@@ -182,7 +182,7 @@ async function joinPending(
     jobId,
     withFromDay({ ...rest, lookbackDays: merged.lookbackDays }, merged.fromDay)
   );
-  return (await queue.getJobState(jobId)) !== 'active';
+  return PENDING_STATES.has(await queue.getJobState(jobId));
 }
 
 /**
@@ -220,7 +220,8 @@ export async function enqueueCoalescedBackfill(
  * Moves the waiting rest of a stopped rebuild so that it also covers the rest
  * of another: from the newest day either has left to the oldest either reaches.
  * Days both have walked are left alone, as the later of the two read the data
- * last. False when the offsets count from different days, or it started meanwhile.
+ * last. False when the offsets count from different days, or when it started or
+ * ended meanwhile: a rest that finds the user's lock held ends at once.
  */
 async function joinContinuation(
   queue: BackfillQueue,
@@ -253,7 +254,7 @@ async function joinContinuation(
       merged.fromDay
     )
   );
-  return (await queue.getJobState(jobId)) !== 'active';
+  return PENDING_STATES.has(await queue.getJobState(jobId));
 }
 
 /**
