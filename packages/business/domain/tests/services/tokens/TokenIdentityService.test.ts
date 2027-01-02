@@ -114,7 +114,7 @@ describe('TokenIdentityService — lookalike identities', () => {
       findByIdentityTuple: async () => null,
       findBySymbolAndType: async () => null,
       findBySymbol: async () => null,
-      create: async (row: CreatedRow) => {
+      createIfAbsent: async (row: CreatedRow) => {
         created.push(row);
         return { id: 'new-token', ...row } as never;
       },

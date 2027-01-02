@@ -414,7 +414,7 @@ export class TokenIdentityService extends BaseService {
       });
     }
 
-    const created = await this.tokenRepository.create(
+    const created = await this.tokenRepository.createIfAbsent(
       {
         symbol,
         name: name ?? symbol,
@@ -437,7 +437,17 @@ export class TokenIdentityService extends BaseService {
       },
       transaction
     );
-    this.assertExists(created, 'Failed to create token from identity');
-    return created;
+    if (created) return created;
+    // Somebody else created it since the lookup: two people importing a coin
+    // nobody held before. Their row is the token; failing here told the second
+    // person that the coin could not be saved (SCANI-152).
+    const theirs = await this.tokenRepository.findByIdentityTuple(
+      symbol,
+      effectiveTypeId,
+      marketSegment,
+      transaction
+    );
+    this.assertExists(theirs, 'Failed to create token from identity');
+    return theirs;
   }
 }
