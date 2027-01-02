@@ -71,7 +71,8 @@ export function NeedsYou() {
   if (rows.length === 0) {
     if (failure) return <div className={shell}>{failure}</div>;
     // Clear is a claim about two answers, so it waits for both.
-    if (pending) return <Skeleton aria-hidden="true" className="h-11 w-full rounded-lg" />;
+    // The placeholder is the clear strip's height, so it moves nothing below.
+    if (pending) return <Skeleton aria-hidden="true" className="h-[42px] w-full rounded-lg" />;
     return (
       <div className={cn(shell, 'flex items-center gap-3 px-4 py-2.5')}>
         <CheckCircle2 aria-hidden="true" className="size-5 shrink-0 text-muted-foreground" />
