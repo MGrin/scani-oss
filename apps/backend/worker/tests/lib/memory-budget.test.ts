@@ -5,7 +5,9 @@ import { join } from 'node:path';
 import {
   CHUNK_MIN_AVAILABLE_MB,
   CHUNK_RSS_BUDGET_MB,
+  hasMemoryForReturns,
   memoryStopReason,
+  RETURNS_MIN_AVAILABLE_MB,
   readMemory,
 } from '../../src/lib/memory-budget';
 
@@ -21,6 +23,19 @@ function meminfo(text: string): string {
   writeFileSync(path, text);
   return path;
 }
+
+describe('hasMemoryForReturns', () => {
+  it('gives way below the limit and goes ahead at it', () => {
+    expect(hasMemoryForReturns({ rssMb: 400, availableMb: RETURNS_MIN_AVAILABLE_MB - 1 })).toBe(
+      false
+    );
+    expect(hasMemoryForReturns({ rssMb: 400, availableMb: RETURNS_MIN_AVAILABLE_MB })).toBe(true);
+  });
+
+  it('does not read an unknown amount as too little', () => {
+    expect(hasMemoryForReturns({ rssMb: 400, availableMb: null })).toBe(true);
+  });
+});
 
 describe('memoryStopReason (SC-1283)', () => {
   it('lets a chunk start inside both limits', () => {

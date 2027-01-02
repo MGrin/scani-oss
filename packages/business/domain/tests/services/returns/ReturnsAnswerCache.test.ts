@@ -34,6 +34,8 @@ function deps(overrides: Partial<ReturnsPrecomputeDeps> = {}) {
     store,
     isActive: async () => true,
     readVersion: async () => 'v1',
+    isRebuilding: async () => false,
+    hasMemory: () => true,
     compute: async (request) => {
       computed.push(request.window.kind);
       return OK;
@@ -90,6 +92,40 @@ describe('precomputeHomeReturns (SC-1745)', () => {
     });
     await precomputeHomeReturns(USER, all);
     expect(store.keys()).toEqual([]);
+  });
+
+  test('nothing is computed while a history rebuild of the user waits or runs', async () => {
+    const { all, store, computed } = deps({ isRebuilding: async () => true });
+    const outcome = await precomputeHomeReturns(USER, all);
+    expect(outcome).toEqual({ skipped: 'rebuilding', computed: 0, alreadyStored: 0 });
+    expect(computed).toEqual([]);
+    expect(store.keys()).toEqual([]);
+  });
+
+  test('a rebuild that starts between two windows stops the rest', async () => {
+    let asked = 0;
+    const { all, computed } = deps({ isRebuilding: async () => ++asked > 1 });
+    const outcome = await precomputeHomeReturns(USER, all);
+    expect(outcome).toEqual({ skipped: 'rebuilding', computed: 1, alreadyStored: 0 });
+    expect(computed).toEqual(['all']);
+  });
+
+  test('the run after the rebuild has ended computes all windows', async () => {
+    let rebuilding = true;
+    const { all, computed } = deps({ isRebuilding: async () => rebuilding });
+    await precomputeHomeReturns(USER, all);
+    rebuilding = false;
+    expect(await precomputeHomeReturns(USER, all)).toEqual({ computed: 3, alreadyStored: 0 });
+    expect(computed).toEqual(['all', '1y', 'ytd']);
+  });
+
+  test('memory is asked before each window, and too little of it stops the rest', async () => {
+    let asked = 0;
+    const { all, store, computed } = deps({ hasMemory: () => ++asked <= 2 });
+    const outcome = await precomputeHomeReturns(USER, all);
+    expect(outcome).toEqual({ skipped: 'low-memory', computed: 2, alreadyStored: 0 });
+    expect(computed).toEqual(['all', '1y']);
+    expect(store.keys()).toHaveLength(2);
   });
 
   test('CONTROL: Home asks for exactly these windows', () => {
