@@ -34,8 +34,8 @@ same `scani/frontend-app` image [`docker-compose.prod.yml`](./docker-compose.pro
 pulls, so what you click through is what a self-hoster gets.
 
 **▶︎ [Try it free →](https://app.scani.xyz)** — the hosted version. Its app, api and
-worker are this codebase; billing and analytics are private. Free for a year at
-every paid tier during the beta preview, no credit card.
+worker are this codebase; billing and analytics are private. Free during the
+beta, no credit card.
 
 **📚 [Docs →](https://docs.scani.xyz/)** — quickstart, self-hosting,
 architecture, provider integrations, and the full env-var reference.
