@@ -10,7 +10,7 @@ import { keptWalletChains } from '@scani/domain/use-cases';
 import { WALLET_IMPORT, WALLET_IMPORT_CONFIRM, walletImportConfirmJobId } from '@scani/jobs';
 import { createComponentLogger } from '@scani/logging';
 import { isBurnAddress } from '@scani/providers/core';
-import { BullMqEnqueueService } from '@scani/queue';
+import { BullMqEnqueueService, QueueClient } from '@scani/queue';
 import { TRPCError } from '@trpc/server';
 import { Container } from 'typedi';
 import { z } from 'zod';
@@ -133,6 +133,19 @@ export const walletRouter = router({
           code: 'BAD_REQUEST',
           message: 'None of the kept selections matched the picker payload.',
         });
+      }
+      // The queue keeps a cancelled import until its worker stops, and would
+      // run that one's choice instead of this one.
+      const importJobId = walletImportConfirmJobId(dbUser.id, input.pickerJobId);
+      const earlier = await repo.findOneMine(dbUser.id, importJobId);
+      if (earlier?.failureReason === 'cancelled') {
+        const queued = await Container.get(QueueClient).get().getJob(importJobId);
+        if (queued && (await queued.getState()) === 'active') {
+          throw new TRPCError({
+            code: 'CONFLICT',
+            message: 'The import you cancelled is still stopping. Try again in a moment.',
+          });
+        }
       }
       const { walletLabel } = job.result as { walletLabel?: unknown };
       const jobId = await Container.get(BullMqEnqueueService).add(WALLET_IMPORT_CONFIRM, {

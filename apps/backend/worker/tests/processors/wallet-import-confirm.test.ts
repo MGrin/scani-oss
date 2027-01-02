@@ -1,8 +1,12 @@
 import { beforeEach, describe, expect, test } from 'bun:test';
 import { PortfolioValueCache } from '@scani/domain/services';
 import { restoreContainerAfterAll } from '@scani/domain/test-helpers';
-import { ConfirmWalletImportUseCase, WalletReviewClosedError } from '@scani/domain/use-cases';
-import type { WalletImportConfirmJob } from '@scani/jobs';
+import {
+  ConfirmWalletImportUseCase,
+  WalletImportCancelledError,
+  WalletReviewClosedError,
+} from '@scani/domain/use-cases';
+import { type WalletImportConfirmJob, walletImportConfirmJobId } from '@scani/jobs';
 import { BullMqEnqueueService, UnrecoverableError, type UserJobDescriptor } from '@scani/queue';
 import { Container } from 'typedi';
 import { WalletImportConfirmProcessor } from '../../src/processors/wallet-import-confirm';
@@ -30,7 +34,7 @@ beforeEach(() => {
   } as unknown as BullMqEnqueueService);
 });
 
-function run(execute: () => Promise<unknown>): Promise<unknown> {
+function run(execute: (input: { importJobId: string }) => Promise<unknown>): Promise<unknown> {
   Container.set(ConfirmWalletImportUseCase, { execute } as never);
   const processor = new WalletImportConfirmProcessor();
   return (
@@ -60,6 +64,23 @@ describe('wallet-import-confirm', () => {
     await run(landed('a-chain-nobody-reads'));
     expect(queued).toHaveLength(1);
     expect(queued[0]).toStartWith('portfolio-history-backfill_user-1');
+  });
+
+  test('the import is told which job it runs as, so that a cancel of that job is seen', async () => {
+    let importJobId: string | undefined;
+    await run(async (input) => {
+      importJobId = input.importJobId;
+      return await landed(ETHEREUM)();
+    });
+    expect(importJobId).toBe(walletImportConfirmJobId(data.userId, data.pickerJobId));
+  });
+
+  test('a cancelled import is not tried again', async () => {
+    await expect(
+      run(async () => {
+        throw new WalletImportCancelledError('cancelled');
+      })
+    ).rejects.toBeInstanceOf(UnrecoverableError);
   });
 
   test('a review that cannot be imported is not tried again; any other failure is', async () => {

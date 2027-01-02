@@ -22,12 +22,19 @@ export class WalletReviewClosedError extends Error {
   override readonly name = 'WalletReviewClosedError';
 }
 
+/** The person cancelled this import before it was committed; nothing was written. */
+export class WalletImportCancelledError extends Error {
+  override readonly name = 'WalletImportCancelledError';
+}
+
 /** Another run answered the review between this one's read and its lock. */
 class AnsweredMeanwhileError extends Error {}
 
 interface ConfirmWalletImportInput {
   userId: string;
   pickerJobId: string;
+  /** The job this import runs as, which the person can cancel. */
+  importJobId: string;
   kept: readonly WalletImportPick[];
 }
 
@@ -41,6 +48,13 @@ const LANDING_KEY = 'landed';
 
 const asRecord = (value: unknown): Record<string, unknown> =>
   value && typeof value === 'object' ? (value as Record<string, unknown>) : {};
+
+/** What the import's own page shows of it. */
+export const walletImportResult = ({ accounts, holdingsCreated, errors }: WalletImportLanding) => ({
+  accountsCreated: accounts.length,
+  holdingsCreated,
+  errors,
+});
 
 /** The review's chains cut down to the picked rows; `null` without a payload. */
 export function keptWalletChains(
@@ -65,6 +79,10 @@ export function keptWalletChains(
  * its first write and stamps it with what was written before it commits. So a
  * second confirmation, a retry or a run after the worker stopped either waits
  * for the first and finds the stamp, or finds nothing written at all.
+ *
+ * The import's own row is completed in that transaction too, under its lock. A
+ * cancel therefore comes before the commit and nothing is written, or after it
+ * and is refused; it is never accepted for holdings that are there.
  */
 @Service()
 export class ConfirmWalletImportUseCase {
@@ -77,13 +95,13 @@ export class ConfirmWalletImportUseCase {
     const review = await this.openReview(input);
     try {
       return review.landed
-        ? await this.finish(input.userId, review.result, review.landed)
+        ? await this.finish(input, review.result, review.landed)
         : await this.import(input, review.result);
     } catch (error) {
       if (!(error instanceof AnsweredMeanwhileError)) throw error;
       const { result, landed } = await this.openReview(input);
       if (!landed) throw error;
-      return await this.finish(input.userId, result, landed);
+      return await this.finish(input, result, landed);
     }
   }
 
@@ -102,12 +120,25 @@ export class ConfirmWalletImportUseCase {
     return { result, landed };
   }
 
+  /**
+   * An erasure of the person's data that began beside the import holds the
+   * review from the commit on. What follows would write into what it deletes,
+   * and the two could end each other, so this waits for it and stops.
+   */
+  private async awaitErasure(userId: string, pickerJobId: string): Promise<void> {
+    const review = await getDb().transaction((tx) => this.jobs.lockMine(userId, pickerJobId, tx));
+    if (!review) throw new WalletReviewClosedError('The wallet review was erased');
+  }
+
   /** What an earlier run committed and may have stopped before finishing. */
   private async finish(
-    userId: string,
+    { userId, pickerJobId, importJobId }: ConfirmWalletImportInput,
     result: Record<string, unknown>,
     landed: WalletImportLanding
   ): Promise<ConfirmedWalletImport> {
+    // A confirmation sent just as the import ended puts its row back to queued.
+    await this.jobs.markCompleted(importJobId, walletImportResult(landed));
+    await this.awaitErasure(userId, pickerJobId);
     const accountIds = landed.accounts.map((account) => account.id);
     await this.feedInputs.follow(userId, { accountIds });
     const tokens = await getDb()
@@ -125,7 +156,7 @@ export class ConfirmWalletImportUseCase {
   }
 
   private async import(
-    { userId, pickerJobId, kept }: ConfirmWalletImportInput,
+    { userId, pickerJobId, importJobId, kept }: ConfirmWalletImportInput,
     result: Record<string, unknown>
   ): Promise<ConfirmedWalletImport> {
     const chains = keptWalletChains(result, kept);
@@ -154,16 +185,19 @@ export class ConfirmWalletImportUseCase {
           }
         },
         beforeCommit: async (landed, tx) => {
-          if (landed.accounts.length === 0) {
-            const reasons = landed.errors.map((e) => e.error).join('; ');
-            throw new Error(`Wallet import wrote no account; errors: ${reasons}`);
-          }
           // The hourly wallet sync adds every token it finds that is not
           // excluded, so a dropped row must be known before the import shows.
           await this.recordPicks(userId, result, kept, tx);
           await this.jobs.settleImported(userId, pickerJobId, { [LANDING_KEY]: landed }, tx);
+          // Last, so that a cancel waits for the commit and not for the import.
+          const own = await this.jobs.lockMine(userId, importJobId, tx);
+          if (!own || own.failureReason === 'cancelled') {
+            throw new WalletImportCancelledError('The wallet import was cancelled');
+          }
+          await this.jobs.markCompleted(importJobId, walletImportResult(landed), tx);
           landing = landed;
         },
+        afterCommit: () => this.awaitErasure(userId, pickerJobId),
       }
     );
     if (!landing) throw new Error('Wallet import committed without its record');

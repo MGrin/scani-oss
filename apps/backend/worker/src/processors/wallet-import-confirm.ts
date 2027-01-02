@@ -1,11 +1,17 @@
 import { PortfolioValueCache, sourceForChainId } from '@scani/domain/services';
-import { ConfirmWalletImportUseCase, WalletReviewClosedError } from '@scani/domain/use-cases';
+import {
+  ConfirmWalletImportUseCase,
+  WalletImportCancelledError,
+  WalletReviewClosedError,
+  walletImportResult,
+} from '@scani/domain/use-cases';
 import {
   PORTFOLIO_HISTORY_BACKFILL,
   PORTFOLIO_HISTORY_LOOKBACK_DAYS,
   TRANSACTION_IMPORT,
   WALLET_IMPORT_CONFIRM,
   type WalletImportConfirmJob,
+  walletImportConfirmJobId,
 } from '@scani/jobs';
 import { createComponentLogger } from '@scani/logging';
 import { BullMqEnqueueService, UnrecoverableError, UserJobProcessor } from '@scani/queue';
@@ -30,10 +36,16 @@ export class WalletImportConfirmProcessor extends UserJobProcessor<
   protected async handle(data: WalletImportConfirmJob): Promise<unknown> {
     const { userId, requestId } = data;
     const imported = await Container.get(ConfirmWalletImportUseCase)
-      .execute({ userId, pickerJobId: data.pickerJobId, kept: data.kept })
+      .execute({
+        userId,
+        pickerJobId: data.pickerJobId,
+        importJobId: walletImportConfirmJobId(userId, data.pickerJobId),
+        kept: data.kept,
+      })
       .catch((error: unknown) => {
-        if (error instanceof WalletReviewClosedError) throw new UnrecoverableError(error.message);
-        throw error;
+        const over =
+          error instanceof WalletReviewClosedError || error instanceof WalletImportCancelledError;
+        throw over ? new UnrecoverableError(error.message) : error;
       });
 
     for (const account of imported.accounts) {
@@ -107,11 +119,6 @@ export class WalletImportConfirmProcessor extends UserJobProcessor<
       }
     }
 
-    return {
-      accountsCreated: imported.accounts.length,
-      holdingsCreated: imported.holdingsCreated,
-      errors: imported.errors,
-      transactionImportEnqueued,
-    };
+    return { ...walletImportResult(imported), transactionImportEnqueued };
   }
 }

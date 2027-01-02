@@ -55,6 +55,8 @@ describe('a confirmed wallet review opened again', () => {
   test('after the import failed: said, and the picker is back', () => {
     const html = render({ jobId: 'import-1', running: false });
     expect(html).toContain('did not finish, and nothing was added');
+    // First on the page: on a phone anything lower is cut off.
+    expect(html.indexOf('did not finish')).toBeLessThan(html.indexOf('Detected holdings'));
     expect(html).toContain('/jobs/import-1');
     expect(html).toContain(PICKER);
   });

@@ -272,6 +272,8 @@ export class ImportWalletAddressUseCase {
     userId: string,
     once: Pick<IntegrationImportOptions, 'beforeWrites'> & {
       beforeCommit: (landed: WalletImportLanding, tx: DatabaseTransaction) => Promise<void>;
+      /** Once the rows are committed, before what follows them; throwing ends it there. */
+      afterCommit: () => Promise<void>;
     }
   ): Promise<ImportWalletResult> {
     if (args.chains.length === 0) {
@@ -295,13 +297,6 @@ export class ImportWalletAddressUseCase {
         institutionId: a.institutionId,
         institutionName: a.institutionName,
       }));
-    const errorsOf = (imported: IntegrationImportResult): ImportWalletResult['errors'] =>
-      imported.errors.map((err) => ({
-        chainId: err.accountInfo.externalId,
-        chainName: 'Unknown',
-        error: err.error,
-      }));
-
     const targets: IntegrationImportTarget[] = await Promise.all(
       args.chains.map(async (chain) => {
         const [institution] = await db
@@ -349,6 +344,17 @@ export class ImportWalletAddressUseCase {
         } satisfies IntegrationImportTarget;
       })
     );
+    // The person reads these on the import's page, and what was thrown can be
+    // the database's own text: that goes to the log.
+    const errorsOf = (imported: IntegrationImportResult): ImportWalletResult['errors'] =>
+      imported.errors.map(({ accountInfo, symbol }) => {
+        const chain = args.chains[targets.findIndex((t) => t.accountInfo === accountInfo)];
+        return {
+          chainId: chain?.chainId ?? accountInfo.externalId,
+          chainName: chain?.institutionName ?? 'Unknown',
+          error: `${symbol ?? 'This chain'} could not be saved. Import this wallet again to add it.`,
+        };
+      });
 
     const importResult = await this.integrationImportService.import(targets, {
       userId,
@@ -364,17 +370,28 @@ export class ImportWalletAddressUseCase {
       resolveTokenTypeId: (_snapshot, fallbackCryptoTypeId) => fallbackCryptoTypeId,
       transactionName: 'importWallet',
       beforeWrites: once.beforeWrites,
-      beforeCommit: (landed, tx) =>
-        once.beforeCommit(
+      beforeCommit: (landed, tx) => {
+        if (landed.accounts.length === 0) {
+          const reasons = landed.errors.map((e) => e.error).join('; ');
+          throw new Error(`Wallet import wrote no account; errors: ${reasons}`);
+        }
+        for (const { error } of landed.errors) {
+          // Without the values: a failed insert is quoted with its balances.
+          const reason = error.split('\nparams:')[0];
+          logger.error({ userId, reason }, 'Wallet import left a part out');
+        }
+        return once.beforeCommit(
           {
             accounts: accountsOf(landed),
             holdingsCreated: landed.holdings.length,
             errors: errorsOf(landed),
           },
           tx
-        ),
+        );
+      },
     });
 
+    await once.afterCommit();
     const prices = await this.finishImport(userId, {
       institutionIds: args.chains.map((c) => c.institutionId),
       address: args.address,

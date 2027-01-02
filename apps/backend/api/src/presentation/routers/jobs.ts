@@ -271,9 +271,22 @@ export const jobsRouter = router({
     )
     .mutation(async ({ ctx, input }) => {
       const repo = Container.get(UserJobRepository);
+      const discarding = input.outcome === 'discarded';
+      const row = discarding ? await repo.findOneMine(ctx.userId, input.jobId) : null;
+      if (row && (await describeConfirmation(ctx.userId, row))?.running) {
+        throw new TRPCError({
+          code: 'CONFLICT',
+          message: 'This list is being imported. Cancel the import first.',
+        });
+      }
       const stamp = await repo.markActionTaken(ctx.userId, input.jobId, input.outcome);
       if (!stamp) {
         throw new TRPCError({ code: 'NOT_FOUND', message: 'Job not found' });
+      }
+      // The stamp may be an import's, and the page would say nothing was imported.
+      const kept = discarding ? await repo.findOneMine(ctx.userId, input.jobId) : null;
+      if (kept?.reviewOutcome === 'imported') {
+        throw new TRPCError({ code: 'CONFLICT', message: 'This list was already imported.' });
       }
       return { actionTakenAt: stamp };
     }),
@@ -369,7 +382,9 @@ export const jobsRouter = router({
    *
    * Side effects already written by the running processor (DB rows it
    * inserted, R2 uploads it triggered) are not rolled back; cancellation
-   * stops *further* progress and prevents retry, nothing else.
+   * stops *further* progress and prevents retry, nothing else. Except a
+   * confirmed wallet import: it writes in one transaction, which a cancel
+   * before its commit rolls back.
    */
   cancel: protectedProcedure
     .input(strictInput(z.object({ jobId: z.string().min(1) })))

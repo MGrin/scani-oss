@@ -22,9 +22,12 @@ type Row = Partial<schema.UserJob>;
 let jobs: Map<string, Row>;
 let queued: Map<string, { state: string; data: Record<string, unknown> }>;
 let wroteInRequest: boolean;
+/** The import's commit, where it comes between a discard's check and its stamp. */
+let importEndsFirst: (() => void) | undefined;
 
 beforeEach(() => {
   wroteInRequest = false;
+  importEndsFirst = undefined;
   queued = new Map();
   jobs = new Map([
     [
@@ -49,7 +52,15 @@ beforeEach(() => {
       const row = jobs.get(jobId);
       return row?.userId === userId ? row : null;
     },
-    markActionTaken: async () => new Date(),
+    // As the real one: the first answer stands, and its stamp is given back.
+    markActionTaken: async (_userId: string, jobId: string, outcome: string) => {
+      importEndsFirst?.();
+      const row = jobs.get(jobId);
+      if (row && !row.actionTakenAt) {
+        Object.assign(row, { actionTakenAt: new Date(), reviewOutcome: outcome });
+      }
+      return row?.actionTakenAt ?? null;
+    },
   } as unknown as UserJobRepository);
   Container.set(ImportWalletAddressUseCase, {
     importFromReview: async () => {
@@ -121,6 +132,20 @@ describe('wallet.confirmHoldings', () => {
     expect(queued.size).toBe(0);
   });
 
+  test('a cancelled import that still stops is not confirmed again until it has', async () => {
+    await caller.wallet.confirmHoldings(keep('a'));
+    queued.get(CONFIRM)!.state = 'active';
+    Object.assign(jobs.get(CONFIRM)!, { state: 'failed', failureReason: 'cancelled' });
+
+    await expect(caller.wallet.confirmHoldings(keep('b'))).rejects.toMatchObject({
+      code: 'CONFLICT',
+    });
+    expect(jobs.get(CONFIRM)?.failureReason).toBe('cancelled');
+
+    queued.get(CONFIRM)!.state = 'failed';
+    expect(await caller.wallet.confirmHoldings(keep('b'))).toMatchObject({ jobId: CONFIRM });
+  });
+
   test('a discarded review is refused', async () => {
     Object.assign(jobs.get(PICKER)!, { actionTakenAt: new Date(), reviewOutcome: 'discarded' });
 
@@ -155,5 +180,32 @@ describe('jobs.getMine on a wallet review', () => {
     expect(await confirmation()).toEqual({ jobId: CONFIRM, running: false });
     queued.clear();
     expect(await confirmation()).toEqual({ jobId: CONFIRM, running: false });
+  });
+});
+
+describe('discarding a wallet review from a page opened before it was confirmed', () => {
+  const discard = () => caller.jobs.markActionTaken({ jobId: PICKER, outcome: 'discarded' });
+
+  test('while its import runs, and after it: refused, never "nothing was imported"', async () => {
+    await caller.wallet.confirmHoldings(keep('a'));
+    await expect(discard()).rejects.toMatchObject({ code: 'CONFLICT' });
+    expect(jobs.get(PICKER)?.actionTakenAt).toBeNull();
+
+    queued.clear();
+    Object.assign(jobs.get(PICKER)!, { actionTakenAt: new Date(), reviewOutcome: 'imported' });
+    await expect(discard()).rejects.toMatchObject({ code: 'CONFLICT' });
+  });
+
+  test('the import commits just before the stamp: refused', async () => {
+    importEndsFirst = () =>
+      Object.assign(jobs.get(PICKER)!, { actionTakenAt: new Date(), reviewOutcome: 'imported' });
+    await expect(discard()).rejects.toMatchObject({ code: 'CONFLICT' });
+  });
+
+  test('control: nobody confirmed it, or the import failed', async () => {
+    await caller.wallet.confirmHoldings(keep('a'));
+    queued.get(CONFIRM)!.state = 'failed';
+    expect((await discard()).actionTakenAt).toBeInstanceOf(Date);
+    expect(jobs.get(PICKER)?.reviewOutcome).toBe('discarded');
   });
 });

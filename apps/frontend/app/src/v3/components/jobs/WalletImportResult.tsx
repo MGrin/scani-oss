@@ -222,6 +222,8 @@ function WalletReviewPicker({
       void utils.jobs.listMine.invalidate();
       void utils.review.listPending.invalidate();
       if (data.jobId) {
+        // The import keeps one id, so its page may still hold an earlier failure.
+        void utils.jobs.getMine.reset({ jobId: data.jobId });
         navigate(jobDetailPath(data.jobId));
         return;
       }
@@ -272,6 +274,15 @@ function WalletReviewPicker({
 
   return (
     <div className="flex flex-col gap-4">
+      {failedImportId ? (
+        <Block className="flex flex-col gap-2 p-4">
+          <p className="text-body">{t('v3.jobs.wallet.confirmJob.failed')}</p>
+          <Button asChild variant="outline" className="self-start">
+            <Link to={jobDetailPath(failedImportId)}>{t('v3.jobs.wallet.confirmJob.open')}</Link>
+          </Button>
+        </Block>
+      ) : null}
+
       <Block className="flex flex-col">
         <BlockHeader title={t(`v3.jobs.wallet.outcome.${view.outcome}`)} />
         <DataRowList className="border-t border-border">
@@ -293,15 +304,6 @@ function WalletReviewPicker({
       </Block>
 
       <ChainErrors lines={view.errors} />
-
-      {failedImportId ? (
-        <Block className="flex flex-col gap-2 p-4">
-          <p className="text-body">{t('v3.jobs.wallet.confirmJob.failed')}</p>
-          <Button asChild variant="outline" className="self-start">
-            <Link to={jobDetailPath(failedImportId)}>{t('v3.jobs.wallet.confirmJob.open')}</Link>
-          </Button>
-        </Block>
-      ) : null}
 
       {view.totalCandidates > 0 ? (
         <Block className="flex flex-col">

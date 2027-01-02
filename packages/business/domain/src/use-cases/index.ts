@@ -10,7 +10,9 @@ export { BulkAssignHoldingGroupsUseCase } from './BulkAssignHoldingGroupsUseCase
 export {
   ConfirmWalletImportUseCase,
   keptWalletChains,
+  WalletImportCancelledError,
   WalletReviewClosedError,
+  walletImportResult,
 } from './ConfirmWalletImportUseCase';
 export {
   CreateHoldingsWithDependenciesUseCase,

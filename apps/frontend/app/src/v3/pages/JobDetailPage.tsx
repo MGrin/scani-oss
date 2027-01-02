@@ -18,6 +18,8 @@ import {
 } from '../lib/jobs';
 import { V3_ROUTES } from '../lib/routes';
 
+const CONFIRMATION_POLL_MS = 3_000;
+
 /**
  * One job, and whatever its result turns out to be.
  *
@@ -47,8 +49,11 @@ export function JobDetailPage() {
     {
       enabled: Boolean(jobId),
       // Until the row catches up with a live terminal state, poll it: that row
-      // is where the outcome's meaning lives (SC-1275).
+      // is where the outcome's meaning lives (SC-1275). A wallet review whose
+      // import runs is asked about until the api says it has ended: the import's
+      // own events can report the end before the queue knows of it, or miss it.
       refetchInterval: (data, query) =>
+        (data?.confirmation?.running && CONFIRMATION_POLL_MS) ||
         rowCatchUpInterval(data?.state ?? 'unknown', live.state, query.state.dataUpdateCount),
     }
   );

@@ -734,9 +734,9 @@ describe('IntegrationImportService.import — the writes', () => {
     );
 
     expect(result.errors).toEqual([
-      { accountInfo, error: `Failed to import ${refused}: identity refused` },
-      { accountInfo, error: `Failed to import ${broken}: lookup broke` },
-      { accountInfo, error: `Failed to import ${malformed}: ${parseError}` },
+      { accountInfo, symbol: refused, error: `Failed to import ${refused}: identity refused` },
+      { accountInfo, symbol: broken, error: `Failed to import ${broken}: lookup broke` },
+      { accountInfo, symbol: malformed, error: `Failed to import ${malformed}: ${parseError}` },
     ]);
     const fineToken = await tokenBySymbol(fine!);
     expect(result.tokenIds).toEqual([fineToken!.id]);
@@ -1566,7 +1566,7 @@ describe('IntegrationImportService.import — a target fails whole (R64)', () =>
 
     expect(result.errors.map((e) => e.error).join('\n')).not.toMatch(ABORTED);
     expect(result.errors).toEqual([
-      { accountInfo, error: expect.stringContaining('select 1 / 0') },
+      { accountInfo, symbol: bad, error: expect.stringContaining('select 1 / 0') },
     ]);
     expect(result.errors[0]!.error.startsWith(`Failed to import ${bad}: `)).toBe(true);
     // The control: the row after the failed one lands, so the read sees a landed row.

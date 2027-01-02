@@ -155,7 +155,8 @@ export interface IntegrationImportResult {
   accounts: ImportedAccount[];
   holdings: ImportedHolding[];
   tokenIds: string[];
-  errors: Array<{ accountInfo: DiscoveredAccountInfo; error: string }>;
+  /** `symbol` where one row failed; without it the whole account did. */
+  errors: Array<{ accountInfo: DiscoveredAccountInfo; symbol?: string; error: string }>;
 }
 
 /**
@@ -279,6 +280,7 @@ export class IntegrationImportService extends BaseService {
       for (const { index, error } of failed.sort((a, b) => a.index - b.index)) {
         errors.push({
           accountInfo,
+          symbol: projected[index]?.symbol,
           error: `Failed to import ${projected[index]?.symbol}: ${error}`,
         });
       }
