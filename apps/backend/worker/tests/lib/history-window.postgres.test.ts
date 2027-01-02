@@ -752,6 +752,83 @@ describe('the night asks for old days that no other rebuild writes', () => {
     expect(daysMoved(sized, await stored(p.userId))).toEqual([]);
   }, 60_000);
 
+  describe('records older than the full window', () => {
+    /** Found yesterday, with a purchase 480 days back. */
+    const longAgo = async (startsAt?: Date) => {
+      const p = await portfolio();
+      const old = await token();
+      await closes(old.id, p.usdId, 490, 1);
+      await rebuild(wholeJob(p.userId));
+      const added = await p.holding('feed', 1, old.id);
+      if (startsAt) {
+        await getDb()
+          .update(schema.holdings)
+          .set({ startsAt })
+          .where(eq(schema.holdings.id, added.id));
+      }
+      await p.move(added, 'buy', '2', 480);
+      return { p, added };
+    };
+    /** Runs what was asked for; a rebuild past every record moves nothing, and no later night asks. */
+    const expectHealedOnce = async (p: Portfolio) => {
+      for (let job = pending()[0]; job; job = pending()[0]) await rebuild(job);
+      jobs.clear();
+      for (const nights of [0, 5]) {
+        expect(await night(p, new Date(Date.now() + nights * DAY))).toEqual([]);
+      }
+      const sized = await stored(p.userId);
+      const whole = wholeJob(p.userId);
+      await rebuild({ ...whole, data: { ...whole.data, lookbackDays: 700 } });
+      const all = await stored(p.userId);
+      expect([...all.keys()].sort()[0]?.slice(0, 10)).toBe(utcDay(ago(481)));
+      expect(daysMoved(sized, all)).toEqual([]);
+    };
+
+    test('a sync rebuilds the full window before the night comes', async () => {
+      const { p, added } = await longAgo();
+      await getDb()
+        .update(schema.holdings)
+        .set({ createdAt: new Date() })
+        .where(eq(schema.holdings.id, added.id));
+      await afterLedgerRows(
+        { userId: p.userId, accountId: 'account', source: 'test' },
+        {
+          transactions: 1,
+          earliestWrittenAt: new Date().toISOString(),
+          warnings: [],
+          warningDetails: [],
+        },
+        'balance-sync'
+      );
+      expect(pending().map((job) => job.data.lookbackDays)).toEqual([
+        PORTFOLIO_HISTORY_LOOKBACK_DAYS,
+      ]);
+      for (let job = pending()[0]; job; job = pending()[0]) await rebuild(job);
+      jobs.clear();
+
+      expect(await night(p)).toEqual([488]);
+      await expectHealedOnce(p);
+    }, 120_000);
+
+    test('the rebuild the night asked for stops for good past the full window', async () => {
+      const { p } = await longAgo();
+      expect(await night(p)).toEqual([488]);
+      const [stopped] = pending();
+      await rebuild({ ...(stopped as Job), data: { ...(stopped as Job).data, lookbackDays: 420 } });
+      jobs.clear();
+
+      expect(await night(p)).toEqual([488]);
+      await expectHealedOnce(p);
+    }, 120_000);
+
+    test('a start older than every record is not asked for again', async () => {
+      const { p } = await longAgo(ago(600));
+
+      expect(await night(p)).toEqual([488]);
+      await expectHealedOnce(p);
+    }, 120_000);
+  });
+
   test('a rebuild that fails every time is asked for once a night, for a week', async () => {
     const p = await portfolio();
     await rebuild(wholeJob(p.userId));
