@@ -1,7 +1,7 @@
 import { BaseRepository, type DatabaseTransaction } from '@scani/db';
 import type { Institution, NewInstitution } from '@scani/db/schema';
 import * as schema from '@scani/db/schema';
-import { and, desc, eq, ne, or, sql } from 'drizzle-orm';
+import { and, desc, eq, ne, or, type SQLWrapper, sql } from 'drizzle-orm';
 import { makePgArray } from 'drizzle-orm/pg-core';
 import { Service } from 'typedi';
 
@@ -21,6 +21,22 @@ export type StaleSyncTarget = {
   /** `ProviderError.kind` of that refusal; 'auth-failed' waits on the owner (SC-1749). */
   refusalKind: string | null;
 };
+
+const hasAccounts = (institutionId: SQLWrapper | string) =>
+  sql`exists (select 1 from ${schema.accounts} where ${schema.accounts.institutionId} = ${institutionId})`;
+
+/**
+ * Everything besides accounts that names an institution. Every foreign key to
+ * `institutions` cascades, so a table missing here would lose its rows with
+ * the institution; `institutions-remove.test.ts` compares this with the
+ * database. `user_wallets` keeps ids in a jsonb array, outside any foreign key.
+ */
+const hasOtherReferences = (institutionId: SQLWrapper | string) =>
+  sql`(exists (select 1 from ${schema.userIntegrationCredentials} where ${schema.userIntegrationCredentials.institutionId} = ${institutionId})
+    or exists (select 1 from ${schema.holdingExclusions} where ${schema.holdingExclusions.institutionId} = ${institutionId})
+    or exists (select 1 from ${schema.institutionBlockchainMappings} where ${schema.institutionBlockchainMappings.institutionId} = ${institutionId})
+    or exists (select 1 from ${schema.credentialPoolState} where ${schema.credentialPoolState.institutionId} = ${institutionId})
+    or exists (select 1 from ${schema.userWallets} where ${schema.userWallets.institutionIds} @> to_jsonb(${institutionId}::text)))`;
 
 @Service()
 export class InstitutionRepository extends BaseRepository<Institution, NewInstitution> {
@@ -173,6 +189,59 @@ export class InstitutionRepository extends BaseRepository<Institution, NewInstit
       .where(and(eq(schema.institutions.id, institutionId), this.visibleTo(userId)))
       .limit(1);
     return row !== undefined;
+  }
+
+  /** Rows only this user has: typed in by them and never verified. */
+  private ownedBy(userId: string) {
+    return and(
+      eq(schema.institutions.createdByUserId, userId),
+      eq(schema.institutions.isVerified, false)
+    );
+  }
+
+  /** The user's own institutions that nothing refers to any more. */
+  async findRemovableBy(userId: string, transaction?: DatabaseTransaction): Promise<Institution[]> {
+    return this.getDb(transaction)
+      .select()
+      .from(schema.institutions)
+      .where(
+        and(
+          this.ownedBy(userId),
+          eq(schema.institutions.isActive, true),
+          sql`not ${hasAccounts(schema.institutions.id)}`,
+          sql`not ${hasOtherReferences(schema.institutions.id)}`
+        )
+      )
+      .orderBy(schema.institutions.name);
+  }
+
+  /**
+   * Locks the user's own institution until the transaction ends; false when it
+   * is not theirs. An insert that refers to the row takes a key share lock on
+   * it, which waits for this one.
+   */
+  async lockOwn(
+    institutionId: string,
+    userId: string,
+    transaction: DatabaseTransaction
+  ): Promise<boolean> {
+    const rows = await transaction
+      .select({ id: schema.institutions.id })
+      .from(schema.institutions)
+      .where(and(eq(schema.institutions.id, institutionId), this.ownedBy(userId)))
+      .for('update');
+    return rows.length > 0;
+  }
+
+  async findReferences(
+    institutionId: string,
+    transaction?: DatabaseTransaction
+  ): Promise<{ accounts: boolean; other: boolean }> {
+    const [row] = await this.getDb(transaction).execute<{ accounts: boolean; other: boolean }>(
+      sql`select ${hasAccounts(institutionId)} as accounts, ${hasOtherReferences(institutionId)} as other`
+    );
+    if (!row) throw new Error('institution reference check returned no row');
+    return { accounts: row.accounts, other: row.other };
   }
 
   /**
