@@ -1,17 +1,22 @@
 import { HoldingRepository, PortfolioValueDailyRepository } from '@scani/domain/repositories';
-import { noteOnResult, PortfolioValueCache } from '@scani/domain/services';
+import {
+  HistoryRebuildRangeService,
+  noteOnResult,
+  PortfolioValueCache,
+} from '@scani/domain/services';
 import { ReconcilePaymentsUseCase } from '@scani/domain/use-cases';
 import {
   backfillQueueOf,
   enqueueCoalescedBackfill,
   PORTFOLIO_HISTORY_LOOKBACK_DAYS,
+  windowStartDay,
 } from '@scani/jobs';
 import { createComponentLogger } from '@scani/logging';
 import { captureException } from '@scani/logging/sentry';
 import { BullMqEnqueueService, QueueClient } from '@scani/queue';
 import { emitEntityChange } from '@scani/realtime';
 import { Container } from 'typedi';
-import { LOOKBACK_SAFETY_PAD_DAYS, widenToEarliestWrite } from './rebuild-window';
+import { LOOKBACK_SAFETY_PAD_DAYS, rebuildWillCover, widenToEarliestWrite } from './rebuild-window';
 
 const logger = createComponentLogger('worker:after-ledger-rows');
 
@@ -115,20 +120,19 @@ export async function afterLedgerRows(
   }
 }
 
-// Adaptive lookback. First-ever rollup for a user → full year. Steady
-// state → days-since-last-rollup + safety pad. This collapses the
-// post-import backfill from 365 days × every holding × ~3 DB queries
-// (the multi-hour prod incident on 2026-05-02) down to ~1-7 days × …
-// on every subsequent tx-import.
+// Adaptive lookback. First-ever rollup for a user → the full window. Steady
+// state → days since the last rollup + safety pad, instead of every holding on
+// every day after each import (the multi-hour incident of 2026-05-02).
 //
-// HOWEVER — if a tx-import discovered a NEW holding (Etherscan found
-// a token-transfer to the user's address that minted a fresh
-// `holdings` row) whose `created_at > lastSnapshotDate`, the
-// adaptive 7-day rollup wouldn't include the new holding's value in
-// past dates. Past `portfolio_value_daily` rows would stay at the
-// pre-discovery total. Force a full 365-day backfill in that case
-// so the chart correctly reflects the holding's
-// current-balance-propagated-backward value.
+// A holding the last rollup did not know has no rows on past days, and a short
+// window never writes them. The balance syncs create such holdings without a
+// rebuild of their own, so it gets the full window here — once.
+//
+// That one rebuild reads what is there when it runs. Rows and prices of the
+// same import can land after it, also where no row counts as written (a retry
+// of an import that stopped before it asked for a rebuild), and a late row moves
+// the days before it too. So while the holding is new, each window still reaches
+// its earliest record.
 async function computeLookbackDays(userId: string): Promise<number> {
   try {
     const repo = Container.get(PortfolioValueDailyRepository);
@@ -136,25 +140,61 @@ async function computeLookbackDays(userId: string): Promise<number> {
     if (!latest) return LOOKBACK_DEFAULT_DAYS;
 
     const latestDate = new Date(`${latest}T00:00:00Z`);
-    const today = new Date();
-    const ageDays = Math.floor((today.getTime() - latestDate.getTime()) / (24 * 60 * 60 * 1000));
+    const now = new Date();
+    const ageDays = Math.floor((now.getTime() - latestDate.getTime()) / (24 * 60 * 60 * 1000));
 
-    // New-holding detection: any holding created after the last
-    // rollup snapshot date forces a full backfill. This covers the
-    // tx-import-discovers-new-token path that the api-side mutation
-    // hooks (enqueuePortfolioRollup) don't intercept. Probe via
-    // indexed SQL `LIMIT 1` instead of loading every holding into
-    // memory — the previous `findByUser + .some()` allocated O(N)
-    // rows on every tx-import.
-    const holdingRepo = Container.get(HoldingRepository);
-    const hasNewHoldingSinceRollup = await holdingRepo.hasHoldingCreatedAfter(userId, latestDate);
-    if (hasNewHoldingSinceRollup) return LOOKBACK_DEFAULT_DAYS;
+    const added = await Container.get(HoldingRepository).findRolledUpCreatedAfter(
+      userId,
+      latestDate
+    );
+    if (added.length > 0 && !(await pastDaysCovered(userId, added, now))) {
+      return LOOKBACK_DEFAULT_DAYS;
+    }
 
-    const adaptive = Math.max(ageDays + LOOKBACK_SAFETY_PAD_DAYS, LOOKBACK_MIN_DAYS);
-    return Math.min(adaptive, LOOKBACK_DEFAULT_DAYS);
+    const sinceLast = Math.max(ageDays + LOOKBACK_SAFETY_PAD_DAYS, LOOKBACK_MIN_DAYS);
+    if (added.length === 0) return Math.min(sinceLast, LOOKBACK_DEFAULT_DAYS);
+    const earliest = await Container.get(HistoryRebuildRangeService).fromWholeHoldings(
+      added.map((h) => h.id)
+    );
+    if (!earliest) return LOOKBACK_DEFAULT_DAYS;
+    // Padded like a written row: the job can date an opening or link a transfer
+    // just before the earliest record, and asks prices for its own window only.
+    return Math.min(widenToEarliestWrite(sinceLast, earliest, now), LOOKBACK_DEFAULT_DAYS);
   } catch {
     // If the lookup itself fails, fall back to the safe default rather
     // than skipping the backfill.
     return LOOKBACK_DEFAULT_DAYS;
   }
+}
+
+/**
+ * Whether the full window is already written for these new holdings, or a
+ * rebuild that is queued or running will write it. Their creation date alone
+ * stays newer than the newest day's 00:00 UTC until midnight, so every hourly
+ * sync asked for the full window again.
+ */
+async function pastDaysCovered(
+  userId: string,
+  added: Array<{ id: string; createdAt: Date }>,
+  now: Date
+): Promise<boolean> {
+  const repo = Container.get(PortfolioValueDailyRepository);
+  // The days the worker walks for a full window (`boundToHistory`).
+  const historyDays = await repo.findHistoryLookbackDays(userId, LOOKBACK_MIN_DAYS);
+  const firstDay = windowStartDay(
+    { lookbackDays: Math.min(historyDays, LOOKBACK_DEFAULT_DAYS) },
+    now
+  );
+  const missing = new Set(
+    await repo.findHoldingIdsNotStoredBy(
+      userId,
+      added.map((h) => h.id),
+      firstDay
+    )
+  );
+  if (missing.size === 0) return true;
+  const newest = added
+    .filter((h) => missing.has(h.id))
+    .reduce((at, h) => (h.createdAt > at ? h.createdAt : at), new Date(0));
+  return rebuildWillCover(Container.get(QueueClient).get(), userId, firstDay, newest, now);
 }

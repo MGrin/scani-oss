@@ -1,9 +1,13 @@
 import { describe, expect, test } from 'bun:test';
 import {
+  type BackfillQueue,
   earliestFromDay,
+  enqueueCoalescedBackfill,
   mergeFromDay,
+  mergeWindows,
   PORTFOLIO_HISTORY_BACKFILL,
   PORTFOLIO_HISTORY_LOOKBACK_DAYS,
+  type PortfolioHistoryBackfillJob,
   rebuildWindowDays,
 } from '../../src/user-jobs/portfolio-history-backfill';
 
@@ -79,5 +83,79 @@ describe('a rebuild from a start day (SC-1607)', () => {
     expect(PORTFOLIO_HISTORY_BACKFILL.computeJobId({ ...base, fromDay: '2026-10-01' })).toBe(
       PORTFOLIO_HISTORY_BACKFILL.computeJobId({ ...base, fromDay: '2026-09-01' })
     );
+  });
+});
+
+describe('one window for two requests', () => {
+  const NOW = new Date('2026-10-07T08:30:00.000Z');
+
+  test('a short sync that joins a removal does not make it the whole history', () => {
+    const removal = { lookbackDays: 1000, fromDay: '2026-09-20' };
+    expect(mergeWindows(removal, { lookbackDays: 8 }, NOW)).toEqual(removal);
+    expect(mergeWindows({ lookbackDays: 8 }, { ...removal, fromDay: '2026-10-05' }, NOW)).toEqual({
+      lookbackDays: 1000,
+      fromDay: '2026-09-30',
+    });
+  });
+
+  test('control: the wider request asking for everything still gets it', () => {
+    expect(mergeWindows({ lookbackDays: 400 }, { lookbackDays: 8 }, NOW)).toEqual({
+      lookbackDays: 400,
+    });
+    expect(
+      mergeWindows({ lookbackDays: 400 }, { lookbackDays: 400, fromDay: '2026-10-05' }, NOW)
+    ).toEqual({ lookbackDays: 400 });
+  });
+});
+
+describe('a request joins a waiting rebuild only where that rebuild will read it', () => {
+  const waiting = (more: Partial<PortfolioHistoryBackfillJob> = {}) => ({
+    userId: 'u',
+    requestId: 'sync',
+    tokenIds: [],
+    lookbackDays: 400,
+    ...more,
+  });
+
+  function queueHolding(data: PortfolioHistoryBackfillJob, states: string[]) {
+    const id = PORTFOLIO_HISTORY_BACKFILL.computeJobId(data);
+    const added: string[] = [];
+    const updated: PortfolioHistoryBackfillJob[] = [];
+    const queue: BackfillQueue = {
+      add: async (_descriptor, payload) => void added.push(payload.requestId),
+      getJobState: async (jobId) =>
+        jobId === id ? ((states.length > 1 ? states.shift() : states[0]) as string) : 'unknown',
+      getJobData: async () => data,
+      updateJobData: async (_id, next) => void updated.push(next),
+    };
+    return { queue, added, updated };
+  }
+  const request = (lookbackDays: number) => (requestId: string) => ({
+    ...waiting(),
+    requestId,
+    lookbackDays,
+  });
+
+  test('one stopped part-way keeps its place, and the request gets a job of its own', async () => {
+    const q = queueHolding(
+      waiting({ rollupProgress: { anchor: '2026-10-07T01:00:00.000Z', nextDayOffset: 120 } }),
+      ['delayed']
+    );
+    await enqueueCoalescedBackfill(q.queue, 'sync', request(8));
+    expect(q.added).toEqual(['sync-2']);
+    expect(q.updated).toEqual([]);
+  });
+
+  test('one that starts while it is being widened has read its old window', async () => {
+    const q = queueHolding(waiting({ lookbackDays: 8 }), ['waiting', 'active']);
+    await enqueueCoalescedBackfill(q.queue, 'sync', request(400));
+    expect(q.added).toEqual(['sync-2']);
+  });
+
+  test('control: one that has not begun is widened and joined', async () => {
+    const q = queueHolding(waiting({ lookbackDays: 8 }), ['waiting']);
+    await enqueueCoalescedBackfill(q.queue, 'sync', request(400));
+    expect(q.updated.map((data) => data.lookbackDays)).toEqual([400]);
+    expect(q.added).toEqual(['sync']);
   });
 });

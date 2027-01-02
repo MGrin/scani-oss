@@ -34,7 +34,7 @@ import {
   RecordHoldingMovementUseCase,
   UpdateHoldingUseCase,
 } from '@scani/domain/use-cases';
-import { HOLDING_PRICE_UPDATE, REFRESH_ACCOUNT_BALANCE } from '@scani/jobs';
+import { HOLDING_PRICE_UPDATE, mergeFromDay, REFRESH_ACCOUNT_BALANCE } from '@scani/jobs';
 import { BullMqEnqueueService } from '@scani/queue';
 import { emitBulkEntityChanges, emitEntityChange } from '@scani/realtime';
 import {
@@ -497,7 +497,7 @@ export const holdingsRouter = router({
     .mutation(async ({ input, ctx }) => {
       const { dbUser } = await requireAuth(ctx);
       // Read before the delete: a hard delete cascades the records it is read from.
-      const fromDay = await rebuildFrom((range) => range.fromWholeHoldings([input.id]));
+      const fromDay = await rebuildFrom((range) => range.fromRemovedHoldings([input.id]));
 
       const result = await Container.get(DeleteHoldingUseCase).execute(input.id, dbUser.id, {
         baseCurrencyId: dbUser.baseCurrencyId || undefined,
@@ -530,6 +530,16 @@ export const holdingsRouter = router({
       const baseCurrencyId = dbUser.baseCurrencyId || undefined;
       // Which of them a delete hid (A5 #9): the toast offers Undo for those alone.
       const hidden = new Set<string>();
+      // All read before the first delete: each delete cascades records that
+      // another holding's start is read from.
+      const starts = new Map(
+        await Promise.all(
+          input.ids.map(
+            async (id) =>
+              [id, await rebuildFrom((range) => range.fromRemovedHoldings([id]))] as const
+          )
+        )
+      );
       const result = await executeBulkOperation(input.ids, async (id) => {
         const outcome = await useCase.execute(id, dbUser.id, { baseCurrencyId });
         if (outcome.wasHidden) hidden.add(id);
@@ -539,8 +549,10 @@ export const holdingsRouter = router({
       // PERFORMANCE: Emit single bulk event instead of looping
       if (result.deletedIds.length > 0) {
         emitBulkEntityChanges('holding', 'delete', result.deletedIds, dbUser.id);
-        // A full rebuild until the Neon falsifier proves a range for this edit (SC-1607).
-        void enqueuePortfolioRollup(dbUser.id);
+        // Only the holdings that went: an id that could not be read and was not
+        // deleted must not widen the rebuild.
+        const fromDay = result.deletedIds.map((id) => starts.get(id)).reduce(mergeFromDay);
+        void enqueuePortfolioRollup(dbUser.id, fromDay);
       }
 
       return { ...result, hiddenIds: input.ids.filter((id) => hidden.has(id)) };

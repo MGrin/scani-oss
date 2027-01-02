@@ -1,3 +1,9 @@
+import {
+  PORTFOLIO_HISTORY_BACKFILL,
+  type PortfolioHistoryBackfillJob,
+  windowStartDay,
+} from '@scani/jobs';
+
 // Safety pad on top of the gap-since-last-rollup, so a fresh
 // transaction whose date barely predates the last rollup row still
 // gets re-priced.
@@ -25,4 +31,33 @@ export function widenToEarliestWrite(
   if (Number.isNaN(written.getTime())) return snapshotWindow;
   const reach = Math.ceil((now.getTime() - written.getTime()) / DAY_MS) + LOOKBACK_SAFETY_PAD_DAYS;
   return Math.min(Math.max(snapshotWindow, reach), LOOKBACK_MAX_DAYS);
+}
+
+/**
+ * Whether a rebuild of this user, running or waiting, writes every day from
+ * `firstDay` with everything created by `createdAt` in it. A rebuild reads the
+ * holdings again for each chunk, so one that began before `createdAt` has
+ * already written its newest days without it. One with no progress has written
+ * none yet.
+ */
+export async function rebuildWillCover(
+  queue: {
+    getJobs(
+      types: Array<'active' | 'waiting' | 'delayed'>
+    ): Promise<Array<{ name: string; data: unknown }>>;
+  },
+  userId: string,
+  firstDay: string,
+  createdAt: Date,
+  now: Date
+): Promise<boolean> {
+  const jobs = await queue.getJobs(['active', 'waiting', 'delayed']);
+  return jobs.some((job) => {
+    if (job.name !== PORTFOLIO_HISTORY_BACKFILL.name) return false;
+    const data = job.data as PortfolioHistoryBackfillJob;
+    if (data.userId !== userId) return false;
+    const begun = data.rollupProgress ? new Date(data.rollupProgress.anchor) : null;
+    if (begun && begun <= createdAt) return false;
+    return windowStartDay(data, begun ?? now) <= firstDay;
+  });
 }

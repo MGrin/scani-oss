@@ -4,7 +4,7 @@ import * as schema from '@scani/db/schema';
 import { TRANSFER_REVIEW_CREATED_SOURCE, type TransferDestinationRef } from '@scani/shared';
 import { and, asc, desc, eq, gt, inArray, isNotNull, isNull, ne, type SQL, sql } from 'drizzle-orm';
 import { Service } from 'typedi';
-import { includedInTotalSql } from '../lib/holding-inclusion';
+import { holdingIsRolledUp, includedInTotalSql } from '../lib/holding-inclusion';
 import { effectiveScamProbability, notScamFor } from '../lib/scam-verdict';
 import { MANUAL_HOLDING_SOURCE } from '../services/holdings/balance-sync-sources';
 
@@ -106,22 +106,30 @@ export class HoldingRepository extends BaseRepository<Holding, NewHolding> {
     }
   }
 
-  // Cheap probe used by ingest-transactions to detect new holdings
-  // created after the last portfolio_value_daily snapshot. Uses a
-  // single SQL `LIMIT 1` instead of loading every holding into memory.
-  // Backed by `idx_holdings_user_created_at` (migration 0005).
-  async hasHoldingCreatedAfter(
+  /**
+   * The holdings created after `after` that the rollup stores rows for
+   * (`holdingIsRolledUp`, and no scam token). One it never stores would read as
+   * new for the rest of the day. Backed by `idx_holdings_user_created_at`.
+   */
+  async findRolledUpCreatedAfter(
     userId: string,
     after: Date,
     transaction?: DatabaseTransaction
-  ): Promise<boolean> {
-    const database = this.getDb(transaction);
-    const [row] = await database
-      .select({ id: schema.holdings.id })
+  ): Promise<Array<Pick<Holding, 'id' | 'createdAt'>>> {
+    const rows = await this.getDb(transaction)
+      .select({
+        id: schema.holdings.id,
+        createdAt: schema.holdings.createdAt,
+        isHidden: schema.holdings.isHidden,
+        hiddenBy: schema.holdings.hiddenBy,
+        isActive: schema.holdings.isActive,
+      })
       .from(schema.holdings)
-      .where(and(eq(schema.holdings.userId, userId), gt(schema.holdings.createdAt, after)))
-      .limit(1);
-    return Boolean(row);
+      .innerJoin(schema.tokens, eq(schema.holdings.tokenId, schema.tokens.id))
+      .where(
+        and(eq(schema.holdings.userId, userId), gt(schema.holdings.createdAt, after), notScamFor())
+      );
+    return rows.filter(holdingIsRolledUp).map(({ id, createdAt }) => ({ id, createdAt }));
   }
 
   async findByAccountAndToken(
