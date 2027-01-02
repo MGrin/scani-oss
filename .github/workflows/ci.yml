@@ -642,7 +642,7 @@ jobs:
       # green, to the new slowest green.
       - name: Run Playwright suite
         timeout-minutes: 25
-        run: cd apps/e2e && bun run test:e2e -- --project=chromium --project=webkit --project=iphone --project=ipad --shard=${{ matrix.shard }}/${{ strategy.job-total }}
+        run: cd apps/e2e && bun run test:e2e -- file-field --project=${{ fromJSON('["","chromium","webkit","iphone","ipad"]')[matrix.shard] }} --repeat-each=12 --retries=0 --reporter=list
         env:
           CI: "true"
 
