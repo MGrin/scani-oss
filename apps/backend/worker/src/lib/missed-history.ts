@@ -5,7 +5,12 @@ import { createComponentLogger } from '@scani/logging';
 import { captureException } from '@scani/logging/sentry';
 import { QueueClient } from '@scani/queue';
 import { Container } from 'typedi';
-import { enqueueHistoryRebuild, newestOf, withoutPastDays } from './after-ledger-rows';
+import {
+  enqueueHistoryRebuild,
+  type NewHolding,
+  newestOf,
+  withoutPastDays,
+} from './after-ledger-rows';
 import { rebuildWillCover, widenToEarliestWrite } from './rebuild-window';
 
 const logger = createComponentLogger('worker:missed-history');
@@ -70,25 +75,53 @@ async function requestForNewHoldings(
     userId,
     new Date(now.getTime() - NEW_HOLDING_DAYS * DAY_MS)
   );
-  const { firstDay, missing } = await withoutPastDays(userId, added, now);
-  if (missing.length === 0) return;
+  const { firstDay, lost } = await withoutOldestDays(userId, added, now);
+  const [oldest] = lost.map((h) => h.start).sort();
+  if (!oldest) return;
   // The rollup has stored every day of one with no older record: a balance sync
   // finds most new holdings that way.
-  const from = await Container.get(HistoryRebuildRangeService).fromWholeHoldings(
-    missing.map((h) => h.id)
-  );
-  if (from && from >= rollupStart) return;
+  if (oldest >= rollupStart) return;
   const queue = Container.get(QueueClient).get();
-  const oldest = from && from < firstDay ? from : firstDay;
-  if (await rebuildWillCover(queue, userId, oldest, newestOf(missing), now)) return;
+  const reach = oldest < firstDay ? oldest : firstDay;
+  if (await rebuildWillCover(queue, userId, reach, newestOf(lost), now)) return;
   // Full, as the one that was lost: its rows can also move older holdings. And
   // as far as the oldest record, which an import can have brought from before.
-  const lookbackDays = widenToEarliestWrite(PORTFOLIO_HISTORY_LOOKBACK_DAYS, from ?? null, now);
+  const lookbackDays = widenToEarliestWrite(PORTFOLIO_HISTORY_LOOKBACK_DAYS, oldest, now);
   await enqueueHistoryRebuild(userId, lookbackDays);
   logger.info(
-    { userId, holdings: missing.length },
+    { userId, holdings: lost.length },
     'New holding without its past days; history rebuild requested'
   );
+}
+
+/**
+ * The new holdings with no stored row by the first day of a full window, or by
+ * their own start where that is older. A sync asks for the full window only, and
+ * a rebuild stores its newest days first, so a row on the window's first day
+ * does not say that the days before it are there.
+ */
+async function withoutOldestDays(
+  userId: string,
+  added: readonly NewHolding[],
+  now: Date
+): Promise<{ firstDay: string; lost: Array<NewHolding & { start: string }> }> {
+  const daily = Container.get(PortfolioValueDailyRepository);
+  const range = Container.get(HistoryRebuildRangeService);
+  const { firstDay, missing } = await withoutPastDays(userId, added, now);
+  // No rebuild writes a day before the user's first record, so a holding said to
+  // start earlier would be asked for every night.
+  const firstRecord = (await daily.findEarliestRecordDay(userId)) ?? firstDay;
+  const lost: Array<NewHolding & { start: string }> = [];
+  for (const holding of added) {
+    const from = (await range.fromWholeHoldings([holding.id])) ?? firstDay;
+    const start = from > firstRecord ? from : firstRecord;
+    const absent =
+      missing.includes(holding) ||
+      (start < firstDay &&
+        (await daily.findHoldingIdsNotStoredBy(userId, [holding.id], start)).length > 0);
+    if (absent) lost.push({ ...holding, start });
+  }
+  return { firstDay, lost };
 }
 
 async function forUser(userId: string, request: () => Promise<void>): Promise<void> {
