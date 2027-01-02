@@ -15,6 +15,7 @@ import {
   backfillQueueOf,
   earliestFromDay,
   enqueueCoalescedBackfill,
+  enqueueContinuation,
   PORTFOLIO_HISTORY_BACKFILL,
   PORTFOLIO_HISTORY_CHUNK_DAYS,
   PORTFOLIO_HISTORY_LOOKBACK_DAYS,
@@ -64,15 +65,12 @@ export const MEMORY_DEFER_MAX = 6;
 // against the retained completed job that scheduled it — `removeOnComplete:
 // 100` keeps it around — and the chain would end with nothing reporting it.
 export function nextMemoryDeferRequestId(requestId: string): string | null {
+  // A second chain of the same user can carry a suffix of its own.
   const n = requestId.startsWith(MEMORY_DEFER_REQUEST_PREFIX)
-    ? Number(requestId.slice(MEMORY_DEFER_REQUEST_PREFIX.length))
+    ? Number(requestId.slice(MEMORY_DEFER_REQUEST_PREFIX.length).split('-')[0] || Number.NaN)
     : 0;
   if (!Number.isInteger(n) || n < 0 || n >= MEMORY_DEFER_MAX) return null;
   return `${MEMORY_DEFER_REQUEST_PREFIX}${n + 1}`;
-}
-
-interface EnqueueServiceLike {
-  add: (typeof BullMqEnqueueService)['prototype']['add'];
 }
 
 // The retry never lands on a running job (SC-1592) and keeps the earliest
@@ -84,12 +82,12 @@ type LockHeldRetryQueue = BackfillQueue;
 export async function scheduleMemoryDeferral(
   data: PortfolioHistoryBackfillJob,
   progress: PortfolioHistoryRollupProgress,
-  enqueueService: EnqueueServiceLike
+  queue: BackfillQueue
 ): Promise<boolean> {
   const requestId = nextMemoryDeferRequestId(data.requestId);
   if (requestId === null) return false;
-  await enqueueService.add(
-    PORTFOLIO_HISTORY_BACKFILL,
+  await enqueueContinuation(
+    queue,
     withFromDay(
       {
         userId: data.userId,
@@ -112,13 +110,13 @@ export async function handleMemoryStop(
   data: PortfolioHistoryBackfillJob,
   anchor: string,
   stop: RollupMemoryStop,
-  enqueueService: EnqueueServiceLike
+  queue: BackfillQueue
 ): Promise<{ deferredAtDayOffset: number }> {
   const progress: PortfolioHistoryRollupProgress = {
     anchor,
     nextDayOffset: stop.nextDayOffset,
   };
-  if (!(await scheduleMemoryDeferral(data, progress, enqueueService))) throw stop;
+  if (!(await scheduleMemoryDeferral(data, progress, queue))) throw stop;
   return { deferredAtDayOffset: stop.nextDayOffset };
 }
 
@@ -202,7 +200,7 @@ export async function boundToHistory<T extends { userId: string; lookbackDays: n
   }
 }
 
-function lockHeldRetryQueue(): LockHeldRetryQueue {
+function backfillQueue(): LockHeldRetryQueue {
   return backfillQueueOf(Container.get(BullMqEnqueueService), Container.get(QueueClient).get());
 }
 
@@ -451,7 +449,7 @@ export class PortfolioHistoryBackfillProcessor extends UserJobProcessor<
     try {
       await scheduleLockHeldRetry(
         data.userId,
-        lockHeldRetryQueue(),
+        backfillQueue(),
         data.lookbackDays,
         data.lockHeldDelayMs,
         data.fromDay
@@ -613,7 +611,7 @@ export class PortfolioHistoryBackfillProcessor extends UserJobProcessor<
       });
     } catch (error) {
       if (error instanceof RollupLockHeld) {
-        ({ deferredAtDayOffset } = await handleRollupLockHeld(data, error, lockHeldRetryQueue()));
+        ({ deferredAtDayOffset } = await handleRollupLockHeld(data, error, backfillQueue()));
         logger.info(
           { jobId: ctx.job.id, userId: data.userId, deferredAtDayOffset, reason: error.message },
           'History rollup waiting behind the lock holder — rebuild queued'
@@ -629,7 +627,7 @@ export class PortfolioHistoryBackfillProcessor extends UserJobProcessor<
           data,
           start.anchor,
           error,
-          Container.get(BullMqEnqueueService)
+          backfillQueue()
         ));
         logger.warn(
           {

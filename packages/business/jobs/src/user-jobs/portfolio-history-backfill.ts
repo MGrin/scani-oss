@@ -162,7 +162,7 @@ const PENDING_STATES = new Set(['waiting', 'delayed', 'prioritized', 'waiting-ch
  * neither request's oldest days are dropped (SC-1323, SC-1607). False when the
  * job cannot take the request, which then needs a job of its own: one stopped
  * part-way resumes behind the days it has already walked and would never read
- * the change on them, and one that started meanwhile has read its window.
+ * the change on them, and one that started or ended meanwhile has read its window.
  */
 async function joinPending(
   queue: BackfillQueue,
@@ -182,7 +182,7 @@ async function joinPending(
     jobId,
     withFromDay({ ...rest, lookbackDays: merged.lookbackDays }, merged.fromDay)
   );
-  return (await queue.getJobState(jobId)) !== 'active';
+  return PENDING_STATES.has(await queue.getJobState(jobId));
 }
 
 /**
@@ -214,6 +214,66 @@ export async function enqueueCoalescedBackfill(
   }
   requestId ??= `${base}-${Date.now()}`;
   await queue.add(PORTFOLIO_HISTORY_BACKFILL, payloadFor(requestId), opts);
+}
+
+/**
+ * Moves the waiting rest of a stopped rebuild so that it also covers the rest
+ * of another: from the newest day either has left to the oldest either reaches.
+ * Days both have walked are left alone, as the later of the two read the data
+ * last. False when the offsets count from different days, or when it started or
+ * ended meanwhile: a rest that finds the user's lock held ends at once.
+ */
+async function joinContinuation(
+  queue: BackfillQueue,
+  jobId: string,
+  joining: PortfolioHistoryBackfillJob
+): Promise<boolean> {
+  const pending = await queue.getJobData?.(jobId);
+  const [waits, stopped] = [pending?.rollupProgress, joining.rollupProgress];
+  if (!queue.updateJobData || !pending || !waits || !stopped) return false;
+  if (utcDay(new Date(waits.anchor)) !== utcDay(new Date(stopped.anchor))) return false;
+  const merged = mergeWindows(pending, joining, new Date(stopped.anchor));
+  const { fromDay: _replaced, ...rest } = pending;
+  const later = Date.parse(stopped.anchor) > Date.parse(waits.anchor) ? stopped : waits;
+  await queue.updateJobData(
+    jobId,
+    withFromDay(
+      {
+        ...rest,
+        // None named means every token.
+        tokenIds:
+          pending.tokenIds.length === 0 || joining.tokenIds.length === 0
+            ? []
+            : [...new Set([...pending.tokenIds, ...joining.tokenIds])],
+        lookbackDays: merged.lookbackDays,
+        rollupProgress: {
+          anchor: later.anchor,
+          nextDayOffset: Math.min(waits.nextDayOffset, stopped.nextDayOffset),
+        },
+      },
+      merged.fromDay
+    )
+  );
+  return PENDING_STATES.has(await queue.getJobState(jobId));
+}
+
+/**
+ * Enqueue the rest of a rebuild that stopped part-way. Two rebuilds of one user
+ * can stop before either goes on, and the add of the second onto the waiting
+ * first would be dropped. So they are joined, or the second gets an id of its own.
+ */
+export async function enqueueContinuation(
+  queue: BackfillQueue,
+  payload: PortfolioHistoryBackfillJob,
+  opts?: { delay?: number }
+): Promise<void> {
+  const jobId = PORTFOLIO_HISTORY_BACKFILL.computeJobId(payload);
+  const state = await queue.getJobState(jobId);
+  const waits = PENDING_STATES.has(state);
+  if (waits && (await joinContinuation(queue, jobId, payload))) return;
+  const requestId =
+    waits || state === 'active' ? `${payload.requestId}-${Date.now()}` : payload.requestId;
+  await queue.add(PORTFOLIO_HISTORY_BACKFILL, { ...payload, requestId }, opts);
 }
 
 const portfolioHistoryBackfillSchema: z.ZodType<PortfolioHistoryBackfillJob> = z.object({
