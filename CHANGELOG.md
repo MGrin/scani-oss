@@ -19,6 +19,14 @@ version heading stays there permanently, above every future release. This
 comment is deliberately in that position; explanatory prose should not be.
 -->
 
+## [0.59.2](https://github.com/MGrin/scani-oss/compare/v0.59.1...v0.59.2) (2027-01-02)
+
+
+### Bug Fixes
+
+* **history:** look for a new holding's days by its own oldest record ([25e9dc4](https://github.com/MGrin/scani-oss/commit/25e9dc479efe1a9bb7399e8ef715233ef15432e9))
+* **returns:** the worker no longer computes returns while history is rebuilt ([18f65e8](https://github.com/MGrin/scani-oss/commit/18f65e8d0cd8d7bcd2a01ffeed7a662e76783d1a))
+
 ## [0.59.1](https://github.com/MGrin/scani-oss/compare/v0.59.0...v0.59.1) (2027-01-02)
 
 
