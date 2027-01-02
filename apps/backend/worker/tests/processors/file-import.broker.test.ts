@@ -420,6 +420,29 @@ describe('FileImportProcessor: a broker export', () => {
     const { warnings } = await upload(owner, `${header}\n${withdrawal}\n`);
     expect(await balancesOf(owner.accountId)).toEqual({ GBP: '960' });
     expect(warnings).toEqual([expect.stringMatching(/may be counted twice/)]);
+
+    // Either file again, in other bytes: both events are there already.
+    const ledger = await ledgerOf(owner.userId);
+    for (const [i, again] of [deposit, deposit, withdrawal, deposit].entries()) {
+      await upload(owner, `${header}\n${again}\n${'\n'.repeat(i + 1)}`);
+      expect(await balancesOf(owner.accountId)).toEqual({ GBP: '960' });
+    }
+    expect(await ledgerOf(owner.userId)).toEqual(ledger);
+  });
+
+  test('an equal charge does not make two events under one ID the same', async () => {
+    const owner = await seed('EUR');
+    const card = { type: 'CARD_TRANSACTION', fee: '-1.00', transaction_id: 'twice' };
+    const first = await tradeRepublic(owner.isin, [DEPOSIT, { ...card, amount: '-10.00' }]);
+    await upload(owner, first, PLAIN);
+    expect(await balancesOf(owner.accountId)).toEqual({ EUR: '989' });
+
+    const second = await tradeRepublic(owner.isin, [
+      { ...card, amount: '-40.00', datetime: '2026-05-06T09:00:00Z', date: '2026-05-06' },
+    ]);
+    const { warnings } = await upload(owner, second);
+    expect(await balancesOf(owner.accountId)).toEqual({ EUR: '948' });
+    expect(warnings).toContainEqual(expect.stringMatching(/^2 entries .* may be counted twice/));
   });
 
   describe('where the old reading had been told where the money went', () => {
