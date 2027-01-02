@@ -137,6 +137,11 @@ The chart UI reads `coverageQuality` and renders accordingly: a
 
 - **Scheduled.** The `portfolio-value-rollup` job runs nightly, as a
   step of the nightly group. See the [Job catalogue](/reference/jobs/).
+- **After the nightly rollup.** It rewrites the last 30 days. Where older
+  days are still missing or out of date, it also queues a
+  `portfolio-history-backfill` for that user: for a holding added in the last
+  7 days whose first rebuild did not finish, and for prices of old days that
+  were stored after those days were computed.
 - **On import.** A user-initiated import triggers a
   `portfolio-history-backfill` user job for that user, scoped to the
   affected date range.

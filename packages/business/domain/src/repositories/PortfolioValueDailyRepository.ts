@@ -920,6 +920,75 @@ export class PortfolioValueDailyRepository {
     return holdingIds.filter((id) => !ids.has(id));
   }
 
+  /**
+   * Users with a stored day before `before` that was computed before the price
+   * now in force on it was written, `writtenSince` or later: the earliest such
+   * day, and when the newest of those prices came. A price holds until the
+   * pair's next one, so it is matched to every day up to that.
+   *
+   * The day of that next one moves too where the holding has a row earlier on
+   * it, which takes its cost from the price before. A price of the user's base
+   * currency moves the user's own days. A day on which the holding was absent
+   * does not move, nor one on which it was worth nothing at a known price,
+   * unless it has a row that day: a sale of all of it still has a gain.
+   */
+  async findComputedBeforePrices(
+    opts: { writtenSince: Date; before: string },
+    transaction?: DatabaseTransaction
+  ): Promise<Array<{ userId: string; fromDay: string; writtenAt: Date }>> {
+    const rows = (await this.getDb(transaction).execute(sql`
+      WITH written AS (
+        SELECT p.token_id, p.created_at,
+               (p."timestamp" AT TIME ZONE 'UTC')::date AS day,
+               next.at AS next_at, (next.at AT TIME ZONE 'UTC')::date AS next_day
+          FROM token_prices p
+          LEFT JOIN LATERAL (
+            SELECT min(n."timestamp") AS at FROM token_prices n
+             WHERE n.token_id = p.token_id AND n.base_token_id = p.base_token_id
+               AND n."timestamp" > p."timestamp"
+          ) next ON true
+         WHERE p.created_at >= ${opts.writtenSince.toISOString()}::timestamptz
+           AND p."timestamp" < ${opts.before}::date::timestamp AT TIME ZONE 'UTC'
+      ), moved AS (
+        SELECT d.user_id, d.snapshot_date, w.created_at
+          FROM written w
+          JOIN holdings h ON h.token_id = w.token_id
+          JOIN portfolio_value_daily d
+            ON d.user_id = h.user_id AND d.scope_kind = 'holding' AND d.scope_id = h.id
+         WHERE d.snapshot_date >= w.day AND d.snapshot_date < ${opts.before}::date
+           AND (w.next_day IS NULL OR d.snapshot_date < w.next_day
+                OR (d.snapshot_date = w.next_day AND EXISTS (
+                  SELECT 1 FROM holding_transactions t
+                   WHERE t.holding_id = h.id AND t.occurred_at < w.next_at
+                     AND t.occurred_at >= w.next_day::timestamp AT TIME ZONE 'UTC'
+                )))
+           AND d.computed_at < w.created_at
+           AND d.holdings_total > 0
+           AND (d.holdings_with_known_value = 0 OR d.total_value::numeric <> 0 OR EXISTS (
+                  SELECT 1 FROM holding_transactions t
+                   WHERE t.holding_id = h.id
+                     AND t.occurred_at >= d.snapshot_date::timestamp AT TIME ZONE 'UTC'
+                     AND t.occurred_at < (d.snapshot_date + 1)::timestamp AT TIME ZONE 'UTC'
+                ))
+        UNION ALL
+        SELECT d.user_id, d.snapshot_date, w.created_at
+          FROM written w
+          JOIN users u ON u.base_currency_id = w.token_id
+          JOIN portfolio_value_daily d
+            ON d.user_id = u.id AND d.scope_kind = 'user' AND d.scope_id = u.id
+           AND d.base_currency_id = w.token_id
+         WHERE d.snapshot_date >= w.day AND d.snapshot_date < ${opts.before}::date
+           AND (w.next_day IS NULL OR d.snapshot_date < w.next_day)
+           AND d.computed_at < w.created_at
+           AND d.holdings_total > 0
+      )
+      SELECT user_id AS "userId", min(snapshot_date)::text AS "fromDay",
+             max(created_at) AS "writtenAt"
+        FROM moved GROUP BY user_id ORDER BY user_id
+    `)) as unknown as Array<{ userId: string; fromDay: string; writtenAt: Date | string }>;
+    return rows.map((row) => ({ ...row, writtenAt: new Date(row.writtenAt) }));
+  }
+
   /** The UTC day of the user's earliest ledger row or balance reading; null when they have neither. */
   async findEarliestRecordDay(
     userId: string,

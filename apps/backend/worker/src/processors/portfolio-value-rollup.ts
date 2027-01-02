@@ -4,8 +4,11 @@ import { createComponentLogger } from '@scani/logging';
 import { ScheduledJobProcessor } from '@scani/queue';
 import { emitEntityChange } from '@scani/realtime';
 import { Container, Service } from 'typedi';
+import { requestMissedHistory } from '../lib/missed-history';
 
 const logger = createComponentLogger('processor:portfolio-value-rollup');
+
+const ROLLUP_DAYS = 30;
 
 @Service()
 export class PortfolioValueRollupProcessor extends ScheduledJobProcessor {
@@ -16,7 +19,7 @@ export class PortfolioValueRollupProcessor extends ScheduledJobProcessor {
     logger.info('🕐 Starting portfolio value rollup');
     try {
       const useCase = Container.get(RollupPortfolioValueDailyUseCase);
-      const summary = await useCase.execute({ lookbackDays: 30 });
+      const summary = await useCase.execute({ lookbackDays: ROLLUP_DAYS });
       logger.info(
         {
           usersProcessed: summary.usersProcessed,
@@ -45,6 +48,12 @@ export class PortfolioValueRollupProcessor extends ScheduledJobProcessor {
           { errors: summary.errors.slice(0, 10) },
           'Some users failed to roll up (showing first 10)'
         );
+      }
+      // The rollup is stored by now, and a retry of it would only repeat it.
+      try {
+        await requestMissedHistory(ROLLUP_DAYS);
+      } catch (error) {
+        logger.error({ error }, 'Could not look for missed history; the next night looks again');
       }
     } catch (error) {
       logger.error(
