@@ -23,6 +23,8 @@ import { HoldingCacheWriter } from '../feeds/HoldingCacheWriter';
 export interface SupersessionOutcome {
   readonly removedEditRowIds: readonly string[];
   readonly keptForReview: readonly string[];
+  /** The earliest removed edit of each holding that lost one. */
+  readonly removedFrom: ReadonlyMap<string, Date>;
 }
 
 /**
@@ -53,7 +55,8 @@ export class ManualEditSupersessionService {
     transaction?: DatabaseTransaction
   ): Promise<SupersessionOutcome> {
     const executor = transaction ?? db;
-    if (holdingIds.length === 0) return { removedEditRowIds: [], keptForReview: [] };
+    if (holdingIds.length === 0)
+      return { removedEditRowIds: [], keptForReview: [], removedFrom: new Map() };
 
     const rows = await executor
       .select()
@@ -82,9 +85,15 @@ export class ManualEditSupersessionService {
       }
     }
 
+    const gone = new Set(removed);
+    const removedFrom = new Map<string, Date>();
+    for (const row of rows) {
+      if (!gone.has(row.id)) continue;
+      const known = removedFrom.get(row.holdingId);
+      if (!known || row.occurredAt < known) removedFrom.set(row.holdingId, row.occurredAt);
+    }
     if (removed.length > 0) {
-      const gone = new Set(removed);
-      const touched = [...new Set(rows.filter((r) => gone.has(r.id)).map((r) => r.holdingId))];
+      const touched = [...removedFrom.keys()];
       // A delete is an evidence write (A5 D-18): a holding with no anchor after
       // the edit kept counting it until its next write (SC-1666).
       const removeAndRefresh = async (tx: DatabaseTransaction) => {
@@ -108,7 +117,7 @@ export class ManualEditSupersessionService {
         'Hand-entered balance edits checked against imported rows'
       );
     }
-    return { removedEditRowIds: removed, keptForReview: kept };
+    return { removedEditRowIds: removed, keptForReview: kept, removedFrom };
   }
 }
 

@@ -413,6 +413,31 @@ describe('TransactionImportCoordinator — a wallet import reads its own account
 // not importing at all. The two used to be separate lists; now the
 // non-EVM branch reads the map's own values, and this asserts the
 // pairing so a chain added to one side cannot ship without the other.
+describe('TransactionImportCoordinator — the day it names for a retry', () => {
+  const AT = new Date('2026-03-01T00:00:00Z');
+  const done = { transactions: 1 };
+  const storing = () =>
+    Object.assign(new TransactionImportCoordinator(), {
+      fetch: async () => ({}),
+      write: async () => ({ earliestChangedAt: AT }),
+      finish: async () => done,
+    }) as unknown as TransactionImportCoordinator;
+
+  test('is heard once the rows are stored', async () => {
+    const heard: Date[] = [];
+    await storing().execute(INPUT, async (at) => void heard.push(at));
+    expect(heard).toEqual([AT]);
+  });
+
+  test('does not fail the import when it cannot be kept', async () => {
+    const out = await storing().execute(INPUT, async () => {
+      throw new Error('queue unreachable');
+    });
+    expect(out as unknown).toBe(done);
+    expect(coverage.retractions).toEqual([]);
+  });
+});
+
 describe('resolveInstitutionCode', () => {
   test('every source a chain id can resolve to is dispatchable', () => {
     for (const source of NON_EVM_WALLET_SOURCES) {

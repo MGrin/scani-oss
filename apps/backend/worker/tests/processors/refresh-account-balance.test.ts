@@ -193,7 +193,10 @@ describe('an upstream timeout on an app-open refresh (SC-1779)', () => {
  * and the bills those rows pay are matched.
  */
 describe('a refresh whose ledger read wrote rows', () => {
-  function refreshWriting(ledger: { transactions: number } | null) {
+  function refreshWriting(
+    ledger: { transactions: number } | null,
+    historyMovedFrom: string | null = null
+  ) {
     const queued: string[] = [];
     const reconciled: string[] = [];
     Container.set(PostgresResourceLock, {
@@ -203,6 +206,7 @@ describe('a refresh whose ledger read wrote rows', () => {
       execute: async () => ({
         accountId: 'acct-1',
         source: 'exchange',
+        historyMovedFrom,
         ledger: ledger && {
           ...ledger,
           source: 'airwallex-api',
@@ -244,6 +248,14 @@ describe('a refresh whose ledger read wrote rows', () => {
     await run();
     expect(queued).toEqual(['portfolio-history-backfill']);
     expect(reconciled).toEqual(['user-1']);
+  });
+
+  test('no ledger read, but a first balance that moves earlier days: the rebuild is queued', async () => {
+    const from = new Date(Date.now() - 40 * 86_400_000).toISOString();
+    const { run, queued, reconciled } = refreshWriting(null, from);
+    await run();
+    expect(queued).toEqual(['portfolio-history-backfill']);
+    expect(reconciled).toEqual([]);
   });
 
   test('control: no ledger read, nothing follows', async () => {

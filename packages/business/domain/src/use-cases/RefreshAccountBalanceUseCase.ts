@@ -78,6 +78,8 @@ export interface RefreshAccountBalanceResult {
    * ledger, one still on the nightly run, or a read that failed.
    */
   ledger: TransactionImportResult | null;
+  /** The earliest day the balances moved, when it is before the day they were read for. */
+  historyMovedFrom: string | null;
   durationMs: number;
 }
 
@@ -247,6 +249,7 @@ export class RefreshAccountBalanceUseCase {
         // spends the shared rate-limit window to learn the same thing twice.
         exitedSymbols: [],
         ledger: null,
+        historyMovedFrom: null,
         durationMs: Date.now() - start,
       };
     }
@@ -430,6 +433,7 @@ export class RefreshAccountBalanceUseCase {
       missingSymbols,
       exitedSymbols,
       ledger,
+      historyMovedFrom: result.historyMovedFrom?.toISOString() ?? null,
       durationMs,
     };
   }
@@ -569,6 +573,7 @@ export class RefreshAccountBalanceUseCase {
       missingSymbols: [],
       exitedSymbols: [],
       ledger: null,
+      historyMovedFrom: null,
       durationMs: Date.now() - start,
     };
   }

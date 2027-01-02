@@ -227,6 +227,31 @@ describe('the rebuild after an import reaches the oldest row it wrote', () => {
     expect(added[0]?.requestId).toBe('tx-import');
   });
 
+  test('a retry that finds its rows stored rebuilds from the day the first attempt wrote', async () => {
+    const earliest = new Date(Date.now() - 200 * 86_400_000);
+    const { processor, added } = processorEnqueuing(null);
+    const stored = { ...JOB };
+    const ctx = makeCtx();
+    ctx.job.updateData = async (data: object) => {
+      Object.assign(stored, data);
+    };
+    const { execute } = Container.get(TransactionImportCoordinator);
+    Container.set(TransactionImportCoordinator, {
+      execute: async (_input: unknown, onWritten: (at: Date) => Promise<void>) => {
+        await onWritten(earliest);
+        throw new Error('stopped after the write');
+      },
+    } as unknown as TransactionImportCoordinator);
+    await expect(processor.run(JOB, ctx)).rejects.toThrow('stopped after the write');
+    expect(added).toEqual([]);
+
+    Container.set(TransactionImportCoordinator, {
+      execute,
+    } as unknown as TransactionImportCoordinator);
+    await processor.run(stored, ctx);
+    expect(added[0]?.lookbackDays).toBeGreaterThanOrEqual(200);
+  });
+
   test('a trigger while a rebuild runs queues one follow-up, not a new job every five minutes (SC-1725)', async () => {
     const { processor, added } = processorEnqueuing(new Date().toISOString(), {
       'tx-import': { state: 'active' },

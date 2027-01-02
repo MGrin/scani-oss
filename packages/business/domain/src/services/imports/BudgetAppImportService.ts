@@ -23,6 +23,7 @@ import { HoldingCacheWriter } from '../feeds/HoldingCacheWriter';
 import { budgetAppBatch } from '../feeds/imports/budget-app-batch';
 import { inputSourceClass } from '../foundation/legacy-ledger-kinds';
 import { type BudgetApp, budgetAppSource, planFeedInputs } from '../foundation/plan-feed-inputs';
+import { HistoryRebuildRangeService } from '../holdings/HistoryRebuildRangeService';
 
 export type BudgetAppAccountTarget =
   | { kind: 'new'; typeCode: string }
@@ -150,6 +151,7 @@ export class BudgetAppImportService {
   private readonly holdings = Container.get(HoldingRepository);
   private readonly coverage = Container.get(HoldingCoverageRepository);
   private readonly cacheWriter = Container.get(HoldingCacheWriter);
+  private readonly rebuildRange = Container.get(HistoryRebuildRangeService);
   private readonly categoryAssigner = Container.get(ImportedCategoryAssigner);
 
   async importRegister(
@@ -355,6 +357,13 @@ export class BudgetAppImportService {
         );
     }
     if (holdingIds.length > 0) await this.cacheWriter.refresh(userId, holdingIds, tx);
+    const removedFrom = new Map<string, Date>();
+    for (const { holdingId, occurredAt } of rows) {
+      const known = removedFrom.get(holdingId);
+      if (!known || occurredAt < known) removedFrom.set(holdingId, occurredAt);
+    }
+    // Before an account it leaves empty is deleted with its holdings.
+    const earliestChangedAt = await this.rebuildRange.fromFeedRows(removedFrom, [], tx);
 
     let accountsRemoved = 0;
     let accountsKept = 0;
@@ -374,10 +383,6 @@ export class BudgetAppImportService {
       .update(schema.budgetAppImports)
       .set({ undoneAt: new Date() })
       .where(eq(schema.budgetAppImports.id, importId));
-    const earliestChangedAt = rows.reduce<Date | null>(
-      (a, r) => (!a || r.occurredAt < a ? r.occurredAt : a),
-      null
-    );
     return {
       rowsRemoved: ids.length,
       accountsRemoved,
