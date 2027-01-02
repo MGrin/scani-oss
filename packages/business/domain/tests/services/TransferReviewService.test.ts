@@ -33,6 +33,7 @@ import { HoldingCacheWriter } from '../../src/services/feeds/HoldingCacheWriter'
 import { FoundationClassificationService } from '../../src/services/foundation/FoundationClassificationService';
 import { BalanceGapService } from '../../src/services/holdings/BalanceGapService';
 import { HOLDING_OPEN_OBSERVATION_SOURCE } from '../../src/services/holdings/HoldingService';
+import { BalanceAtTimeService } from '../../src/services/pricing/BalanceAtTimeService';
 import {
   MalformedCursorError,
   TransferReviewService,
@@ -2696,6 +2697,57 @@ describe('TransferReviewService — reopening an answer that had to create its d
     expect(await new BalanceGapService().undo(f.userId, observationId)).toBe(true);
     await answerInto(f, outId);
     expect(await balanceIn(f)).toEqual(['1250']);
+  });
+
+  const chartAt = async (holdingId: string, at: Date) =>
+    (
+      await Container.get(BalanceAtTimeService).getBalance(holdingId, at, undefined)
+    ).balance?.toString();
+
+  /** An instant no balance written before or after it shares. */
+  async function between() {
+    await Bun.sleep(5);
+    const at = new Date();
+    await Bun.sleep(5);
+    return at;
+  }
+
+  test('the chart of a holding that was there shows no money of an answer taken back', async () => {
+    const f = fixture!;
+    const { holdingId } = await answerIntoEmptyAccount(f, {
+      quantity: '200',
+      externalId: 'past-1',
+    });
+    const second = await answerAnother(f, '30', 'past-2');
+    const answered = await between();
+    expect(await chartAt(holdingId, answered)).toBe('230');
+
+    expect(await service().reopen(f.userId, second)).toBe(true);
+    const undone = await between();
+    expect(await chartAt(holdingId, answered)).toBe('200');
+    expect(await chartAt(holdingId, undone)).toBe('200');
+    expect(await balanceIn(f)).toEqual(['200']);
+
+    await answerInto(f, second);
+    expect(await chartAt(holdingId, await between())).toBe('230');
+    expect(await balanceIn(f)).toEqual(['230']);
+  });
+
+  test('a balance typed after an answer stays on the chart when the answer is taken back', async () => {
+    const f = fixture!;
+    const { holdingId } = await answerIntoEmptyAccount(f, {
+      quantity: '200',
+      externalId: 'kept-1',
+    });
+    const second = await answerAnother(f, '30', 'kept-2');
+    const answered = await between();
+    await typed(holdingId, '900');
+    const stated = await between();
+
+    expect(await service().reopen(f.userId, second)).toBe(true);
+    expect(await chartAt(holdingId, answered)).toBe('200');
+    expect(await chartAt(holdingId, stated)).toBe('900');
+    expect(await balanceIn(f)).toEqual(['870']);
   });
 
   /** 50 declared into the holding from another one, and taken back. */
