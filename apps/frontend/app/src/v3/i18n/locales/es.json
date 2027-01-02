@@ -1622,6 +1622,8 @@
         "format": "Formato",
         "holdingsTitle": "Posiciones afectadas",
         "importAnother": "Importar otro archivo",
+        "newTransactions": "Transacciones nuevas",
+        "allHereAlready": "Todas las transacciones de este archivo ya estaban aquí, así que no se ha añadido ninguna.",
         "newHoldings": "Posiciones nuevas",
         "nothingBody": "El archivo se ha analizado, pero no traía ninguna transacción, ningún saldo ni ninguna posición que pudiéramos usar. Comprueba que sea la exportación que querías subir.",
         "row": {

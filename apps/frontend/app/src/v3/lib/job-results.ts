@@ -352,7 +352,10 @@ export interface FileImportView {
   needsColumnMapping: FileImportColumnPrompt | null;
   format: string;
   accountId: string;
+  /** The transactions the file held, those already here included. */
   transactionCount: number;
+  /** How many of them the import added. `null` from a run that did not count them. */
+  newTransactionCount: number | null;
   observationCount: number;
   newHoldingCount: number;
   holdings: FileImportHolding[];
@@ -394,6 +397,8 @@ export function readFileImport(result: unknown): FileImportView | null {
     format: typeof record.format === 'string' ? record.format : '',
     accountId: record.accountId,
     transactionCount: record.transactionCount,
+    newTransactionCount:
+      typeof record.newTransactionCount === 'number' ? record.newTransactionCount : null,
     observationCount: asFiniteNumber(record.observationCount),
     newHoldingCount: created.size,
     holdings: record.holdingsTouched.map((entry) => {

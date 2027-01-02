@@ -15,8 +15,9 @@ import { exportMoneyInBase } from '../../lib/export-money';
 import { directionLabel } from '../../lib/money';
 import {
   asPaymentIntervalUnit,
-  formatPaymentInterval,
+  formatPaymentSchedule,
   type HistoryEstimate,
+  isOneOff,
   monthlyEquivalent,
 } from '../../lib/paymentTotals';
 import { PAYMENT_SHEET, V3_ROUTES } from '../../lib/routes';
@@ -246,7 +247,7 @@ export function RecurringList({
       return {
         leading: <PayeeMark name={vendorName(payment)} />,
         label: vendorName(payment),
-        sublabel: `${formatPaymentInterval(t, payment.intervalUnit, payment.intervalCount)} · ${directionLabel(payment.direction, t)}${payment.status === 'active' ? '' : ` · ${payment.status}`}`,
+        sublabel: `${formatPaymentSchedule(t, payment)} · ${directionLabel(payment.direction, t)}${payment.status === 'active' ? '' : ` · ${payment.status}`}`,
         value: (
           <Numeric
             value={estimate?.amount ?? payment.expectedAmount}
@@ -287,7 +288,7 @@ export function RecurringList({
         key: 'cadence',
         headerKey: 'ui.dataView.payments.col.cadence',
         width: 'w-40',
-        render: (payment) => formatPaymentInterval(t, payment.intervalUnit, payment.intervalCount),
+        render: (payment) => formatPaymentSchedule(t, payment),
       },
       {
         key: 'status',
@@ -391,14 +392,45 @@ export function RecurringList({
         // opened from a row showing a figure must not say "Varies".
         const estimate = payment.expectedAmount === null ? historyEstimates.get(payment.id) : null;
         const amount = payment.expectedAmount ?? estimate?.amount ?? null;
+        const oneOff = isOneOff(payment);
         const monthly = amount ? monthlyEquivalent(amount, unit, payment.intervalCount) : null;
+        const scheduleFacts = [
+          // The subtitle already says it is a one-off, and its one date is above.
+          ...(oneOff
+            ? []
+            : [
+                {
+                  label: t('v3.money.peek.repeats'),
+                  value: formatPaymentSchedule(t, payment),
+                },
+                {
+                  label: t('v3.money.peek.anchorDate'),
+                  value: formatDate(payment.anchorDate),
+                },
+                {
+                  label: t('v3.money.peek.ends'),
+                  value: payment.endDate ? formatDate(payment.endDate) : t('v3.money.peek.never'),
+                },
+              ]),
+          // Only while paused, and only when there is a real date to
+          // show — it is the boundary the Resume action acts on, so
+          // the reader can see the window before committing to it.
+          ...(payment.status === 'paused' && payment.pausedAt
+            ? [
+                {
+                  label: t('v3.money.peek.pausedSince'),
+                  value: formatDate(payment.pausedAt.slice(0, 10)),
+                },
+              ]
+            : []),
+        ];
 
         return {
           title: vendorName(payment),
           // Both halves are keys now: the cadence came out of v2 with SC-320,
           // and the frame joining it to the direction has been one since SC-235.
           subtitle: t('v3.money.peek.cadenceAndDirection', {
-            cadence: formatPaymentInterval(t, payment.intervalUnit, payment.intervalCount),
+            cadence: formatPaymentSchedule(t, payment),
             direction: directionLabel(payment.direction, t),
           }),
           // Words rather than `<Numeric>`'s placeholder when there is no
@@ -464,23 +496,28 @@ export function RecurringList({
               // translation, and giving it one means a status map — SC-235.
               value: <span className="capitalize">{payment.status}</span>,
             },
-            {
-              label: t('v3.money.peek.monthlyEquivalent'),
-              // Annualised then divided by 12 — never a period amount scaled
-              // up, or a fortnightly bill reads as 24 payments a year.
-              //
-              // "Varies" only where the amount actually varies. A fixed payment
-              // with no amount used to read "Varies" here directly beside
-              // "Amount is: Fixed", which is the record contradicting itself
-              // rather than admitting the figure is missing (SC-67).
-              value: monthly ? (
-                <Numeric value={monthly.toString()} currency={symbol} />
-              ) : payment.kind === 'variable' ? (
-                t('v3.money.peek.varies')
-              ) : (
-                t('v3.money.peek.notSet')
-              ),
-            },
+            // A one-off has no monthly equivalent: it is paid once.
+            ...(oneOff
+              ? []
+              : [
+                  {
+                    label: t('v3.money.peek.monthlyEquivalent'),
+                    // Annualised then divided by 12 — never a period amount scaled
+                    // up, or a fortnightly bill reads as 24 payments a year.
+                    //
+                    // "Varies" only where the amount actually varies. A fixed payment
+                    // with no amount used to read "Varies" here directly beside
+                    // "Amount is: Fixed", which is the record contradicting itself
+                    // rather than admitting the figure is missing (SC-67).
+                    value: monthly ? (
+                      <Numeric value={monthly.toString()} currency={symbol} />
+                    ) : payment.kind === 'variable' ? (
+                      t('v3.money.peek.varies')
+                    ) : (
+                      t('v3.money.peek.notSet')
+                    ),
+                  },
+                ]),
             // "Amount is", not "Amount" — the figure above the facts is the
             // amount, and a second row headed the same thing reads as a
             // contradiction rather than as the fixed/variable distinction.
@@ -489,34 +526,15 @@ export function RecurringList({
               value:
                 payment.kind === 'variable' ? t('v3.money.peek.varies') : t('v3.money.peek.fixed'),
             },
-            { label: t('v3.money.peek.started'), value: formatDate(payment.anchorDate) },
+            {
+              label: oneOff ? t('v3.money.peek.due') : t('v3.money.peek.started'),
+              value: formatDate(payment.anchorDate),
+            },
           ],
           sections: [
-            {
-              title: t('v3.money.peek.schedule'),
-              facts: [
-                {
-                  label: t('v3.money.peek.repeats'),
-                  value: formatPaymentInterval(t, payment.intervalUnit, payment.intervalCount),
-                },
-                { label: t('v3.money.peek.anchorDate'), value: formatDate(payment.anchorDate) },
-                {
-                  label: t('v3.money.peek.ends'),
-                  value: payment.endDate ? formatDate(payment.endDate) : t('v3.money.peek.never'),
-                },
-                // Only while paused, and only when there is a real date to
-                // show — it is the boundary the Resume action acts on, so
-                // the reader can see the window before committing to it.
-                ...(payment.status === 'paused' && payment.pausedAt
-                  ? [
-                      {
-                        label: t('v3.money.peek.pausedSince'),
-                        value: formatDate(payment.pausedAt.slice(0, 10)),
-                      },
-                    ]
-                  : []),
-              ],
-            },
+            ...(scheduleFacts.length > 0
+              ? [{ title: t('v3.money.peek.schedule'), facts: scheduleFacts }]
+              : []),
             ...(payment.notes
               ? [
                   {

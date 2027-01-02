@@ -524,6 +524,8 @@ describe('FileImportProcessor', () => {
       format: 'csv',
       accountId: fixture.accountId,
       transactionCount: 8,
+      // Two of the eight share one key and were merged.
+      newTransactionCount: 7,
       observationCount: 1,
       holdingsCreated: [made.id],
       holdingsTouched: [
@@ -775,11 +777,13 @@ describe('FileImportProcessor', () => {
     expect(await copiesOf(fixture.userId)).toEqual([]);
     expect({
       transactionCount: result.transactionCount,
+      newTransactionCount: result.newTransactionCount,
       observationCount: result.observationCount,
       holdingsCreated: result.holdingsCreated,
       balanceFrom: result.holdingsTouched.map((h) => [h.holdingId, h.balanceFrom, h.rowsBalance]),
     }).toEqual({
       transactionCount: 8,
+      newTransactionCount: 0,
       observationCount: 1,
       holdingsCreated: [],
       balanceFrom: [
@@ -1027,6 +1031,7 @@ describe('FileImportProcessor', () => {
       format: 'csv',
       accountId: fixture.accountId,
       transactionCount: 0,
+      newTransactionCount: 0,
       observationCount: 0,
       holdingsCreated: [],
       holdingsTouched: [],

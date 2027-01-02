@@ -2593,6 +2593,8 @@
         "nothingBody": "Le fichier a été analysé, mais il ne portait aucune transaction, aucun solde et aucune position exploitables. Vérifiez qu’il s’agit bien de l’export que vous vouliez envoyer.",
         "format": "Format",
         "transactions": "Transactions",
+        "newTransactions": "Nouvelles transactions",
+        "allHereAlready": "Toutes les transactions de ce fichier étaient déjà présentes : aucune n’a été ajoutée.",
         "newHoldings": "Nouvelles positions",
         "holdingsTitle": "Positions concernées",
         "row": {
