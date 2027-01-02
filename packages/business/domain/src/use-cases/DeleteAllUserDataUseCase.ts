@@ -1,5 +1,5 @@
 import { StorageFacade } from '@scani/cloud-client/facades/storage-facade';
-import type { DatabaseTransaction } from '@scani/db';
+import { type DatabaseTransaction, STATEMENT_TIMEOUT_MS } from '@scani/db';
 import * as schema from '@scani/db/schema';
 import { withTransaction } from '@scani/db/transaction';
 import { createComponentLogger } from '@scani/logging';
@@ -48,7 +48,8 @@ export class DeleteAllUserDataUseCase {
       async (tx) => {
         echoed = await this.deleteRows(tx, userId);
       },
-      { name: 'deleteAllUserData', timeout: 30000 }
+      // Erasing late is no harm and never erasing is, so the limit is a wide one.
+      { name: 'deleteAllUserData', timeout: 2 * STATEMENT_TIMEOUT_MS }
     );
     await this.purgeAfterCommit(userId, echoed, runningJobId);
 

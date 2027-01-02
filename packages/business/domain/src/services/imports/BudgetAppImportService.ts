@@ -165,18 +165,38 @@ export class BudgetAppImportService {
     }
     await this.refuseFedAccounts(userId, chosen, tx);
 
+    const createdAccountIds: string[] = [];
+    const accountIds = new Map<string, string>();
+    for (const { name, target } of chosen) {
+      if (target.kind === 'skip') continue;
+      if (target.kind === 'existing') {
+        accountIds.set(name, target.accountId);
+        continue;
+      }
+      const { accountId, created } = await this.ensureAccount(
+        userId,
+        app,
+        name,
+        target.typeCode,
+        tx
+      );
+      accountIds.set(name, accountId);
+      if (created) createdAccountIds.push(accountId);
+    }
+    await this.lockHoldingsOf(userId, [...accountIds.values()], tx);
+
     const summaries: BudgetAppAccountSummary[] = [];
     const landed: Landed[] = [];
     const inserted: string[] = [];
-    const createdAccountIds: string[] = [];
     const holdingIds = new Set<string>();
     const tokenIds = new Set<string>();
     let earliestChangedAt: Date | null = null;
 
-    for (const { name, target } of request.accounts) {
+    for (const { name } of request.accounts) {
       const source = byName.get(name);
       if (!source) continue;
-      if (target.kind === 'skip') {
+      const accountId = accountIds.get(name);
+      if (accountId === undefined) {
         summaries.push({
           name,
           accountId: null,
@@ -187,12 +207,6 @@ export class BudgetAppImportService {
         });
         continue;
       }
-      const { accountId, created } =
-        target.kind === 'existing'
-          ? { accountId: target.accountId, created: false }
-          : await this.ensureAccount(userId, app, name, target.typeCode, tx);
-      if (created) createdAccountIds.push(accountId);
-
       const batch = budgetAppBatch({
         userId,
         accountId,
@@ -231,7 +245,7 @@ export class BudgetAppImportService {
       summaries.push({
         name,
         accountId,
-        created,
+        created: createdAccountIds.includes(accountId),
         rowsRead: source.rows.length,
         rowsInserted: result.insertedEntryIds.length,
         rowsUpdated: result.entriesWritten - result.insertedEntryIds.length,
@@ -371,6 +385,26 @@ export class BudgetAppImportService {
       holdingIds,
       earliestChangedAt,
     };
+  }
+
+  /**
+   * Every holding of every account in the file, before the first is imported.
+   * Each import locks its own account's (`HoldingRepository.lockInIdOrder` has
+   * the order), and one account after the other is the order of the file.
+   * FOR UPDATE, as the ledger upsert takes the ones it writes into, so that no
+   * lock is upgraded later. The feed inputs come after: only another import
+   * from this app takes those, and it waits here first.
+   */
+  private async lockHoldingsOf(
+    userId: string,
+    accountIds: readonly string[],
+    tx: DatabaseTransaction
+  ): Promise<void> {
+    const ids: string[] = [];
+    for (const accountId of new Set(accountIds)) {
+      ids.push(...(await this.holdings.findIdsInAccount(userId, accountId, tx)));
+    }
+    await this.holdings.lockInIdOrder(userId, ids, new Set(ids), tx);
   }
 
   private async ensureAccount(

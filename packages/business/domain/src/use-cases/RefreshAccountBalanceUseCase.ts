@@ -1,4 +1,4 @@
-import { db, STATEMENT_TIMEOUT_MS, withTransaction } from '@scani/db';
+import { BACKGROUND_TRANSACTION_TIMEOUT_MS, db, withTransaction } from '@scani/db';
 import type { FeedInput, UserIntegrationCredentials } from '@scani/db/schema';
 import * as schema from '@scani/db/schema';
 import { createComponentLogger } from '@scani/logging';
@@ -292,9 +292,9 @@ export class RefreshAccountBalanceUseCase {
 
     // The body waits on the feed input's row lock while a concurrent cron or
     // import ingests the account (N-i), and only the connection's
-    // statement_timeout ends that wait. A shorter race would report a failure
-    // for a transaction that then commits; this one outlasts the longest wait
-    // by as long again for the writes.
+    // statement_timeout ends that wait. The limit is far above it: a refresh
+    // over its limit is rolled back, and the person is not kept waiting, since
+    // the refresh is a job.
     // Balance first, then the ledger: a row posted between the two reads is
     // dated after the balance anchor and counts once (SC-1665, Q-1).
     const ledgerRead = await this.ledgerSync.read({
@@ -348,7 +348,7 @@ export class RefreshAccountBalanceUseCase {
           tx,
         }),
       }),
-      { name: 'refresh-account-balance', timeout: 2 * STATEMENT_TIMEOUT_MS }
+      { name: 'refresh-account-balance', timeout: BACKGROUND_TRANSACTION_TIMEOUT_MS }
     );
     const ledger =
       ledgerRead.kind === 'read' && ingested

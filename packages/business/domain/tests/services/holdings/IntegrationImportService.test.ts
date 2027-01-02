@@ -34,6 +34,7 @@ import { makeInstitution, makeInstitutionType, makeUser } from '../../../test/he
 import { makeAccount, makeHolding } from '../../../test/helpers/factories-extra';
 import { captureHistory } from '../../../test/helpers/history-neutrality';
 import { expectLabelsSettled } from '../../../test/helpers/labels-settled';
+import { slowIngest } from '../../../test/helpers/slow-ingest';
 
 const DAY_MS = 86_400_000;
 const T0 = new Date('2026-09-01T00:00:00Z');
@@ -1574,5 +1575,20 @@ describe('IntegrationImportService.import — a target fails whole (R64)', () =>
       ['PGOODKEY', '2'],
     ]);
     expect(result.holdings.map((h) => h.externalId)).toEqual(['PGOODKEY']);
+  });
+});
+
+describe('IntegrationImportService.import — writes that take four minutes', () => {
+  test('the first import of an exchange is saved, and answered as saved', async () => {
+    const seeded = await seed();
+    const symbol = freshSymbol('SLOW');
+    const options = await exchangeOptions(seeded.userId, 'import_slow');
+
+    restores.push({ mockRestore: slowIngest(4 * 60_000) });
+    const result = await run([target(seeded, [snapshot('SLOWKEY', symbol, '3')])], options);
+
+    expect(result.errors).toEqual([]);
+    expect(result.holdings.map((h) => h.balance)).toEqual(['3']);
+    expect((await holdingsOf(seeded.accountId)).map((h) => h.balance)).toEqual(['3']);
   });
 });

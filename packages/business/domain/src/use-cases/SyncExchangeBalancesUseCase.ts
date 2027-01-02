@@ -19,7 +19,7 @@
 
 import { db } from '@scani/db/connection';
 import * as schema from '@scani/db/schema';
-import { withTransaction } from '@scani/db/transaction';
+import { BACKGROUND_TRANSACTION_TIMEOUT_MS, withTransaction } from '@scani/db/transaction';
 import { withDeadline } from '@scani/deadline';
 import { createComponentLogger } from '@scani/logging';
 import { ProviderError } from '@scani/providers/core/errors';
@@ -530,7 +530,7 @@ export class SyncExchangeBalancesUseCase {
                   tx,
                 }),
               }),
-              { name: 'syncExchangeBalances', timeout: 120000 }
+              { name: 'syncExchangeBalances', timeout: BACKGROUND_TRANSACTION_TIMEOUT_MS }
             );
             if (ledgerRead.kind === 'read' && ingested) {
               const ledger = await this.ledgerSync.finish(ledgerRead.fetched, ingested);
