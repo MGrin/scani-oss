@@ -19,6 +19,20 @@ version heading stays there permanently, above every future release. This
 comment is deliberately in that position; explanatory prose should not be.
 -->
 
+## [0.58.3](https://github.com/MGrin/scani-oss/compare/v0.58.2...v0.58.3) (2027-01-02)
+
+
+### Bug Fixes
+
+* **import:** a Trading 212 ID used for two different events no longer turns the first event into the second ([8e03ab6](https://github.com/MGrin/scani-oss/commit/8e03ab6494c1897b542cbb57a4952e7ab0c0fb2c))
+* **review:** answering a transfer again after undoing it no longer adds its amount twice, or loses it ([2570dbf](https://github.com/MGrin/scani-oss/commit/2570dbf27cd951b748e24fc76bb91cee0ea76ea3))
+* **review:** answering the same transfer twice at the same moment no longer adds its amount twice ([7ecc558](https://github.com/MGrin/scani-oss/commit/7ecc558b26a1b518f7bf99287edb9b7cbb9a6bd5))
+* **review:** putting a retired explanation back also updates the balance shown of an account that was there before ([1728f00](https://github.com/MGrin/scani-oss/commit/1728f00b313a7c2977e303c54c9bab49201ef1a5))
+* **review:** retiring an explained balance change works again after a balance was typed, and a refusal gives its real reason ([4438f5e](https://github.com/MGrin/scani-oss/commit/4438f5ed271c6218da2e4165d717751a52c556a8))
+* **review:** taking back a transfer you declared no longer changes what answering another one again does ([be1d572](https://github.com/MGrin/scani-oss/commit/be1d572211bb6272605482ac22746f75f63dfa4f))
+* **review:** undoing an older explanation of a balance change also removes the entry it recorded ([27cf878](https://github.com/MGrin/scani-oss/commit/27cf87835282847493aea9ba859864afd0473de9))
+* **review:** undoing and answering transfers at the same moment no longer makes one of them fail ([44d99a1](https://github.com/MGrin/scani-oss/commit/44d99a1a49fa460ccba5392e7051eaf3ae40e890))
+
 ## [0.58.2](https://github.com/MGrin/scani-oss/compare/v0.58.1...v0.58.2) (2027-01-01)
 
 
