@@ -42,7 +42,7 @@ running. Never remove data volumes during an upgrade.
    `SCANI_IMAGE_TAG` in `.env`, then export it for every command below:
 
    ```sh
-   export SCANI_IMAGE_TAG=0.58.2  # choose a published release
+   export SCANI_IMAGE_TAG=0.58.3  # choose a published release
    docker compose -f docker-compose.prod.yml --profile migrate pull api worker data-provider frontend-app migrate
    ```
 
@@ -141,6 +141,24 @@ mixed-version fleet compatibility. The maintenance barrier above remains require
 branch-dispatch builds are amd64 smoke checks without publication.
 
 ## Notes for specific versions
+
+### 0.58.3
+
+Nothing to prepare from 0.58.2: no migration, no new environment variable and no
+new key. The backup format stays 5.
+
+**Undoing an answer and giving it again leads back to the same balance.** Until now
+the amount could be added twice or lost when you typed a balance, or another
+transfer arrived, between the answer and its undo. Scani now notes what an undo
+took out, and the next answer about the same payment puts in exactly that. An
+answer you undid before this version has no such note and is answered again as
+before, and a balance that is wrong already is not corrected: check the accounts
+where you undid an answer and gave it again.
+
+**An import holds its whole account while it runs.** An edit of any holding in that
+account waits until the import ends. If the wait is too long, the edit is answered
+"timed out" but can still be saved when the import ends. Look at the balance before
+you enter it again.
 
 ### 0.58.2
 
