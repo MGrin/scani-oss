@@ -755,6 +755,83 @@ describe('a late row on an older holding also moves the days before it', () => {
     await expectSameAsWhole(p.userId);
   });
 
+  /** A hand-kept holding in another account, and the rule that books payments "to savings" there. */
+  const savings = async (p: Portfolio) => {
+    const kept = await p.holding('snapshot', 50);
+    const [input] = await getDb()
+      .insert(schema.feedInputs)
+      .values({ userId: p.userId, accountId: p.first.accountId, source: 'ibkr-api' })
+      .returning();
+    await getDb()
+      .insert(schema.feedMatchRules)
+      .values({
+        userId: p.userId,
+        inputId: input?.id as string,
+        matchField: 'description',
+        pattern: 'to savings',
+        destinationAccountId: kept.accountId,
+        createdBy: 'person',
+      });
+    return kept;
+  };
+  const saved = (p: Portfolio, quantity: string, daysAgo: number) =>
+    event('withdraw', of(p.share, `-${quantity}`), daysAgo, { description: 'To savings' });
+  /** The days rebuilt for one payment to savings, once it is shown that they are enough. */
+  const daysForSaved = async (p: Portfolio, kept: Holding, daysAgo: number) => {
+    jobs.clear();
+    await arrive(p, [saved(p, '5', daysAgo)]);
+    const legs = await getDb()
+      .select({ at: schema.holdingTransactions.occurredAt })
+      .from(schema.holdingTransactions)
+      .where(eq(schema.holdingTransactions.holdingId, kept.id));
+    expect(legs.map((leg) => leg.at.getTime())).toContain(ago(daysAgo).getTime());
+    return (await expectSameAsWhole(p.userId)).narrow;
+  };
+
+  test("a rule's transfers into a holding kept by hand ask from their own dates", async () => {
+    const p = await portfolio();
+    const kept = await savings(p);
+    await p.read(kept, '100', 40);
+    await recorded(p.first, kept);
+    await rebuild(wholeJob(p.userId));
+
+    // Each writes a balance copy of today beside its row, which moves no day before the row.
+    expect(await daysForSaved(p, kept, 20)).toBeLessThanOrEqual(28);
+    expect(await daysForSaved(p, kept, 10)).toBeLessThanOrEqual(18);
+  });
+
+  test("a rule's transfer dated before the correction of a typed value", async () => {
+    const p = await portfolio();
+    const kept = await savings(p);
+    await p.read(kept, '100', 40);
+    const more = { balance: '120', at: ago(5), cause: 'correction' } as const;
+    await seedReading(getDb(), { userId: p.userId, holdingId: kept.id, ...more });
+    await recorded(p.first, kept);
+    await rebuild(wholeJob(p.userId));
+
+    // The correction holds from day 40, counted back across the new row; a later row it does not reach.
+    expect(await daysForSaved(p, kept, 20)).toBeGreaterThan(40);
+    expect(await daysForSaved(p, kept, 3)).toBeLessThanOrEqual(11);
+  });
+
+  for (const [state, known, typed] of [
+    ['whose history nothing recorded', false, true],
+    ['with no typed value', true, false],
+  ] as const) {
+    test(`a rule's first transfer into a hand-kept holding ${state}, then a second`, async () => {
+      const p = await portfolio();
+      const kept = await savings(p);
+      await p.move(kept, 'buy', '30', 45);
+      if (typed) await p.read(kept, '100', 40);
+      await recorded(p.first, ...(known ? [kept] : []));
+      await rebuild(wholeJob(p.userId));
+
+      expect(await daysForSaved(p, kept, 20)).toBeGreaterThan(40);
+      if (typed) expect(await daysForSaved(p, kept, 10)).toBeLessThanOrEqual(18);
+      else await daysForSaved(p, kept, 10);
+    });
+  }
+
   // Of 60 seeds tried, 31 left days wrong before; these are some of them.
   for (const seed of [1, 5, 11, 14, 28, 33, 45, 58]) {
     test(`random portfolio, seed ${seed}`, async () => {

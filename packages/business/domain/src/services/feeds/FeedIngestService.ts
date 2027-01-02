@@ -242,6 +242,12 @@ export class FeedIngestService {
       ...legs.rows,
     ];
     const placements = [...placementsByHolding.values()];
+    const legHoldings = await this.classifier.legHoldings(
+      userId,
+      input.id,
+      [...new Set(sent.map(({ row }) => row.tokenId))],
+      tx
+    );
     // Before anything is written into them (R78). An edit takes its holding's
     // row, then the advisory lock an observation insert takes (SC-1319); the
     // checkpoints below append before the cache write, the opposite order, so
@@ -257,12 +263,7 @@ export class FeedIngestService {
       [
         ...placements.filter((p) => !p.created).map((p) => p.holding.id),
         ...(await this.holdings.findIdsInAccount(userId, batch.input.accountId, tx)),
-        ...(await this.classifier.legHoldings(
-          userId,
-          input.id,
-          [...new Set(sent.map(({ row }) => row.tokenId))],
-          tx
-        )),
+        ...legHoldings,
         ...(batch.idFromRaw
           ? await this.holdings.findIdsOfTransfers(userId, { accountId: batch.input.accountId }, tx)
           : []),
@@ -278,11 +279,14 @@ export class FeedIngestService {
           tx
         )
       : null;
-    // Before the upsert, which writes the coverage row a holding lacks.
-    const covered = await this.coverage.findManyByHoldingIds(
-      placements.map((p) => p.holding.id),
-      tx
-    );
+    // Before the upsert and the mirror legs, which write the coverage row a holding lacks.
+    const found = [
+      ...new Set([
+        ...placements.filter((p) => !p.created).map((p) => p.holding.id),
+        ...legHoldings,
+      ]),
+    ];
+    const covered = await this.coverage.findManyByHoldingIds(found, tx);
     // Labelled by the upsert itself, and the legs again once linked (D-5).
     // Keyed by the input, so a re-sent event updates its one row, wherever
     // it is now placed (D-7).
@@ -473,9 +477,13 @@ export class FeedIngestService {
     ];
     for (const leg of classified.mirrorLegs) noteChange(leg.holdingId, leg.at);
     for (const zero of zeroed) noteChange(zero.holdingId, zero.at);
-    const uncovered = placements
-      .filter((p) => !p.created && !covered.has(p.holding.id))
-      .map((p) => p.holding.id);
+    // A checkpoint alone writes no coverage row, so it must not count: the
+    // holding would be rebuilt whole at each one.
+    const gotRows = new Set([
+      ...written.changedFrom.keys(),
+      ...classified.mirrorLegs.map((leg) => leg.holdingId),
+    ]);
+    const uncovered = found.filter((id) => !covered.has(id) && gotRows.has(id));
     const landedEntries = new Set(rows.map(({ entry }) => entry));
     return {
       userId,

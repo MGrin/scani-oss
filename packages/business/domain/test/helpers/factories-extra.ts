@@ -195,6 +195,8 @@ export async function seedReading(
     balance: string;
     at: Date;
     authority?: 'person' | 'provider';
+    /** What the person said the change was. */
+    cause?: 'flow' | 'correction';
   }
 ): Promise<void> {
   const { userId, holdingId, balance, at } = fields;
@@ -215,7 +217,7 @@ export async function seedReading(
         holdingId,
         amount: balance,
         at,
-        cause: 'flow',
+        cause: fields.cause ?? 'flow',
         legacySource: 'sync-capture',
         legacyMeta: { origin: 'createHoldingWithEvent', source: 'manual' },
       },

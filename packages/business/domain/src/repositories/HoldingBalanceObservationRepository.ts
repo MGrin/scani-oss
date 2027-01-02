@@ -1,7 +1,20 @@
 import { BaseRepository, type DatabaseTransaction } from '@scani/db';
 import type { HoldingBalanceObservation, NewHoldingBalanceObservation } from '@scani/db/schema';
 import * as schema from '@scani/db/schema';
-import { and, asc, desc, eq, gte, inArray, isNull, lte, max, min, sql } from 'drizzle-orm';
+import {
+  and,
+  asc,
+  desc,
+  eq,
+  gte,
+  inArray,
+  isNull,
+  lte,
+  max,
+  min,
+  type SQL,
+  sql,
+} from 'drizzle-orm';
 import { Service } from 'typedi';
 
 /**
@@ -515,10 +528,19 @@ export class HoldingBalanceObservationRepository extends BaseRepository<
   }
 
   /**
-   * Of these holdings, those whose balance is counted back across the date
-   * given for each: a reading at or after it, and no checkpoint before it. A
-   * checkpoint is what days after it are counted forward from, so with one
-   * before the date the earlier days never read past it.
+   * Of these holdings, those where a ledger row at the date given for each
+   * moves days before it.
+   *
+   * A feed's is counted back across the row when a reading stands at or after
+   * it and no checkpoint before it: a checkpoint is what days after it are
+   * counted forward from, so with one before the row no earlier day reads past.
+   *
+   * One kept by hand is held at each typed value until the next, so no row moves
+   * an earlier day, whatever stands after it. Two things do. A correction at or
+   * after the row takes over the days of the value it corrects, and is counted
+   * back over them. And a holding with no value typed before the row may have had
+   * none at all: its days were the sum of its rows until the balance copy a
+   * transfer writes beside its row became the first.
    */
   async findCountedBackAcross(
     dates: ReadonlyMap<string, Date>,
@@ -526,13 +548,21 @@ export class HoldingBalanceObservationRepository extends BaseRepository<
   ): Promise<string[]> {
     if (dates.size === 0) return [];
     const obs = schema.holdingBalanceObservations;
+    const at = (when: SQL) => sql`CASE WHEN ${when} THEN ${obs.observedAt} END`;
     const rows = await this.getDb(transaction)
       .select({
         holdingId: obs.holdingId,
-        firstCheckpoint: min(sql`CASE WHEN ${obs.role} = 'checkpoint' THEN ${obs.observedAt} END`),
+        kind: schema.holdings.kind,
+        firstCheckpoint: min(at(sql`${obs.role} = 'checkpoint'`)),
+        firstSnapshot: min(at(sql`${obs.role} = 'snapshot'`)),
+        // One with no role yet may turn out to be a correction.
+        lastCorrection: max(
+          at(sql`${obs.role} IS NULL OR (${obs.role} = 'snapshot' AND ${obs.cause} = 'correction')`)
+        ),
         lastReading: max(obs.observedAt),
       })
       .from(obs)
+      .innerJoin(schema.holdings, eq(schema.holdings.id, obs.holdingId))
       .where(
         and(
           inArray(obs.holdingId, [...dates.keys()]),
@@ -540,12 +570,16 @@ export class HoldingBalanceObservationRepository extends BaseRepository<
           sql`${obs.role} IS DISTINCT FROM 'verification'`
         )
       )
-      .groupBy(obs.holdingId);
+      .groupBy(obs.holdingId, schema.holdings.kind);
     return rows
-      .filter(({ holdingId, firstCheckpoint, lastReading }) => {
-        const at = dates.get(holdingId);
-        if (!at || !lastReading || lastReading < at) return false;
-        return firstCheckpoint === null || new Date(firstCheckpoint as string) >= at;
+      .filter((row) => {
+        const date = dates.get(row.holdingId);
+        if (!date) return false;
+        const reaches = (value: unknown) => value !== null && new Date(value as string) >= date;
+        const noneBefore = (first: unknown) => first === null || reaches(first);
+        return row.kind === 'snapshot'
+          ? reaches(row.lastCorrection) || noneBefore(row.firstSnapshot)
+          : reaches(row.lastReading) && noneBefore(row.firstCheckpoint);
       })
       .map((row) => row.holdingId);
   }
