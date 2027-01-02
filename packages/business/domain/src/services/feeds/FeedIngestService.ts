@@ -244,10 +244,25 @@ export class FeedIngestService {
     // without this a sync and an edit of one holding deadlock. A holding the
     // ledger rows go into is taken at the upsert's own FOR UPDATE, so that
     // lock upgrades nothing. A holding the batch created is invisible to every
-    // other transaction until it commits.
+    // other transaction until it commits. Beside those it places: the account's
+    // others, which it may zero or move a row out of, those a rule's mirror leg
+    // may land in, and for a file read anew those its rows' answers reached
+    // (`HoldingRepository.lockInIdOrder` has the order).
     await this.holdings.lockInIdOrder(
       userId,
-      placements.filter((p) => !p.created).map((p) => p.holding.id),
+      [
+        ...placements.filter((p) => !p.created).map((p) => p.holding.id),
+        ...(await this.holdings.findIdsInAccount(userId, batch.input.accountId, tx)),
+        ...(await this.classifier.legHoldings(
+          userId,
+          input.id,
+          [...new Set(sent.map(({ row }) => row.tokenId))],
+          tx
+        )),
+        ...(batch.idFromRaw
+          ? await this.holdings.findIdsOfTransfers(userId, { accountId: batch.input.accountId }, tx)
+          : []),
+      ],
       new Set(sent.map(({ row }) => row.holdingId)),
       tx
     );

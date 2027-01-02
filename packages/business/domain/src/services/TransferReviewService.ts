@@ -109,7 +109,14 @@ import { HOLDING_OPEN_OBSERVATION_SOURCE } from './holdings/HoldingService';
 import { manualEditFeeExternalId } from './holdings/ManualBalanceEditService';
 import { PriceReader, type PriceSeries } from './pricing/PriceReader';
 import { TransferDestinationOpener } from './TransferDestinationOpener';
-import { adoptTypedDeposit, anchorIsUnobserved, MIRROR_LEG_SOURCE } from './transfer-arrival';
+import {
+  adoptTypedDeposit,
+  amountTakenOut,
+  anchorIsUnobserved,
+  MIRROR_LEG_SOURCE,
+  NOT_MOVED_BY_TRANSFER,
+  noteUndoneArrival,
+} from './transfer-arrival';
 
 /** What taking back an answer, or a feed rule's arrival, did to other accounts. */
 export interface TakenBack {
@@ -129,6 +136,30 @@ export interface TakenBack {
  * (`leave`) leaves what was typed and warns, since no answer follows it.
  */
 type TypedBalance = 'move' | 'leave';
+
+/** What an undo has to know of the holding an arrival is in. */
+interface ArrivalFact {
+  account: string;
+  kind: HoldingKind;
+  /** The balance the arrival opened the holding at, where it did. */
+  opening: string | null;
+  /** Whether a person stated the balance after the arrival. */
+  typedSince: boolean;
+}
+
+/**
+ * Whether the undo takes the opening amount off a holding that stays. A feed's
+ * holding was opened at zero, and a balance typed since replaced the opening.
+ */
+function openingComesOff(fact: ArrivalFact | undefined): fact is ArrivalFact & { opening: string } {
+  return fact?.kind === 'snapshot' && fact.opening !== null && !fact.typedSince;
+}
+
+const idList = (rows: ReadonlyArray<{ id: string }>): SQL =>
+  sql.join(
+    rows.map((row) => sql`${row.id}::uuid`),
+    sql`, `
+  );
 
 const together = (parts: readonly TakenBack[]): TakenBack => ({
   changedAt: parts.flatMap((part) => part.changedAt),
@@ -822,11 +853,13 @@ export class TransferReviewService {
     }
 
     const run = async (tx: DatabaseTransaction) => {
-      const [outflow] = await tx
-        .select()
-        .from(schema.holdingTransactions)
-        .where(and(eq(schema.holdingTransactions.id, transactionId), pendingPredicate(userId)))
-        .limit(1);
+      const outflow = await this.lockPending(tx, userId, transactionId, {
+        destinations: opts.destination ? [opts.destination] : [],
+        matches: [
+          ...(opts.matchTransactionId ? [opts.matchTransactionId] : []),
+          ...(opts.alsoMatchTransactionIds ?? []),
+        ],
+      });
       if (!outflow) return { ok: false, reason: 'gone' } as const;
 
       const refused = await this.refuseOwnWalletDisposal(userId, outflow, [decision]);
@@ -893,6 +926,53 @@ export class TransferReviewService {
     return opts.transaction ? run(opts.transaction) : db.transaction(run);
   }
 
+  /**
+   * The unanswered withdrawal, locked for its answer, after the holdings that
+   * answer reaches (`HoldingRepository.lockInIdOrder` has the order). Of two
+   * answers given at once the second waits here, then finds it answered.
+   */
+  private async lockPending(
+    tx: DatabaseTransaction,
+    userId: string,
+    transactionId: string,
+    reaches: { destinations: readonly TransferDestinationRef[]; matches: readonly string[] }
+  ): Promise<HoldingTransaction | undefined> {
+    const t = schema.holdingTransactions;
+    const [seen] = await tx
+      .select({ holdingId: t.holdingId })
+      .from(t)
+      .where(and(eq(t.id, transactionId), pendingPredicate(userId)))
+      .limit(1);
+    if (!seen) return undefined;
+    await this.lockTransfers(
+      tx,
+      userId,
+      [transactionId, ...reaches.matches],
+      await this.holdings.findIdsAtDestinations(userId, seen.holdingId, reaches.destinations, tx)
+    );
+    const [outflow] = await tx
+      .select()
+      .from(t)
+      .where(and(eq(t.id, transactionId), pendingPredicate(userId)))
+      .limit(1)
+      .for('update');
+    return outflow;
+  }
+
+  /**
+   * Locks every holding these rows' transfers reach, and `also`, before any of
+   * their records is: step 2 of the order `HoldingRepository.lockInIdOrder` has.
+   */
+  async lockTransfers(
+    tx: DatabaseTransaction,
+    userId: string,
+    transactionIds: readonly string[],
+    also: readonly string[] = []
+  ): Promise<void> {
+    const reached = await this.holdings.findIdsOfTransfers(userId, transactionIds, tx);
+    await this.holdings.lockInIdOrder(userId, [...reached, ...also], new Set(), tx);
+  }
+
   async listDestinations(userId: string, transactionId: string): Promise<TransferDestination[]> {
     const [outflow] = await db
       .select({
@@ -909,7 +989,14 @@ export class TransferReviewService {
       .limit(1);
     if (!outflow) return [];
 
-    return this.destinationsFor(userId, outflow.tokenId, outflow.holdingId);
+    const offered = await this.destinationsFor(userId, outflow.tokenId, outflow.holdingId);
+    // An amount an undo left in the balance is not added again, as the write reads it.
+    const takenOut = await amountTakenOut(db, transactionId);
+    return offered.map((destination) =>
+      destination.holdingId !== null && takenOut.get(destination.holdingId) === false
+        ? { ...destination, movesBalance: false }
+        : destination
+    );
   }
 
   /**
@@ -1130,11 +1217,10 @@ export class TransferReviewService {
     // A refusal after an earlier part's write is thrown, so the transaction
     // rolls back and no part of the answer lands alone (SC-1665).
     const write = async (tx: DatabaseTransaction): Promise<SplitResolveResult> => {
-      const [outflow] = await tx
-        .select()
-        .from(schema.holdingTransactions)
-        .where(and(eq(schema.holdingTransactions.id, transactionId), pendingPredicate(userId)))
-        .limit(1);
+      const outflow = await this.lockPending(tx, userId, transactionId, {
+        destinations: portions.flatMap((p) => (p.destination ? [p.destination] : [])),
+        matches: portions.flatMap((p) => (p.matchTransactionId ? [p.matchTransactionId] : [])),
+      });
       if (!outflow) return { ok: false, reason: 'gone' } as const;
 
       const expected = new Decimal(outflow.quantity).abs();
@@ -1233,6 +1319,12 @@ export class TransferReviewService {
   ): Promise<boolean> {
     const tx = opts.transaction;
     const t = schema.holdingTransactions;
+    await this.lockTransfers(
+      tx,
+      userId,
+      [transactionId, ...(opts.claim ? [opts.claim] : [])],
+      [holdingId]
+    );
     const [outflow] = await tx
       .select({ quantity: t.quantity, review: t.transferReview, groupId: t.transferGroupId })
       .from(t)
@@ -1466,6 +1558,7 @@ export class TransferReviewService {
     transaction?: DatabaseTransaction
   ): Promise<boolean> {
     const run = async (tx: DatabaseTransaction) => {
+      await this.lockTransfers(tx, userId, [transactionId]);
       const [row] = await tx
         .select()
         .from(schema.holdingTransactions)
@@ -1475,7 +1568,8 @@ export class TransferReviewService {
             eq(schema.holdingTransactions.userId, userId)
           )
         )
-        .limit(1);
+        .limit(1)
+        .for('update');
       if (!row?.transferReview) return false;
 
       if (row.transferGroupId) {
@@ -1685,7 +1779,7 @@ export class TransferReviewService {
 
       await updateHolding.execute(
         leg.holdingId,
-        { balance: movedBalance(now, new Decimal(leg.quantity).neg()) },
+        { balance: movedBalance(now, new Decimal(leg.quantity).neg()), movedByTransfer: true },
         userId,
         tx
       );
@@ -2055,6 +2149,7 @@ export class TransferReviewService {
     transactionId: string
   ): Promise<{ ok: true } | { ok: false; reason: string }> {
     return db.transaction(async (tx) => {
+      await this.lockTransfers(tx, userId, [transactionId]);
       const [row] = await tx
         .select()
         .from(schema.holdingTransactions)
@@ -2216,20 +2311,42 @@ export class TransferReviewService {
   }
 
   /**
+   * Whether a reopen would lower a balance by these arrivals: one moved a
+   * balance that was there, or opened a holding at its amount that stays
+   * because something else is in it, with no balance typed since. Asked with
+   * the holdings locked, so the answer still holds for a reopen in `tx`.
+   */
+  async reopenLowersBalance(
+    tx: DatabaseTransaction,
+    userId: string,
+    arrivals: ReadonlyArray<{ id: string; holdingId: string; sourceMetadata: unknown }>
+  ): Promise<boolean> {
+    const facts = await this.arrivalFacts(tx, userId, arrivals);
+    const arrivalIds = arrivals.map((arrival) => arrival.id);
+    for (const arrival of arrivals) {
+      if (readMovedDestinationAnchor(arrival.sourceMetadata) === 'moved') return true;
+      if (readCreatedDestination(arrival.sourceMetadata) !== 'created') continue;
+      if (
+        openingComesOff(facts.get(arrival.id)) &&
+        !(await holdingIsUntouched(tx, userId, arrival.holdingId, arrivalIds))
+      )
+        return true;
+    }
+    return false;
+  }
+
+  /**
    * What the undo of these arrivals has to know of their holdings, read before
    * they are deleted and with the holdings locked, so a balance typed at the
    * same moment is seen. An arrival and the observation its writer recorded
    * share one transaction and so one `created_at`, compared in SQL because a
-   * `Date` drops its microseconds. Each such observation is marked here, for
-   * once its arrival is gone nothing else says that no person typed it.
+   * `Date` drops its microseconds.
    */
   private async arrivalFacts(
     tx: DatabaseTransaction,
     userId: string,
     arrivals: ReadonlyArray<{ id: string; holdingId: string }>
-  ): Promise<
-    Map<string, { account: string; kind: HoldingKind; opening: string | null; typedSince: boolean }>
-  > {
+  ): Promise<Map<string, ArrivalFact>> {
     if (arrivals.length === 0) return new Map();
     await this.holdings.lockInIdOrder(
       userId,
@@ -2237,10 +2354,7 @@ export class TransferReviewService {
       new Set(),
       tx
     );
-    const ids = sql.join(
-      arrivals.map((arrival) => sql`${arrival.id}::uuid`),
-      sql`, `
-    );
+    const ids = idList(arrivals);
     const rows = (await tx.execute(sql`
       SELECT a.id, acc.name AS account, h.kind, h.source,
         (SELECT o.balance FROM holding_balance_observations o
@@ -2251,11 +2365,7 @@ export class TransferReviewService {
         EXISTS (SELECT 1 FROM holding_balance_observations o
           WHERE o.holding_id = a.holding_id
             AND o.created_at > a.created_at
-            AND o.source_metadata->>'movedBy' IS DISTINCT FROM ${MOVED_BY_TRANSFER.movedBy}
-            AND NOT EXISTS (SELECT 1 FROM holding_transactions m
-              WHERE m.holding_id = o.holding_id
-                AND m.created_at = o.created_at
-                AND m.source_metadata ? 'movedDestinationAnchor')) AS typed_since
+            AND ${NOT_MOVED_BY_TRANSFER}) AS typed_since
       FROM holding_transactions a
       JOIN holdings h ON h.id = a.holding_id
       JOIN accounts acc ON acc.id = h.account_id
@@ -2268,15 +2378,6 @@ export class TransferReviewService {
       opening: string | null;
       typed_since: boolean;
     }>;
-    await tx.execute(sql`
-      UPDATE holding_balance_observations o
-      SET source_metadata = o.source_metadata || jsonb_build_object('movedBy', ${MOVED_BY_TRANSFER.movedBy}::text)
-      FROM holding_transactions a
-      WHERE a.id IN (${ids}) AND a.user_id = ${userId}
-        AND o.holding_id = a.holding_id
-        AND o.created_at = a.created_at
-        AND o.source <> ${HOLDING_OPEN_OBSERVATION_SOURCE}
-    `);
     return new Map(
       rows.map((row) => [
         row.id,
@@ -2291,6 +2392,28 @@ export class TransferReviewService {
   }
 
   /**
+   * Marks the observations these arrivals' writers recorded: once an arrival is
+   * gone nothing else says that no person typed them.
+   */
+  private async markMovedBalances(
+    tx: DatabaseTransaction,
+    userId: string,
+    arrivals: ReadonlyArray<{ id: string }>
+  ): Promise<void> {
+    if (arrivals.length === 0) return;
+    const ids = idList(arrivals);
+    await tx.execute(sql`
+      UPDATE holding_balance_observations o
+      SET source_metadata = o.source_metadata || jsonb_build_object('movedBy', ${MOVED_BY_TRANSFER.movedBy}::text)
+      FROM holding_transactions a
+      WHERE a.id IN (${ids}) AND a.user_id = ${userId}
+        AND o.holding_id = a.holding_id
+        AND o.created_at = a.created_at
+        AND o.source <> ${HOLDING_OPEN_OBSERVATION_SOURCE}
+    `);
+  }
+
+  /**
    * Delete the arrivals `which` names, of an answer or of a feed's rule, and
    * undo what each one did to its holding: the holding it opened, the anchor
    * it moved, the balance edit it adopted. Both writers record those on the
@@ -2302,17 +2425,15 @@ export class TransferReviewService {
     which: readonly [SQL, ...SQL[]],
     typed: TypedBalance
   ): Promise<TakenBack> {
-    const facts = await this.arrivalFacts(
-      tx,
-      userId,
-      await tx
-        .select({
-          id: schema.holdingTransactions.id,
-          holdingId: schema.holdingTransactions.holdingId,
-        })
-        .from(schema.holdingTransactions)
-        .where(and(eq(schema.holdingTransactions.userId, userId), ...which))
-    );
+    const arrivals = await tx
+      .select({
+        id: schema.holdingTransactions.id,
+        holdingId: schema.holdingTransactions.holdingId,
+      })
+      .from(schema.holdingTransactions)
+      .where(and(eq(schema.holdingTransactions.userId, userId), ...which));
+    const facts = await this.arrivalFacts(tx, userId, arrivals);
+    await this.markMovedBalances(tx, userId, arrivals);
     const removed = await tx
       .delete(schema.holdingTransactions)
       .where(and(eq(schema.holdingTransactions.userId, userId), ...which))
@@ -2345,8 +2466,10 @@ export class TransferReviewService {
     const survivors: string[] = [];
     const putBackHoldings: string[] = [];
     const restore: { holdingId: string; quantity: string }[] = [];
+    const undone: { holdingId: string; outflowId: string; takenOut: boolean }[] = [];
     for (const row of removed) {
       const fact = facts.get(row.id);
+      const taken = restore.length;
       const tell = (balance: 'lowered' | 'left') => {
         if (fact) accounts.push({ name: fact.account, balance });
       };
@@ -2382,13 +2505,27 @@ export class TransferReviewService {
         // by now, a second arrival for one. It was opened AT the amount, which
         // moved no anchor and so has no mark of its own; its opening says it.
         // A balance typed since replaced that opening.
-        if (fact.opening === null || fact.typedSince) tell('left');
-        else {
+        if (openingComesOff(fact)) {
           restore.push({ holdingId: row.holdingId, quantity: fact.opening });
           tell('lowered');
-        }
+        } else tell('left');
       }
       const adoptedEdit = readAdoptedBalanceEdit(row.sourceMetadata);
+      const outflowId = (row.sourceMetadata as Record<string, unknown> | null)
+        ?.outflowTransactionId;
+      // An arrival from before the marks says nothing about its amount, and
+      // one that took a typed deposit over gives that deposit back.
+      if (
+        fact?.kind === 'snapshot' &&
+        typeof outflowId === 'string' &&
+        !adoptedEdit &&
+        readMovedDestinationAnchor(row.sourceMetadata) !== 'unrecorded'
+      )
+        undone.push({
+          holdingId: row.holdingId,
+          outflowId,
+          takenOut: restore.length > taken,
+        });
       if (adoptedEdit) {
         putBackHoldings.push(adoptedEdit.holdingId);
         changedAt.push(new Date(adoptedEdit.occurredAt));
@@ -2436,6 +2573,10 @@ export class TransferReviewService {
         userId,
         tx
       );
+    }
+    // Once every balance is written, so each note sits on the holding's newest.
+    for (const { holdingId, outflowId, takenOut } of undone) {
+      await noteUndoneArrival(tx, holdingId, outflowId, takenOut);
     }
     if (survivors.length > 0) {
       await Container.get(HoldingCoverageRepository).syncTxBoundsFromLedger(survivors, tx);
@@ -2487,6 +2628,7 @@ export class TransferReviewService {
    */
   async unlinkPair(userId: string, transactionId: string): Promise<UnlinkPairResult> {
     const result = await db.transaction(async (tx) => {
+      await this.lockTransfers(tx, userId, [transactionId]);
       const [row] = await tx
         .select()
         .from(schema.holdingTransactions)
@@ -2533,6 +2675,7 @@ export class TransferReviewService {
     transactionId: string
   ): Promise<WithdrawPairingResult> {
     return db.transaction(async (tx) => {
+      await this.lockTransfers(tx, userId, [transactionId]);
       const [row] = await tx
         .select()
         .from(schema.holdingTransactions)
@@ -3128,8 +3271,15 @@ export class TransferReviewService {
         : null;
 
     const movedAnchor =
-      reused && !opts.observedEvent && !adopted
-        ? await this.moveUnobservedAnchor(tx, userId, reused, quantity, outflow.id)
+      reused && !adopted
+        ? await this.moveUnobservedAnchor(
+            tx,
+            userId,
+            reused,
+            quantity,
+            outflow.id,
+            opts.observedEvent ?? false
+          )
         : false;
 
     // The arrival is dated at the withdrawal, which can predate a reused
@@ -3219,6 +3369,11 @@ export class TransferReviewService {
    * `holdings.balance` is an anchor, not a sum, and any restatement made since
    * stands. Only this transfer's own contribution is added.
    *
+   * Whether it is added at all: what an undo of this payment took out goes back
+   * in, and what it left in is there already (`amountTakenOut`). Where nothing
+   * was undone, it is added unless the answer explains a balance already
+   * observed (`observedEvent`).
+   *
    * The return value is what the arrival row records, so a reopen reverses
    * exactly what happened rather than re-deriving a predicate whose inputs move.
    */
@@ -3227,7 +3382,8 @@ export class TransferReviewService {
     userId: string,
     holding: { id: string; source: string; kind: HoldingKind | null },
     quantity: Decimal,
-    outflowId: string
+    outflowId: string,
+    observedEvent: boolean
   ): Promise<boolean> {
     if (!anchorIsUnobserved(holding)) return false;
     // Re-read under the lock the edit below takes: the caller's read is from
@@ -3239,6 +3395,8 @@ export class TransferReviewService {
       .where(and(eq(schema.holdings.id, holding.id), eq(schema.holdings.userId, userId)))
       .for('no key update');
     if (!locked) return false;
+    const takenOut = (await amountTakenOut(tx, outflowId, holding.id)).get(holding.id);
+    if (!(takenOut ?? !observedEvent)) return false;
     // Less any arrival a second writer for this question already left: the
     // INSERT below rewrites that row, so its amount is not in the balance the
     // move starts from.

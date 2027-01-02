@@ -324,7 +324,7 @@ describe('FeedIngestService.ingest — its locks against a person’s edit (R78)
    * which names the higher id first, waits on it. What it already holds at that
    * moment is the order it takes them in.
    */
-  async function whileTheBatchWaitsOn(which: 'lower' | 'higher') {
+  async function whileTheBatchWaitsOn(which: 'lower' | 'higher', names: 'both' | 'the other') {
     const fixture = await account(2);
     const [lower, higher] = [...fixture.holdings].sort((a, b) =>
       a.holding.id < b.holding.id ? -1 : 1
@@ -352,10 +352,15 @@ describe('FeedIngestService.ingest — its locks against a person’s edit (R78)
       sync = getDb().transaction(async (tx) => {
         syncPid = await backendPid(tx);
         await ingest(
-          syncBatch(fixture, [
-            [higher, '120'],
-            [lower, '130'],
-          ]),
+          syncBatch(
+            fixture,
+            names === 'both'
+              ? [
+                  [higher, '120'],
+                  [lower, '130'],
+                ]
+              : [[other, '120']]
+          ),
           tx
         );
       });
@@ -377,7 +382,7 @@ describe('FeedIngestService.ingest — its locks against a person’s edit (R78)
   }
 
   test('waiting on the higher id, a batch already holds the lower one and has appended nothing', async () => {
-    expect(await whileTheBatchWaitsOn('higher')).toEqual({
+    expect(await whileTheBatchWaitsOn('higher', 'both')).toEqual({
       blocked: true,
       otherRow: 'locked',
       observationLocks: ['free', 'free'],
@@ -386,7 +391,17 @@ describe('FeedIngestService.ingest — its locks against a person’s edit (R78)
   });
 
   test('waiting on the lower id, a batch holds neither, though it names the higher one first', async () => {
-    expect(await whileTheBatchWaitsOn('lower')).toEqual({
+    expect(await whileTheBatchWaitsOn('lower', 'both')).toEqual({
+      blocked: true,
+      otherRow: 'free',
+      observationLocks: ['free', 'free'],
+      outcomes: ['fulfilled', 'fulfilled'],
+    });
+  });
+
+  /** One it does not name it may zero, or move a row out of, after it wrote the others. */
+  test('a batch takes the holdings of its account it does not name with the others, in id order', async () => {
+    expect(await whileTheBatchWaitsOn('lower', 'the other')).toEqual({
       blocked: true,
       otherRow: 'free',
       observationLocks: ['free', 'free'],

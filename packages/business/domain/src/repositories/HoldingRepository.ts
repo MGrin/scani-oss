@@ -1,11 +1,15 @@
 import { BaseRepository, type DatabaseTransaction } from '@scani/db';
 import type { Holding, NewHolding, Token } from '@scani/db/schema';
 import * as schema from '@scani/db/schema';
+import { TRANSFER_REVIEW_CREATED_SOURCE, type TransferDestinationRef } from '@scani/shared';
 import { and, asc, desc, eq, gt, inArray, isNotNull, isNull, ne, type SQL, sql } from 'drizzle-orm';
 import { Service } from 'typedi';
 import { includedInTotalSql } from '../lib/holding-inclusion';
 import { effectiveScamProbability, notScamFor } from '../lib/scam-verdict';
 import { MANUAL_HOLDING_SOURCE } from '../services/holdings/balance-sync-sources';
+
+/** Ids bound in one statement. */
+const ID_CHUNK = 5000;
 
 /**
  * Type for holdings with full details including token, account, and institution info
@@ -795,8 +799,29 @@ export class HoldingRepository extends BaseRepository<Holding, NewHolding> {
 
   /**
    * The user's holdings, each row locked until the transaction ends, taken in
-   * ascending id order: two writers that lock overlapping sets in one order
-   * cannot each hold a row the other waits on. NO KEY UPDATE, as `lockOwned`,
+   * ascending id order.
+   *
+   * THE ORDER OF LOCKS, for every transaction that writes into holdings. Two
+   * that keep to it cannot each hold what the other waits on.
+   *
+   * 1. The row that names the work, where there is one: a feed input, a retired
+   *    answer, an import being undone, an agent's change being undone.
+   * 2. Every holding the transaction will write, or write a record of, in one
+   *    call of this method, both ends of a transfer included.
+   * 3. Their records, the balance observations and ledger rows, in any order:
+   *    whoever holds the holding is alone with them. A withdrawal is a record of
+   *    the holding it left, so its own lock is taken here, after that holding
+   *    and after the one the money goes to.
+   *
+   * Which holdings those are is read without a lock first (`findIdsOfTransfers`,
+   * `findIdsAtDestinations`, `findIdsInAccount`), and whatever is decided is read
+   * again under it. One that appears in between is locked late, and the worst of
+   * that is a transaction Postgres ends, never a wrong balance.
+   *
+   * Outside it stand the statements that write many ledger rows and no holding:
+   * bulk answers, the rules, categories and labels.
+   *
+   * NO KEY UPDATE, as `lockOwned`,
    * except the ids in `forUpdate`, which are locked FOR UPDATE: the level the
    * ledger upsert takes on a holding it writes into. Taking NO KEY UPDATE and
    * that later would be an upgrade, which waits on every uncommitted row naming
@@ -828,6 +853,90 @@ export class HoldingRepository extends BaseRepository<Holding, NewHolding> {
         .for(level);
       start = end;
     }
+  }
+
+  /**
+   * The holdings a change to these ledger rows' transfers reaches: each row's
+   * own, those of the rows paired with it, and those of the arrivals its answer
+   * wrote. `of` names the rows, or the account whose transfers are meant.
+   */
+  async findIdsOfTransfers(
+    userId: string,
+    of: readonly string[] | { accountId: string },
+    transaction: DatabaseTransaction
+  ): Promise<string[]> {
+    const t = schema.holdingTransactions;
+    const named = 'accountId' in of ? null : [...new Set(of)];
+    if (named?.length === 0) return [];
+    const found = new Set<string>();
+    for (let start = 0; start < (named?.length ?? 1); start += ID_CHUNK) {
+      const rows = named
+        ? inArray(t.id, named.slice(start, start + ID_CHUNK))
+        : sql`(${t.transferGroupId} IS NOT NULL OR ${t.transferReview} IS NOT NULL)
+            AND ${t.holdingId} IN (SELECT h.id FROM holdings h
+              WHERE h.account_id = ${(of as { accountId: string }).accountId}::uuid)`;
+      const ids = (await this.getDb(transaction).execute(sql`
+        WITH named AS (
+          SELECT id, holding_id, transfer_group_id FROM ${t} WHERE ${t.userId} = ${userId} AND ${rows}
+        ), legs AS (
+          SELECT id, holding_id FROM named
+          UNION
+          SELECT p.id, p.holding_id FROM named
+          JOIN holding_transactions p
+            ON p.transfer_group_id = named.transfer_group_id AND p.user_id = ${userId}
+        )
+        SELECT holding_id AS id FROM legs
+        UNION
+        SELECT a.holding_id FROM legs
+        JOIN holding_transactions a
+          ON a.external_id = legs.id::text
+          AND a.source = ${TRANSFER_REVIEW_CREATED_SOURCE} AND a.user_id = ${userId}
+      `)) as unknown as Array<{ id: string }>;
+      for (const { id } of ids) found.add(id);
+    }
+    return [...found];
+  }
+
+  /**
+   * The holdings that money leaving `sourceHoldingId` may land in: the one a
+   * destination names, or those its account has of the same token. None where
+   * the holding is still to be opened.
+   */
+  async findIdsAtDestinations(
+    userId: string,
+    sourceHoldingId: string,
+    destinations: readonly TransferDestinationRef[],
+    transaction: DatabaseTransaction
+  ): Promise<string[]> {
+    const named = destinations.flatMap((d) => (d.holdingId ? [d.holdingId] : []));
+    const accounts = destinations.flatMap((d) => (d.holdingId ? [] : [d.accountId]));
+    if (accounts.length === 0) return named;
+    const source = await this.findById(sourceHoldingId, transaction);
+    if (source === null) return named;
+    const held = await Promise.all(
+      accounts.map((id) => this.findIdsInAccount(userId, id, transaction, [source.tokenId]))
+    );
+    return [...named, ...held.flat()];
+  }
+
+  /** The account's holdings, hidden ones too; only those of `tokenIds` where given. */
+  async findIdsInAccount(
+    userId: string,
+    accountId: string,
+    transaction: DatabaseTransaction,
+    tokenIds?: readonly string[]
+  ): Promise<string[]> {
+    const rows = await this.getDb(transaction)
+      .select({ id: schema.holdings.id })
+      .from(schema.holdings)
+      .where(
+        and(
+          eq(schema.holdings.userId, userId),
+          eq(schema.holdings.accountId, accountId),
+          tokenIds ? inArray(schema.holdings.tokenId, [...tokenIds]) : undefined
+        )
+      );
+    return rows.map((row) => row.id);
   }
 
   /**

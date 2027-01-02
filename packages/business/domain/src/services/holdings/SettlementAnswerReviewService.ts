@@ -10,18 +10,18 @@ import {
   type GapAnswerReceipt,
   gapAnswerOutflowDecision,
   gapAnswerRowIds,
-  readGapAnswerReceipt,
 } from '../../lib/balances/gap-answer-receipt';
 import { unexplainedDrift } from '../../lib/balances/unexplained-drift';
-import { readCreatedDestination, readMovedDestinationAnchor } from '../../lib/created-destination';
-import { holdingIsUntouched } from '../../lib/holding-untouched';
+import { readCreatedDestination } from '../../lib/created-destination';
 import { HoldingBalanceObservationRepository } from '../../repositories/HoldingBalanceObservationRepository';
 import { HoldingCoverageRepository } from '../../repositories/HoldingCoverageRepository';
+import { HoldingRepository } from '../../repositories/HoldingRepository';
 import { HoldingTransactionRepository } from '../../repositories/HoldingTransactionRepository';
 import { type CacheWrite, HoldingCacheWriter } from '../feeds/HoldingCacheWriter';
 import { FoundationClassificationService } from '../foundation/FoundationClassificationService';
+import { TransferReviewService } from '../TransferReviewService';
+import { answerReceipts, lockAnswer } from './answer-receipts';
 import { BalanceGapService } from './BalanceGapService';
-import { holdingKindOf } from './balance-sync-sources';
 
 type Database = DatabaseTransaction | ReturnType<typeof getDb>;
 
@@ -59,7 +59,8 @@ type SettlementRetireRefusal =
   | 'gone'
   | 'not-redundant'
   | 'moves-another-holding'
-  | 'linked-elsewhere';
+  | 'linked-elsewhere'
+  | 'lowers-another-balance';
 
 type SettlementUndoRefusal = 'gone' | 'already-restored' | 'answered-since' | 'holding-gone';
 
@@ -106,7 +107,9 @@ interface ObservationSnapshot {
 @Service()
 export class SettlementAnswerReviewService {
   private readonly observations = Container.get(HoldingBalanceObservationRepository);
+  private readonly holdings = Container.get(HoldingRepository);
   private readonly gaps = Container.get(BalanceGapService);
+  private readonly transfers = Container.get(TransferReviewService);
   private readonly coverage = Container.get(HoldingCoverageRepository);
   private readonly ledger = Container.get(HoldingTransactionRepository);
   private readonly classification = Container.get(FoundationClassificationService);
@@ -140,10 +143,10 @@ export class SettlementAnswerReviewService {
    * A `partial` answer's remainder is an ordinary balance gap again afterwards,
    * since the observation's answer is cleared exactly as `undo` clears it.
    *
-   * `linked-elsewhere` refuses what a copy of the rows could not put back: a
-   * withdrawal whose transfer group reaches a row this removal would leave
-   * standing, an arrival that moved a destination's balance, or one that
-   * opened a person's holding something else is in by now.
+   * Two refusals are of what a copy of the rows could not put back:
+   * `linked-elsewhere`, a withdrawal whose transfer group reaches a row this
+   * removal would leave standing, and `lowers-another-balance`, an arrival
+   * whose reopen takes its amount off a balance that stays.
    */
   async retire(
     userId: string,
@@ -156,11 +159,7 @@ export class SettlementAnswerReviewService {
   > {
     if (!transaction)
       return getDb().transaction((tx) => this.retire(userId, observationId, opts, tx));
-    const observation = await this.observations.lockForGapAnswer(
-      observationId,
-      userId,
-      transaction
-    );
+    const observation = await lockAnswer(transaction, userId, observationId);
     if (!observation?.gapReview) return { refusal: 'gone' };
     const [assessed] = await this.assess(userId, transaction, observationId);
     if (!assessed) return { refusal: 'not-redundant' };
@@ -205,10 +204,8 @@ export class SettlementAnswerReviewService {
         );
       if (group.some((row) => !removedIds.has(row.id))) return { refusal: 'linked-elsewhere' };
     }
-    if (arrivals.some((row) => readMovedDestinationAnchor(row.sourceMetadata) === 'moved'))
-      return { refusal: 'linked-elsewhere' };
-    if (await this.opensHoldingThatStays(userId, arrivals, transaction))
-      return { refusal: 'linked-elsewhere' };
+    if (await this.transfers.reopenLowersBalance(transaction, userId, arrivals))
+      return { refusal: 'lowers-another-balance' };
 
     const rows = snapshotRows(schema.holdingTransactions, [...removedIds]);
     const kept: SQL[] = [];
@@ -256,31 +253,6 @@ export class SettlementAnswerReviewService {
     };
   }
 
-  /**
-   * Whether an arrival opened a holding that outlives it. The reopen takes the
-   * opening amount off such a holding, and the copy restores only a holding
-   * that was deleted whole. A feed's holding was opened at zero, so nothing
-   * comes off it.
-   */
-  private async opensHoldingThatStays(
-    userId: string,
-    arrivals: ReadonlyArray<{ id: string; holdingId: string; sourceMetadata: unknown }>,
-    transaction: DatabaseTransaction
-  ): Promise<boolean> {
-    const arrivalIds = arrivals.map((arrival) => arrival.id);
-    for (const arrival of arrivals) {
-      if (readCreatedDestination(arrival.sourceMetadata) !== 'created') continue;
-      const [holding] = await transaction
-        .select({ kind: schema.holdings.kind, source: schema.holdings.source })
-        .from(schema.holdings)
-        .where(eq(schema.holdings.id, arrival.holdingId));
-      if (!holding || holdingKindOf(holding) !== 'snapshot') continue;
-      if (!(await holdingIsUntouched(transaction, userId, arrival.holdingId, arrivalIds)))
-        return true;
-    }
-    return false;
-  }
-
   /** The owner keeps the answer; it leaves this review for good. */
   async keep(
     userId: string,
@@ -289,11 +261,7 @@ export class SettlementAnswerReviewService {
     transaction?: DatabaseTransaction
   ): Promise<boolean> {
     if (!transaction) return getDb().transaction((tx) => this.keep(userId, observationId, now, tx));
-    const observation = await this.observations.lockForGapAnswer(
-      observationId,
-      userId,
-      transaction
-    );
+    const observation = await lockAnswer(transaction, userId, observationId);
     if (!observation?.gapReview) return false;
     const metadata = (observation.sourceMetadata ?? {}) as Record<string, unknown>;
     const receipt = (await answerReceipts(transaction, userId, [observation])).get(observationId);
@@ -342,17 +310,23 @@ export class SettlementAnswerReviewService {
     if (!retired) return { refusal: 'gone' };
     if (retired.restoredAt) return { refusal: 'already-restored' };
 
-    const observation = retired.observationId
-      ? await this.observations.lockForGapAnswer(retired.observationId, userId, transaction)
-      : null;
-    if (observation?.gapReview) return { refusal: 'answered-since' };
-
     const rows = retired.rows as Record<string, unknown>[];
     const bundles = retired.removedHoldings as RemovedHolding[];
     const bundled = new Set(bundles.map((bundle) => String(bundle.holding.id)));
     const needed = [...new Set(rows.map((row) => String(row.holding_id)))].filter(
       (id) => !bundled.has(id)
     );
+    await this.holdings.lockInIdOrder(
+      userId,
+      [...(retired.holdingId ? [retired.holdingId] : []), ...needed, ...bundled],
+      new Set(),
+      transaction
+    );
+    const observation = retired.observationId
+      ? await this.observations.lockForGapAnswer(retired.observationId, userId, transaction)
+      : null;
+    if (observation?.gapReview) return { refusal: 'answered-since' };
+
     if (needed.length) {
       const present = await transaction
         .select({ id: schema.holdings.id })
@@ -417,7 +391,8 @@ export class SettlementAnswerReviewService {
     );
     await this.classification.labelHoldings(userId, unclassified, transaction);
     if (funded.length) await this.cache.apply(userId, funded, transaction);
-    if (stayed.length) await this.cache.refresh(userId, stayed, transaction);
+    // Every holding that was there gets its rows' money back on the balance shown.
+    await this.cache.refresh(userId, [...new Set([...needed, ...stayed])], transaction);
 
     let outcome: RestoredObservation = 'gone';
     if (observation) {
@@ -472,6 +447,7 @@ export class SettlementAnswerReviewService {
         holdingId: schema.holdingBalanceObservations.holdingId,
         observedAt: schema.holdingBalanceObservations.observedAt,
         sourceMetadata: schema.holdingBalanceObservations.sourceMetadata,
+        gapReview: schema.holdingBalanceObservations.gapReview,
         gapReviewedAt: schema.holdingBalanceObservations.gapReviewedAt,
       })
       .from(schema.holdingBalanceObservations)
@@ -587,67 +563,6 @@ export class SettlementAnswerReviewService {
       .limit(1);
     return !!row;
   }
-}
-
-/** The external id a balance edit gave its row before answers kept a receipt. */
-const legacyAnswerExternalId = (observedAt: Date) => `manual-edit:${observedAt.toISOString()}`;
-
-/**
- * Each answered observation's receipt. An answer given through
- * `BalanceGapService.answer` carries one in `source_metadata.gapAnswer`; one
- * given as a balance edit before that existed carries none, and its row is
- * found by the external id the edit stamped from the observation's own time.
- * Production's answers are all of the second kind, so without this the review
- * never lists them.
- */
-async function answerReceipts(
-  database: Database,
-  userId: string,
-  observations: ReadonlyArray<{
-    id: string;
-    holdingId: string;
-    observedAt: Date;
-    sourceMetadata: unknown;
-    gapReviewedAt: Date | null;
-  }>
-): Promise<Map<string, GapAnswerReceipt>> {
-  const receipts = new Map<string, GapAnswerReceipt>();
-  const legacy = observations.filter((observation) => {
-    const receipt = readGapAnswerReceipt(observation.sourceMetadata);
-    if (receipt) receipts.set(observation.id, receipt);
-    return !receipt;
-  });
-  if (legacy.length === 0) return receipts;
-  const rows = await database
-    .select({
-      id: schema.holdingTransactions.id,
-      holdingId: schema.holdingTransactions.holdingId,
-      externalId: schema.holdingTransactions.externalId,
-    })
-    .from(schema.holdingTransactions)
-    .where(
-      and(
-        eq(schema.holdingTransactions.userId, userId),
-        inArray(schema.holdingTransactions.source, [...GAP_ANSWER_ROW_SOURCES]),
-        inArray(
-          schema.holdingTransactions.externalId,
-          legacy.map((observation) => legacyAnswerExternalId(observation.observedAt))
-        )
-      )
-    );
-  for (const observation of legacy) {
-    const row = rows.find(
-      (candidate) =>
-        candidate.holdingId === observation.holdingId &&
-        candidate.externalId === legacyAnswerExternalId(observation.observedAt)
-    );
-    if (row)
-      receipts.set(observation.id, {
-        transactionId: row.id,
-        answeredAt: observation.gapReviewedAt?.toISOString(),
-      });
-  }
-  return receipts;
 }
 
 function group(assessed: Assessed[]): SettlementAnswerHolding[] {

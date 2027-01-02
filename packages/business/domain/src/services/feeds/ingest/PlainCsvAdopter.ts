@@ -53,6 +53,24 @@ function sameCells(a: Cells, b: Cells): boolean {
   return Object.keys(a).every((name) => !(name in b) || text(a[name]) === text(b[name]));
 }
 
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * Whether the one stored row and the one row of the file under an id can be the
+ * same event although a cell differs: the money moved within a day, or is the
+ * same amount, whose sign the old reading could not tell. An id found on two
+ * unlike events is no proof.
+ */
+function sameEvent(old: StoredRow, now: FileRow): boolean {
+  return old.rows.some((was) =>
+    [...now.money.values()].some(
+      (is) =>
+        Math.abs(was.occurredAt.getTime() - is.occurredAt.getTime()) < DAY_MS ||
+        new Decimal(was.quantity).abs().eq(new Decimal(is.quantity).abs())
+    )
+  );
+}
+
 function push<K, V>(map: Map<K, V[]>, key: K, value: V): void {
   const held = map.get(key);
   if (held) held.push(value);
@@ -111,12 +129,15 @@ export class PlainCsvAdopter {
     for (const [base, olds] of stored) {
       const candidates = file.get(base);
       if (!candidates) continue;
-      // One id in both readings is the same row. Where it repeats, as for two
+      // One id in both readings is the same row, unless neither its day nor its
+      // amount fits (`sameEvent`). Where it repeats, as for two
       // equal payments with no id of their own, only equal cells tell which.
       const alone = olds.length === 1 && candidates.length === 1;
       const free = new Set(candidates);
       for (const old of olds) {
-        const match = [...free].find((row) => alone || sameCells(old.cells, row.cells));
+        const match = [...free].find(
+          (row) => sameCells(old.cells, row.cells) || (alone && sameEvent(old, row))
+        );
         if (match) free.delete(match);
         for (const row of old.rows) {
           if (new Decimal(row.quantity).isZero()) continue;

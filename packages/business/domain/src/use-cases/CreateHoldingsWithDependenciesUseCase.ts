@@ -279,6 +279,12 @@ export class CreateHoldingsWithDependenciesUseCase {
       }
 
       const updatedHoldingIds: string[] = [];
+      await this.holdingRepository.lockInIdOrder(
+        userId,
+        (input.updateHoldings ?? []).map((update) => update.holdingId),
+        new Set(),
+        tx
+      );
       for (const update of input.updateHoldings ?? []) {
         const existing = await this.holdingRepository.findById(update.holdingId, tx);
         if (!existing) {

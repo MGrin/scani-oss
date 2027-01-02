@@ -61,6 +61,7 @@ function holdingLookupReturns(row: unknown): void {
   Container.set(HoldingRepository, {
     findById: async () => row,
     findUnsyncedByAccountAndTokens: async () => [],
+    lockInIdOrder: async () => undefined,
   } as unknown as HoldingRepository);
 }
 

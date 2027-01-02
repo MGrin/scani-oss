@@ -48,6 +48,12 @@ export const settlementAnswersRouter = router({
               message:
                 'This answer is linked to another transaction, so it cannot be retired here. Undo it from the balance review instead',
             });
+          case 'lowers-another-balance':
+            throw new TRPCError({
+              code: 'CONFLICT',
+              message:
+                'Retiring this would also lower the balance of the account the money went to, and Undo could not put that back. Undo the explanation from the answered balance changes instead',
+            });
           case 'not-redundant':
             throw new TRPCError({
               code: 'CONFLICT',

@@ -22,7 +22,12 @@ import {
 import { SYNC_CAPTURE_SOURCE } from '../../foundation/legacy-ledger-kinds';
 import { ObservationLabeller } from '../../foundation/ObservationLabeller';
 import { TransferDestinationOpener } from '../../TransferDestinationOpener';
-import { adoptTypedDeposit, anchorIsUnobserved, MIRROR_LEG_SOURCE } from '../../transfer-arrival';
+import {
+  adoptTypedDeposit,
+  amountTakenOut,
+  anchorIsUnobserved,
+  MIRROR_LEG_SOURCE,
+} from '../../transfer-arrival';
 import { deterministicUuid } from '../deterministic-id';
 import { HoldingCacheWriter } from '../HoldingCacheWriter';
 
@@ -138,6 +143,10 @@ export class MirrorLegWriter {
       };
     }
 
+    // Before its records. An import took it with its own (`FeedClassifier.legHoldings`).
+    if (existing) {
+      await this.holdings.lockInIdOrder(source.userId, [existing.id], new Set(), tx);
+    }
     const landing = existing
       ? await this.reuse(existing, source, quantity, tx)
       : await this.open(destination, source, quantity, tx);
@@ -245,7 +254,11 @@ export class MirrorLegWriter {
       quantity,
       source.occurredAt
     );
-    const movedAnchor = adopted === null && anchorIsUnobserved(holding);
+    // An answer about this payment that a person took back may have left it in.
+    const movedAnchor =
+      adopted === null &&
+      anchorIsUnobserved(holding) &&
+      (await amountTakenOut(tx, source.rowId, holding.id)).get(holding.id) !== false;
     let observationId: string | null = null;
     if (movedAnchor) {
       // The engine's balance, under the row lock it takes, not the column read

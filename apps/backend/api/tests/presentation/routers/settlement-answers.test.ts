@@ -74,6 +74,7 @@ describe('settlementAnswers router', () => {
     for (const [refusal, code] of [
       ['not-redundant', 'CONFLICT'],
       ['linked-elsewhere', 'CONFLICT'],
+      ['lowers-another-balance', 'CONFLICT'],
       ['gone', 'NOT_FOUND'],
     ] as const) {
       stub({ retire: { refusal } });

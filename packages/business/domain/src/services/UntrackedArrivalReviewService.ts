@@ -99,13 +99,14 @@ export class UntrackedArrivalReviewService {
     });
   }
 
-  /** The question `key` names, if it is still asked; the outflow row is locked for the answer. */
+  /** The question `key` names, if it is still asked; the outflow row is locked for the answer, after both holdings. */
   private async asked(
     userId: string,
     key: UntrackedArrivalKey,
     tx: DatabaseTransaction
   ): Promise<UntrackedArrivalQuestion> {
     const ht = schema.holdingTransactions;
+    await this.reviews.lockTransfers(tx, userId, [key.outflowId, key.inflowId]);
     await tx
       .select({ id: ht.id })
       .from(ht)

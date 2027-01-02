@@ -15,10 +15,12 @@
 
 import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import { randomUUID } from 'node:crypto';
+import type { DatabaseTransaction } from '@scani/db';
 import { db } from '@scani/db/connection';
 import * as schema from '@scani/db/schema';
 import { counterpartyFromPayload, normalizeCounterparty, undoEntriesFor } from '@scani/shared';
-import { and, asc, desc, eq, inArray } from 'drizzle-orm';
+import Decimal from 'decimal.js';
+import { and, asc, desc, eq, inArray, sql } from 'drizzle-orm';
 import { Container } from 'typedi';
 
 import { counterpartyKeySql, pendingPredicate } from '../../src/lib/transfer-review-queue';
@@ -26,7 +28,10 @@ import { sameHoldingRepairPlan, unlinkPairRefusal } from '../../src/lib/transfer
 import { upstreamEventKey } from '../../src/lib/upstream-event';
 import { HoldingBalanceObservationRepository } from '../../src/repositories/HoldingBalanceObservationRepository';
 import { BalanceSyncOwnershipService } from '../../src/services/accounts/BalanceSyncOwnershipService';
+import { MirrorLegWriter } from '../../src/services/feeds/classification/MirrorLegWriter';
+import { HoldingCacheWriter } from '../../src/services/feeds/HoldingCacheWriter';
 import { FoundationClassificationService } from '../../src/services/foundation/FoundationClassificationService';
+import { BalanceGapService } from '../../src/services/holdings/BalanceGapService';
 import { HOLDING_OPEN_OBSERVATION_SOURCE } from '../../src/services/holdings/HoldingService';
 import {
   MalformedCursorError,
@@ -40,7 +45,13 @@ import { seedHoldingCache } from '../../test/helpers/engine-guard';
 import { seedReading } from '../../test/helpers/factories-extra';
 import { expectHistoryUnchanged, type HistoryReading } from '../../test/helpers/history-neutrality';
 import { expectLabelsSettled } from '../../test/helpers/labels-settled';
-import { raceBehind } from '../../test/helpers/lock-wait';
+import {
+  backendPid,
+  latch,
+  outcomeOf,
+  raceBehind,
+  waitUntilBlocked,
+} from '../../test/helpers/lock-wait';
 
 // Container stubs are process-global; put back whatever this file changes
 // so no later test file resolves them (SC-448).
@@ -2344,10 +2355,11 @@ describe('TransferReviewService — reopening an answer that had to create its d
     return outId;
   }
 
-  async function answerInto(f: Fixture, outId: string) {
+  async function answerInto(f: Fixture, outId: string, observedEvent = false) {
     expect(
       await service().resolve(f.userId, outId, 'internal', {
         destination: { accountId: f.emptyAccountId, holdingId: null },
+        observedEvent,
       })
     ).toEqual({ ok: true });
   }
@@ -2416,6 +2428,460 @@ describe('TransferReviewService — reopening an answer that had to create its d
     expect(await balanceIn(f)).toEqual(['220']);
     await answerInto(f, second);
     expect(await balanceIn(f)).toEqual(['250']);
+  });
+
+  const typed = (
+    holdingId: string,
+    balance: string,
+    editCause?: 'flow' | 'growth' | 'correction'
+  ) =>
+    Container.get(UpdateHoldingUseCase).execute(
+      holdingId,
+      { balance, ...(editCause ? { editCause } : {}) },
+      fixture!.userId
+    );
+
+  /** Opened at 200, then the person's 1000, which the undo leaves as it is. */
+  async function undoneAfterTyping(f: Fixture, name: string) {
+    const { outId, holdingId } = await answerIntoEmptyAccount(f, {
+      quantity: '200',
+      externalId: name,
+    });
+    await typed(holdingId, '1000');
+    expect(await service().reopen(f.userId, outId)).toBe(true);
+    expect(await balanceIn(f)).toEqual(['1000']);
+    return { outId, holdingId };
+  }
+
+  /** Opened at 200 with 30 from elsewhere in it, and the undo takes the 200 out. */
+  async function undoneBesideAnother(f: Fixture, name: string) {
+    const { outId, holdingId } = await answerIntoEmptyAccount(f, {
+      quantity: '200',
+      externalId: name,
+    });
+    await answerAnother(f, '30', `${name}-other`);
+    expect(await service().reopen(f.userId, outId)).toBe(true);
+    expect(await balanceIn(f)).toEqual(['30']);
+    return { outId, holdingId };
+  }
+
+  test('a balance typed over an opened holding is the same after the answer is reopened and given again, three times', async () => {
+    const f = fixture!;
+    const { outId } = await undoneAfterTyping(f, 'typed-rounds');
+    for (let round = 0; round < 3; round++) {
+      await answerInto(f, outId);
+      expect(await balanceIn(f)).toEqual(['1000']);
+      expect(await service().reopen(f.userId, outId)).toBe(true);
+      expect(await service().reopen(f.userId, outId)).toBe(false);
+      expect(await balanceIn(f)).toEqual(['1000']);
+    }
+  });
+
+  test('a balance typed again between the second answer and its undo stays too', async () => {
+    const f = fixture!;
+    const { outId, holdingId } = await undoneAfterTyping(f, 'typed-later');
+    await answerInto(f, outId);
+    await typed(holdingId, '900');
+    expect(await service().reopen(f.userId, outId)).toBe(true);
+    expect(await balanceIn(f)).toEqual(['900']);
+    await answerInto(f, outId);
+    expect(await balanceIn(f)).toEqual(['900']);
+  });
+
+  test.each([{ order: [0, 1] }, { order: [1, 0] }])(
+    'two payments into one holding, a balance typed, both undone and answered again in order $order, keep it',
+    async ({ order }) => {
+      const f = fixture!;
+      const name = `two-${order.join('')}`;
+      const first = await answerIntoEmptyAccount(f, { quantity: '200', externalId: `${name}-1` });
+      const ids = [first.outId, await answerAnother(f, '30', `${name}-2`)];
+      await typed(first.holdingId, '1000');
+      for (const outId of ids) expect(await service().reopen(f.userId, outId)).toBe(true);
+      // The second one moved a balance that was there: its 30 comes off and goes back on.
+      expect(await balanceIn(f)).toEqual(['970']);
+      for (const i of order) await answerInto(f, ids[i]!);
+      expect(await balanceIn(f)).toEqual(['1000']);
+    }
+  );
+
+  test.each([{ order: [0, 1] }, { order: [1, 0] }])(
+    'two payments the undo left in a typed balance are both still known, answered again in order $order',
+    async ({ order }) => {
+      const f = fixture!;
+      const name = `both-in-${order.join('')}`;
+      const { outId, holdingId } = await undoneAfterTyping(f, `${name}-1`);
+      const second = await insertOutflow(f, {
+        at: anchor(),
+        quantity: '-30',
+        externalId: `${name}-2`,
+      });
+      // An observed event moves nothing, so its undo leaves its amount in as well.
+      await answerInto(f, second, true);
+      expect(await service().reopen(f.userId, second)).toBe(true);
+      const ids = [outId, second];
+      for (const i of order) await answerInto(f, ids[i]!);
+      expect(await balanceIn(f)).toEqual(['1000']);
+      expect((await holdingsIn(f, f.emptyAccountId))[0]?.id).toBe(holdingId);
+    }
+  );
+
+  const sendByRule = async (f: Fixture, quantity: string, externalId: string) => {
+    const rowId = await insertOutflow(f, { at: anchor(), quantity: `-${quantity}`, externalId });
+    const [input] = await db
+      .insert(schema.feedInputs)
+      .values({ userId: f.userId, accountId: f.outAccountId, source: externalId })
+      .returning();
+    const written = await db.transaction((tx) =>
+      Container.get(MirrorLegWriter).write(
+        {
+          userId: f.userId,
+          accountId: f.outAccountId,
+          rowId,
+          externalId,
+          inputId: input!.id,
+          tokenId: f.tokenId,
+          amount: `-${quantity}`,
+          occurredAt: anchor(),
+          counterparty: null,
+        },
+        f.emptyAccountId,
+        tx
+      )
+    );
+    expect(written).toMatchObject({ created: false });
+  };
+
+  const BETWEEN: Array<{
+    what: string;
+    write: (f: Fixture, holdingId: string, name: string) => Promise<unknown>;
+    /** The holding is a feed's from then on, and no answer moves a feed's balance. */
+    becomesFeed?: true;
+  }> = [
+    { what: 'another answer', write: (f, _id, name) => answerAnother(f, '300', `${name}-more`) },
+    { what: 'a rule', write: (f, _id, name) => sendByRule(f, '300', `${name}-rule`) },
+    {
+      what: 'an imported row',
+      becomesFeed: true,
+      write: async (f, holdingId, name) => {
+        await db
+          .update(schema.holdings)
+          .set({ kind: 'feed' })
+          .where(eq(schema.holdings.id, holdingId));
+        await db.insert(schema.holdingTransactions).values({
+          userId: f.userId,
+          holdingId,
+          tokenId: f.tokenId,
+          kind: 'deposit',
+          quantity: '50',
+          occurredAt: new Date(),
+          source: 'statement',
+          externalId: `${name}-row`,
+        });
+        await db.transaction((tx) =>
+          Container.get(HoldingCacheWriter).refresh(f.userId, [holdingId], tx)
+        );
+      },
+    },
+    {
+      what: 'a balance read from a file',
+      write: async (f, holdingId) => {
+        await db.insert(schema.holdingBalanceObservations).values({
+          userId: f.userId,
+          holdingId,
+          balance: '1100',
+          observedAt: new Date(),
+          source: 'statement-close',
+          role: 'snapshot',
+          authority: 'statement',
+        });
+        await db.transaction((tx) =>
+          Container.get(HoldingCacheWriter).refresh(f.userId, [holdingId], tx)
+        );
+      },
+    },
+    {
+      what: 'a refresh',
+      write: (f, holdingId) =>
+        db.transaction((tx) =>
+          Container.get(HoldingCacheWriter).refresh(f.userId, [holdingId], tx)
+        ),
+    },
+    { what: 'money the person added', write: (_f, id) => typed(id, '1050', 'flow') },
+    { what: 'growth the person typed', write: (_f, id) => typed(id, '1050', 'growth') },
+    {
+      what: 'the same number typed again',
+      write: async (f, id) => typed(id, (await balanceIn(f))[0]!),
+    },
+    {
+      what: 'the payment read from its file anew',
+      write: (_f, _id, name) =>
+        db
+          .update(schema.holdingTransactions)
+          .set({ externalId: `${name}-anew` })
+          .where(eq(schema.holdingTransactions.externalId, name)),
+    },
+  ];
+
+  test.each(BETWEEN)('an amount the undo left in is not added after $what', async (row) => {
+    const f = fixture!;
+    const name = `in-${row.what}`;
+    const { outId, holdingId } = await undoneAfterTyping(f, name);
+    await row.write(f, holdingId, name);
+    const [before] = await balanceIn(f);
+    await answerInto(f, outId);
+    expect(await balanceIn(f)).toEqual([before!]);
+  });
+
+  // An observed event adds nothing by itself, so only the note can bring the 200 back.
+  test.each(BETWEEN)('an amount the undo took out goes back in after $what', async (row) => {
+    const f = fixture!;
+    const name = `out-${row.what}`;
+    const { outId, holdingId } = await undoneBesideAnother(f, name);
+    await row.write(f, holdingId, name);
+    const [before] = await balanceIn(f);
+    await answerInto(f, outId, true);
+    expect(await balanceIn(f)).toEqual([
+      new Decimal(before!).add(row.becomesFeed ? 0 : 200).toString(),
+    ]);
+  });
+
+  test.each([{ cause: undefined }, { cause: 'correction' as const }])(
+    'a new balance typed after the undo ends what it noted, and the ordinary rule holds ($cause)',
+    async ({ cause }) => {
+      const f = fixture!;
+      const { outId, holdingId } = await undoneAfterTyping(f, `ended-${cause}`);
+      await typed(holdingId, '900', cause);
+      await answerInto(f, outId);
+      expect(await balanceIn(f)).toEqual(['1100']);
+    }
+  );
+
+  /** 50 declared into the holding from another one, and taken back. */
+  async function declaredAndTakenBack(f: Fixture, holdingId: string) {
+    await setBalance(f.outHoldingId, '4000');
+    const before = await balanceIn(f);
+    await new RecordHoldingMovementUseCase().execute(
+      {
+        holdingId: f.outHoldingId,
+        direction: 'transfer',
+        amount: '50',
+        occurredAt: anchor().toISOString(),
+        destinationAccountId: f.emptyAccountId,
+        destinationHoldingId: holdingId,
+      },
+      f.userId
+    );
+    expect(await balanceIn(f)).toEqual([new Decimal(before[0]!).add(50).toString()]);
+    const [leg] = await db
+      .select({ id: schema.holdingTransactions.id })
+      .from(schema.holdingTransactions)
+      .where(
+        and(
+          eq(schema.holdingTransactions.holdingId, f.outHoldingId),
+          eq(schema.holdingTransactions.source, 'user-balance-edit')
+        )
+      );
+    expect(await service().reopen(f.userId, leg!.id)).toBe(true);
+    expect(await balanceIn(f)).toEqual(before);
+  }
+
+  test('a declared transfer taken back is no typed balance: an amount left in is not added again', async () => {
+    const f = fixture!;
+    const { outId, holdingId } = await undoneAfterTyping(f, 'declared-in');
+    await declaredAndTakenBack(f, holdingId);
+    await answerInto(f, outId);
+    expect(await balanceIn(f)).toEqual(['1000']);
+  });
+
+  test('a declared transfer taken back is no typed balance: an amount taken out goes back in', async () => {
+    const f = fixture!;
+    const { outId, holdingId } = await undoneBesideAnother(f, 'declared-out');
+    await declaredAndTakenBack(f, holdingId);
+    await answerInto(f, outId, true);
+    expect(await balanceIn(f)).toEqual(['230']);
+  });
+
+  test.each(['whole', 'divided'] as const)(
+    'of two equal answers given at once, %s, the second is refused and the amount goes in once',
+    async (kind) => {
+      const f = fixture!;
+      const { outId, holdingId } = await undoneBesideAnother(f, `at-once-${kind}`);
+      const destination = { accountId: f.emptyAccountId, holdingId };
+      const results: unknown[] = [];
+      const give = async (tx: DatabaseTransaction) => {
+        results.push(
+          kind === 'whole'
+            ? await service().resolve(f.userId, outId, 'internal', { destination, transaction: tx })
+            : await service().resolveSplit(
+                f.userId,
+                outId,
+                [
+                  { decision: 'internal', quantity: '150', destination },
+                  { decision: 'left_control', quantity: '50' },
+                ],
+                { transaction: tx }
+              )
+        );
+      };
+
+      expect(await raceBehind(give, give)).toBe(true);
+      expect(results).toEqual([{ ok: true }, { ok: false, reason: 'gone' }]);
+      expect(await balanceIn(f)).toEqual([kind === 'whole' ? '230' : '180']);
+      expect(await service().reopen(f.userId, outId)).toBe(true);
+      expect(await balanceIn(f)).toEqual(['30']);
+    }
+  );
+
+  /** A balance typed with no reason, then explained in Review as money in or out. */
+  async function explainedTo(holdingId: string, balance: string) {
+    await typed(holdingId, balance);
+    const [newest] = await db
+      .select({ id: schema.holdingBalanceObservations.id })
+      .from(schema.holdingBalanceObservations)
+      .where(eq(schema.holdingBalanceObservations.holdingId, holdingId))
+      .orderBy(desc(schema.holdingBalanceObservations.createdAt))
+      .limit(1);
+    const answered = await new BalanceGapService().answer(fixture!.userId, {
+      observationId: newest!.id,
+      answer: 'flow',
+    });
+    expect(answered).toMatchObject({ result: { wroteKind: 'deposit' } });
+    return newest!.id;
+  }
+
+  test('an explanation undone while a transfer into its holding is undone: both are, with no deadlock', async () => {
+    const f = fixture!;
+    const { outId, holdingId } = await answerIntoEmptyAccount(f, {
+      quantity: '200',
+      externalId: 'order-held',
+    });
+    const observationId = await explainedTo(holdingId, '250');
+
+    // Held once the explanation's record is locked, until the other undo waits.
+    const atRecord = latch();
+    const proceed = latch();
+    const observations = Container.get(HoldingBalanceObservationRepository);
+    const lock = observations.lockForGapAnswer.bind(observations);
+    const gate = spyOn(observations, 'lockForGapAnswer').mockImplementation(async (...args) => {
+      const row = await lock(...args);
+      atRecord.open();
+      await proceed.passed;
+      return row;
+    });
+    let gapPid: number | undefined;
+    let transferPid: number | undefined;
+    const gap = db.transaction(async (tx) => {
+      gapPid = await backendPid(tx);
+      return await new BalanceGapService().undo(f.userId, observationId, tx);
+    });
+    let transfer: Promise<unknown> = Promise.resolve();
+    let blocked = false;
+    try {
+      await Promise.race([atRecord.passed, gap]);
+      transfer = db.transaction(async (tx) => {
+        transferPid = await backendPid(tx);
+        return await service().reopen(f.userId, outId, tx);
+      });
+      blocked = await waitUntilBlocked({ pid: () => transferPid, settled: transfer }, gapPid!);
+    } finally {
+      proceed.open();
+      gate.mockRestore();
+    }
+    const outcomes = await Promise.allSettled([gap, transfer]);
+
+    expect({ blocked, outcomes: outcomes.map(outcomeOf) }).toEqual({
+      blocked: true,
+      outcomes: ['fulfilled', 'fulfilled'],
+    });
+    expect(await balanceIn(f)).toEqual(['250']);
+  });
+
+  test('explanations and transfers undone at once in one holding, 20 rounds, never deadlock', async () => {
+    const f = fixture!;
+    const { outId, holdingId } = await answerIntoEmptyAccount(f, {
+      quantity: '200',
+      externalId: 'order-rounds',
+    });
+    const outcomes: string[] = [];
+    for (let round = 0; round < 20; round++) {
+      if (round > 0) await answerInto(f, outId);
+      const observationId = await explainedTo(holdingId, String(300 + round));
+      const undoGap = () => new BalanceGapService().undo(f.userId, observationId);
+      const undoTransfer = () => service().reopen(f.userId, outId);
+      const both = round % 2 ? [undoGap(), undoTransfer()] : [undoTransfer(), undoGap()];
+      outcomes.push(...(await Promise.allSettled(both)).map(outcomeOf));
+      expect(await balanceIn(f)).toEqual([String(300 + round)]);
+    }
+    expect(outcomes).toEqual(outcomes.map(() => 'fulfilled'));
+  }, 60_000);
+
+  test('an answer waiting for the holding the money goes to does not hold the withdrawal yet', async () => {
+    const f = fixture!;
+    const { outId, holdingId } = await undoneBesideAnother(f, 'order-answer');
+    // What an import of both accounts does: both holdings first, then the rows.
+    const locked = latch();
+    const proceed = latch();
+    let importPid: number | undefined;
+    let answerPid: number | undefined;
+    const importing = db.transaction(async (tx) => {
+      importPid = await backendPid(tx);
+      await tx
+        .select({ id: schema.holdings.id })
+        .from(schema.holdings)
+        .where(eq(schema.holdings.id, holdingId))
+        .for('update');
+      locked.open();
+      await proceed.passed;
+      await tx
+        .update(schema.holdingTransactions)
+        .set({ description: 'read again' })
+        .where(eq(schema.holdingTransactions.id, outId));
+    });
+    let answering: Promise<unknown> = Promise.resolve();
+    let blocked = false;
+    try {
+      await Promise.race([locked.passed, importing]);
+      answering = db.transaction(async (tx) => {
+        answerPid = await backendPid(tx);
+        return await service().resolve(f.userId, outId, 'internal', {
+          destination: { accountId: f.emptyAccountId, holdingId },
+          transaction: tx,
+        });
+      });
+      blocked = await waitUntilBlocked({ pid: () => answerPid, settled: answering }, importPid!);
+    } finally {
+      proceed.open();
+    }
+    const outcomes = await Promise.allSettled([importing, answering]);
+
+    expect({ blocked, outcomes: outcomes.map(outcomeOf) }).toEqual({
+      blocked: true,
+      outcomes: ['fulfilled', 'fulfilled'],
+    });
+    expect(await balanceIn(f)).toEqual(['230']);
+  });
+
+  test('an undo from a version that noted nothing is answered again as it always was', async () => {
+    const f = fixture!;
+    const { outId, holdingId } = await undoneAfterTyping(f, 'no-note');
+    await db
+      .update(schema.holdingBalanceObservations)
+      .set({
+        sourceMetadata: sql`${schema.holdingBalanceObservations.sourceMetadata} - 'undoneTransfers'`,
+      })
+      .where(eq(schema.holdingBalanceObservations.holdingId, holdingId));
+    await answerInto(f, outId);
+    expect(await balanceIn(f)).toEqual(['1200']);
+  });
+
+  test('the picker says that an amount still in the balance will not move it', async () => {
+    const f = fixture!;
+    const { outId, holdingId } = await undoneAfterTyping(f, 'picker-in');
+    const offered = await service().listDestinations(f.userId, outId);
+    expect(offered.find((d) => d.holdingId === holdingId)?.movesBalance).toBe(false);
+    const other = await insertOutflow(f, { at: anchor(), quantity: '-5', externalId: 'picker-2' });
+    const again = await service().listDestinations(f.userId, other);
+    expect(again.find((d) => d.holdingId === holdingId)?.movesBalance).toBe(true);
   });
 
   test('an arrival carrying no marker at all is left alone', async () => {

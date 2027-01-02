@@ -204,7 +204,14 @@ export interface PersonAuthoredOverlap {
 /** A row a plain bank CSV wrote, as `PlainCsvAdopter` reads it. */
 export type PlainCsvRow = Pick<
   HoldingTransaction,
-  'id' | 'externalId' | 'inputId' | 'holdingId' | 'tokenId' | 'quantity' | 'rawPayload'
+  | 'id'
+  | 'externalId'
+  | 'inputId'
+  | 'holdingId'
+  | 'tokenId'
+  | 'quantity'
+  | 'occurredAt'
+  | 'rawPayload'
 >;
 
 /** A row that already carries a key a file writes, with what was decided about it. */
@@ -986,6 +993,7 @@ export class HoldingTransactionRepository extends BaseRepository<
         holdingId: t.holdingId,
         tokenId: t.tokenId,
         quantity: t.quantity,
+        occurredAt: t.occurredAt,
         rawPayload: t.rawPayload,
       })
       .from(t)
