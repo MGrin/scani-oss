@@ -1,5 +1,6 @@
 import type { DatabaseTransaction } from '@scani/db';
 import type { Institution } from '@scani/db/schema';
+import { withTransaction } from '@scani/db/transaction';
 import type { CreateInstitutionInput } from '@scani/shared';
 import Decimal from 'decimal.js';
 import { Container, Service } from 'typedi';
@@ -20,6 +21,8 @@ type InstitutionSummary = {
   /** Signed: `"0"`, or the negative sum of its accounts' debt (SC-1463). */
   totalDebt: string;
 };
+
+export type InstitutionRemoval = 'removed' | 'not-found' | 'not-own' | 'has-accounts' | 'in-use';
 
 @Service()
 export class InstitutionService extends BaseService {
@@ -133,6 +136,31 @@ export class InstitutionService extends BaseService {
       if (raced) return { institution: raced, created: false };
       throw this.handleError(error, 'ensureFromSite');
     }
+  }
+
+  /**
+   * Removes an institution the user typed in, once nothing refers to it.
+   *
+   * The references are read after the row lock and in a statement of their own:
+   * an account being added at the same moment either commits first and is seen
+   * here, or waits for the lock and then finds no institution. Read before the
+   * lock, such an account would be deleted by the cascade.
+   */
+  async removeOwnInstitution(userId: string, institutionId: string): Promise<InstitutionRemoval> {
+    return withTransaction(
+      async (tx) => {
+        if (!(await this.institutionRepository.lockOwn(institutionId, userId, tx))) {
+          const visible = await this.institutionRepository.isVisibleTo(institutionId, userId, tx);
+          return visible ? 'not-own' : 'not-found';
+        }
+        const references = await this.institutionRepository.findReferences(institutionId, tx);
+        if (references.accounts) return 'has-accounts';
+        if (references.other) return 'in-use';
+        await this.institutionRepository.delete(institutionId, tx);
+        return 'removed';
+      },
+      { name: 'remove-own-institution' }
+    );
   }
 
   /**

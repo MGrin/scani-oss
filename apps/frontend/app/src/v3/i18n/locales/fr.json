@@ -284,7 +284,19 @@
         "type": "Type",
         "website": "Site web",
         "noWebsite": "Aucun enregistré",
-        "description": "Description"
+        "description": "Description",
+        "unused": {
+          "title": "Ajoutés par vous, sans compte",
+          "body": "Établissements que vous avez saisis et qu’aucun compte n’utilise. Supprimez ceux dont vous n’avez plus besoin.",
+          "remove": "Supprimer",
+          "removeNamed": "Supprimer {{name}}",
+          "consequence": "{{name}} quitte votre liste d’établissements et ne peut plus être choisi pour un compte. Vos comptes et vos chiffres ne changent pas. Pour l’utiliser à nouveau, ajoutez-le de nouveau.",
+          "removed": "{{name}} supprimé",
+          "removeFailed": "{{name}} n’a pas été supprimé",
+          "hasAccounts": "Il a encore des comptes, peut-être masqués. Supprimez-les d’abord.",
+          "inUse": "Une connexion, un portefeuille ou un jeton masqué l’utilise encore.",
+          "shared": "Il est partagé avec tout le monde. Vous ne pouvez supprimer que les établissements que vous avez ajoutés à la main."
+        }
       }
     },
     "realizedLedger": {
