@@ -202,7 +202,7 @@ describe('the rebuild after an import reaches the oldest row it wrote', () => {
         new Date(Date.now() - 86_400_000).toISOString().slice(0, 10),
     } as unknown as PortfolioValueDailyRepository);
     Container.set(HoldingRepository, {
-      hasHoldingCreatedAfter: async () => false,
+      findRolledUpCreatedAfter: async () => [],
     } as unknown as HoldingRepository);
     Container.set(BullMqEnqueueService, {
       add: async (_d: unknown, payload: { requestId: string; lookbackDays: number }) => {
@@ -269,7 +269,7 @@ describe("an import that wrote rows reconciles the user's bills", () => {
         new Date(Date.now() - 86_400_000).toISOString().slice(0, 10),
     } as unknown as PortfolioValueDailyRepository);
     Container.set(HoldingRepository, {
-      hasHoldingCreatedAfter: async () => false,
+      findRolledUpCreatedAfter: async () => [],
     } as unknown as HoldingRepository);
     Container.set(BullMqEnqueueService, {
       add: async () => undefined,

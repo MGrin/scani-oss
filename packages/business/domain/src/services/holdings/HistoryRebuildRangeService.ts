@@ -3,7 +3,9 @@ import { Decimal } from '@scani/shared';
 import { Container, Service } from 'typedi';
 import { HoldingBalanceObservationRepository } from '../../repositories/HoldingBalanceObservationRepository';
 import { HoldingRepository } from '../../repositories/HoldingRepository';
+import { HoldingTransactionRepository } from '../../repositories/HoldingTransactionRepository';
 import { BalanceAtTimeService } from '../pricing/BalanceAtTimeService';
+import { holdingKindOf } from './balance-sync-sources';
 
 function utcDay(at: Date): string {
   return at.toISOString().slice(0, 10);
@@ -23,6 +25,7 @@ function utcDay(at: Date): string {
 export class HistoryRebuildRangeService {
   private readonly holdingRepository = Container.get(HoldingRepository);
   private readonly observationRepository = Container.get(HoldingBalanceObservationRepository);
+  private readonly transactionRepository = Container.get(HoldingTransactionRepository);
   private readonly balanceAtTime = Container.get(BalanceAtTimeService);
 
   /**
@@ -99,8 +102,10 @@ export class HistoryRebuildRangeService {
 
   /**
    * A change to the whole of each holding: hidden or shown, deleted, a scam
-   * verdict. Every day from its earliest record moves. Read it BEFORE a hard
-   * delete, which removes the records it is read from.
+   * verdict. Every day from its earliest record moves. So does every day from
+   * the other leg of a transfer it is part of, which can be older: money sent to
+   * this holding is in transit from the day it left, and its cost travels with
+   * it. Read it BEFORE a hard delete, which removes the records it is read from.
    */
   async fromWholeHoldings(
     holdingIds: readonly string[],
@@ -112,9 +117,34 @@ export class HistoryRebuildRangeService {
       if (!holding) return undefined;
       const from = await this.balanceAtTime.earliestEvidenceAt(holdingId, holding, tx);
       if (!from) return undefined;
-      if (from < earliest) earliest = from;
+      const linkedAt = await this.transactionRepository.findEarliestLinkedLegAt(holdingId, tx);
+      for (const at of [from, holding.startsAt, linkedAt]) {
+        if (at && at < earliest) earliest = at;
+      }
     }
     return utcDay(earliest);
+  }
+
+  /**
+   * These holdings, removed by `DeleteHoldingUseCase`. A feed holding is only
+   * hidden. Deleting any other deletes the cash rows its trades settled in, and
+   * a balance counted back across such a row moves on every day before it, so
+   * the holding those rows are on moves whole too. Read before the delete.
+   */
+  async fromRemovedHoldings(
+    holdingIds: readonly string[],
+    tx?: DatabaseTransaction
+  ): Promise<string | undefined> {
+    const moved = new Set(holdingIds);
+    for (const holdingId of holdingIds) {
+      const holding = await this.holdingRepository.findById(holdingId, tx);
+      if (!holding) return undefined;
+      if (holdingKindOf(holding) === 'feed') continue;
+      for (const id of await this.transactionRepository.findHoldingIdsSettling(holdingId, tx)) {
+        moved.add(id);
+      }
+    }
+    return this.fromWholeHoldings([...moved], tx);
   }
 
   /** Every holding in these accounts, whole. Read before the delete cascades them away. */

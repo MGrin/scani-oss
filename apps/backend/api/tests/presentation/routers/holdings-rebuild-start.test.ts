@@ -84,6 +84,7 @@ beforeAll(async () => {
   Container.set(PortfolioValueCache, { bust: async () => {} } as unknown as PortfolioValueCache);
   Container.set(RedisRealtimeUpdatesService, {
     broadcast: () => {},
+    broadcastBulk: () => {},
   } as unknown as RedisRealtimeUpdatesService);
 });
 
@@ -134,6 +135,22 @@ describe('holdings.update rebuilds from the observation before the edit (SC-1607
     const start = await enqueuedStart();
     expect(start).toBeDefined();
     expect(start! <= utcDay(editedAt)).toBe(true);
+  });
+});
+
+describe('a removal rebuilds from the first day of what was removed', () => {
+  test('several at once: the earliest of them, whatever else was asked for', async () => {
+    const { observedDay } = await observedHolding(300);
+    const older = await observedHolding(50);
+    const newer = await observedHolding(12);
+
+    const result = await makeAuthedCaller(user).holdings.bulkDelete({
+      ids: [newer.holding.id, older.holding.id, crypto.randomUUID()],
+    });
+
+    expect(result.deletedIds).toHaveLength(2);
+    expect(await enqueuedStart()).toBe(older.observedDay);
+    expect(older.observedDay > observedDay).toBe(true);
   });
 });
 

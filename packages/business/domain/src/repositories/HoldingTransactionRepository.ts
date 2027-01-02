@@ -23,6 +23,7 @@ import {
   isNull,
   lt,
   lte,
+  min,
   ne,
   notInArray,
   or,
@@ -2001,6 +2002,30 @@ export class HoldingTransactionRepository extends BaseRepository<
       );
       throw error;
     }
+  }
+
+  /** The earliest leg, on another holding, of any transfer this holding is part of. */
+  async findEarliestLinkedLegAt(holdingId: string, tx?: DatabaseTransaction): Promise<Date | null> {
+    const t = schema.holdingTransactions;
+    const own = alias(t, 'own');
+    const [row] = await this.getDb(tx)
+      .select({ at: min(t.occurredAt) })
+      .from(own)
+      .innerJoin(t, and(eq(t.transferGroupId, own.transferGroupId), eq(t.userId, own.userId)))
+      .where(and(eq(own.holdingId, holdingId), ne(t.holdingId, holdingId)));
+    return row?.at ?? null;
+  }
+
+  /** The other holdings with a row that settles a trade of this one, and is deleted with it. */
+  async findHoldingIdsSettling(holdingId: string, tx?: DatabaseTransaction): Promise<string[]> {
+    const t = schema.holdingTransactions;
+    const own = alias(t, 'own');
+    const rows = await this.getDb(tx)
+      .selectDistinct({ holdingId: t.holdingId })
+      .from(own)
+      .innerJoin(t, eq(t.settlesTransactionId, own.id))
+      .where(and(eq(own.holdingId, holdingId), ne(t.holdingId, holdingId)));
+    return rows.map((row) => row.holdingId);
   }
 
   // Earliest / latest occurrence for a holding. Used for coverage

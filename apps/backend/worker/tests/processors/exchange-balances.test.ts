@@ -53,7 +53,7 @@ function syncWriting(
       new Date(Date.now() - 86_400_000).toISOString().slice(0, 10),
   } as unknown as PortfolioValueDailyRepository);
   Container.set(HoldingRepository, {
-    hasHoldingCreatedAfter: async () => false,
+    findRolledUpCreatedAfter: async () => [],
   } as unknown as HoldingRepository);
   Container.set(QueueClient, {
     get: () => ({ getJobState: async () => 'unknown', getJob: async () => undefined }),

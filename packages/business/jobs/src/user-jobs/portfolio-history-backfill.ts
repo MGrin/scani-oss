@@ -89,6 +89,32 @@ export function mergeFromDay(a: string | undefined, b: string | undefined): stri
   return a < b ? a : b;
 }
 
+type RequestedWindow = Pick<PortfolioHistoryBackfillJob, 'fromDay' | 'lookbackDays'>;
+
+/** The first UTC day a request rebuilds when its window is laid out at `anchor`. */
+export function windowStartDay(window: RequestedWindow, anchor: Date): string {
+  const days = rebuildWindowDays(window.lookbackDays, window.fromDay, anchor);
+  return utcDay(new Date(anchor.getTime() - (days - 1) * DAY_MS));
+}
+
+/**
+ * One window that covers both. A request with no start day reaches back its own
+ * `lookbackDays`, so next to a wider request it is a start day like any other: a
+ * 7-day sync that joined a removal turned it into the whole history. Only the
+ * wider of the two can ask for the whole of it.
+ */
+export function mergeWindows(
+  a: RequestedWindow,
+  b: RequestedWindow,
+  now: Date = new Date()
+): RequestedWindow {
+  const lookbackDays = Math.max(a.lookbackDays, b.lookbackDays);
+  const whole = [a, b].some((w) => w.fromDay === undefined && w.lookbackDays === lookbackDays);
+  if (whole) return { lookbackDays };
+  const startOf = (w: RequestedWindow) => w.fromDay ?? windowStartDay(w, now);
+  return { lookbackDays, fromDay: mergeFromDay(startOf(a), startOf(b)) };
+}
+
 /** A start day that is absent means the whole window, so the field is dropped, not set to undefined. */
 export function withFromDay<T extends object>(payload: T, fromDay: string | undefined): T {
   return fromDay === undefined ? payload : { ...payload, fromDay };
@@ -131,21 +157,32 @@ export function backfillQueueOf(
 const COALESCE_SLOTS = 3;
 const PENDING_STATES = new Set(['waiting', 'delayed', 'prioritized', 'waiting-children']);
 
-// A pending job takes the earlier start day and the wider lookback of whatever
-// joins it, so neither request's oldest days are dropped (SC-1323, SC-1607).
-async function absorbWindow(
+/**
+ * Moves a pending job's window so it covers the request that joins it, so
+ * neither request's oldest days are dropped (SC-1323, SC-1607). False when the
+ * job cannot take the request, which then needs a job of its own: one stopped
+ * part-way resumes behind the days it has already walked and would never read
+ * the change on them, and one that started meanwhile has read its window.
+ */
+async function joinPending(
   queue: BackfillQueue,
   jobId: string,
-  joining: Pick<PortfolioHistoryBackfillJob, 'fromDay' | 'lookbackDays'>
-): Promise<void> {
-  if (!queue.getJobData || !queue.updateJobData) return;
+  joining: RequestedWindow
+): Promise<boolean> {
+  if (!queue.getJobData || !queue.updateJobData) return true;
   const pending = await queue.getJobData(jobId);
-  if (!pending) return;
-  const fromDay = mergeFromDay(pending.fromDay, joining.fromDay);
-  const lookbackDays = Math.max(pending.lookbackDays, joining.lookbackDays);
-  if (fromDay === pending.fromDay && lookbackDays === pending.lookbackDays) return;
+  if (!pending) return true;
+  if (pending.rollupProgress) return false;
+  const merged = mergeWindows(pending, joining);
+  if (merged.fromDay === pending.fromDay && merged.lookbackDays === pending.lookbackDays) {
+    return true;
+  }
   const { fromDay: _replaced, ...rest } = pending;
-  await queue.updateJobData(jobId, withFromDay({ ...rest, lookbackDays }, fromDay));
+  await queue.updateJobData(
+    jobId,
+    withFromDay({ ...rest, lookbackDays: merged.lookbackDays }, merged.fromDay)
+  );
+  return (await queue.getJobState(jobId)) !== 'active';
 }
 
 /**
@@ -153,9 +190,9 @@ async function absorbWindow(
  * active job id is dropped by `add_job`'s ON CONFLICT, and that run's snapshot
  * may predate the trigger, so the rebuild would be lost (SC-1592). So the add
  * takes the first of `base`, `base-2`, `base-3` whose job is not active: a
- * pending one coalesces and takes the earlier start day and the wider lookback
+ * pending one that has not begun coalesces and is widened to cover both
  * (SC-1607), a finished one is evicted by the enqueue service. With all three
- * running, a unique id is never coalesced and never dropped.
+ * taken, a unique id is never coalesced and never dropped.
  */
 export async function enqueueCoalescedBackfill(
   queue: BackfillQueue,
@@ -170,10 +207,10 @@ export async function enqueueCoalescedBackfill(
     const jobId = PORTFOLIO_HISTORY_BACKFILL.computeJobId(payload);
     const state = await queue.getJobState(jobId);
     if (state === 'active') continue;
+    // The add below is a no-op onto a pending job, so its window is moved onto
+    // that job instead.
+    if (PENDING_STATES.has(state) && !(await joinPending(queue, jobId, payload))) continue;
     requestId = candidate;
-    // The add below is a no-op onto a pending job, so its start day and width
-    // are moved onto that job instead.
-    if (PENDING_STATES.has(state)) await absorbWindow(queue, jobId, payload);
   }
   requestId ??= `${base}-${Date.now()}`;
   await queue.add(PORTFOLIO_HISTORY_BACKFILL, payloadFor(requestId), opts);

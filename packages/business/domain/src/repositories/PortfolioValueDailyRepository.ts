@@ -897,6 +897,29 @@ export class PortfolioValueDailyRepository {
     return Number(history?.days ?? atLeastDays);
   }
 
+  /** Those of `holdingIds` with no stored row of their own on or before `day`. */
+  async findHoldingIdsNotStoredBy(
+    userId: string,
+    holdingIds: readonly string[],
+    day: string,
+    transaction?: DatabaseTransaction
+  ): Promise<string[]> {
+    if (holdingIds.length === 0) return [];
+    const stored = await this.getDb(transaction)
+      .selectDistinct({ id: daily.scopeId })
+      .from(daily)
+      .where(
+        and(
+          eq(daily.userId, userId),
+          eq(daily.scopeKind, 'holding'),
+          inArray(daily.scopeId, [...holdingIds]),
+          lte(daily.snapshotDate, day)
+        )
+      );
+    const ids = new Set(stored.map((row) => row.id));
+    return holdingIds.filter((id) => !ids.has(id));
+  }
+
   /** The UTC day of the user's earliest ledger row or balance reading; null when they have neither. */
   async findEarliestRecordDay(
     userId: string,
