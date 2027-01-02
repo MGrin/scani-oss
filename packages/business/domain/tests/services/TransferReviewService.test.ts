@@ -34,6 +34,7 @@ import { FoundationClassificationService } from '../../src/services/foundation/F
 import { BalanceGapService } from '../../src/services/holdings/BalanceGapService';
 import { HOLDING_OPEN_OBSERVATION_SOURCE } from '../../src/services/holdings/HoldingService';
 import { BalanceAtTimeService } from '../../src/services/pricing/BalanceAtTimeService';
+import { DriftLedgerService } from '../../src/services/returns/DriftLedgerService';
 import {
   MalformedCursorError,
   TransferReviewService,
@@ -2745,9 +2746,36 @@ describe('TransferReviewService — reopening an answer that had to create its d
     const stated = await between();
 
     expect(await service().reopen(f.userId, second)).toBe(true);
-    expect(await chartAt(holdingId, answered)).toBe('200');
+    // The 900 was stated over the 230, so the 230 stays under it.
+    expect(await chartAt(holdingId, answered)).toBe('230');
     expect(await chartAt(holdingId, stated)).toBe('900');
     expect(await balanceIn(f)).toEqual(['870']);
+  });
+
+  test('growth typed after an answer is the same growth once the answer is taken back', async () => {
+    const f = fixture!;
+    const { holdingId } = await answerIntoEmptyAccount(f, {
+      quantity: '200',
+      externalId: 'grown-1',
+    });
+    const second = await answerAnother(f, '30', 'grown-2');
+    await typed(holdingId, '250', 'growth');
+    const growth = async () =>
+      (
+        await Container.get(DriftLedgerService).forHoldings(
+          f.userId,
+          new Map([[holdingId, f.tokenId]]),
+          { tx: undefined }
+        )
+      )
+        .get(holdingId)
+        ?.filter((row) => row.kind === 'drift_growth')
+        .map((row) => row.quantity);
+    expect(await growth()).toEqual(['20']);
+
+    expect(await service().reopen(f.userId, second)).toBe(true);
+    expect(await balanceIn(f)).toEqual(['220']);
+    expect(await growth()).toEqual(['20']);
   });
 
   /** 50 declared into the holding from another one, and taken back. */

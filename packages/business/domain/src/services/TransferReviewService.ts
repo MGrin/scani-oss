@@ -2513,7 +2513,7 @@ export class TransferReviewService {
         if (typed === 'leave' && fact?.typedSince) tell('left');
         else {
           restore.push({ holdingId: row.holdingId, quantity: row.quantity });
-          replaced.push(...(fact?.recorded ?? []));
+          if (!fact?.typedSince) replaced.push(...(fact?.recorded ?? []));
           tell('lowered');
         }
       } else if (created && fact?.kind === 'snapshot') {
@@ -2593,7 +2593,9 @@ export class TransferReviewService {
     // The balances the arrivals had written still hold their amounts, so a chart
     // of the days since would show money that did not come. After the
     // loop above, which starts from them. A holding an arrival opened keeps its
-    // opening: every later balance was counted from it.
+    // opening: every later balance was counted from it. So does one a person typed
+    // a balance over: without it, the step to a balance they called growth would
+    // hold the amount too, as profit.
     await this.observations.supersede(userId, replaced, tx);
     // Once every balance is written, so each note sits on the holding's newest.
     for (const { holdingId, outflowId, takenOut } of undone) {
