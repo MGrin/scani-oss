@@ -1,3 +1,4 @@
+import { STATEMENT_TIMEOUT_MS } from '@scani/db';
 import * as schema from '@scani/db/schema';
 import { withTransaction } from '@scani/db/transaction';
 import { createComponentLogger } from '@scani/logging';
@@ -71,7 +72,8 @@ export class DeleteAccountUseCase {
           .where(eq(schema.cloudUsageEvents.tenantId, userId));
         return true;
       },
-      { name: 'deleteAccount', timeout: 30000 }
+      // Erasing late is no harm and never erasing is, so the limit is a wide one.
+      { name: 'deleteAccount', timeout: 2 * STATEMENT_TIMEOUT_MS }
     );
 
     if (!deleted) return { deleted: false };

@@ -1,6 +1,10 @@
 import type { Institution } from '@scani/db/schema';
 import * as schema from '@scani/db/schema';
-import { type DatabaseTransaction, withTransaction } from '@scani/db/transaction';
+import {
+  BACKGROUND_TRANSACTION_TIMEOUT_MS,
+  type DatabaseTransaction,
+  withTransaction,
+} from '@scani/db/transaction';
 import type { HoldingSnapshot } from '@scani/providers/core/types';
 import { type HoldingArrivalAttribution, isValidDecimalString } from '@scani/shared';
 import { and, eq } from 'drizzle-orm';
@@ -114,8 +118,8 @@ export interface IntegrationImportOptions {
   // Map of tokenType code → tokenType id (wallet only has crypto;
   // exchange has crypto/fiat/stock; IBKR has fiat/stock).
   tokenTypeMap: Record<string, string>;
-  // Wallet flow opens its tx with timeout: 120000 (large multi-chain
-  // imports); exchange/IBKR cap at 60s.
+  // Default: the limit of background work, as the exchange and IBKR imports
+  // are jobs. The wallet import sets its own, as a request waits for it.
   transactionTimeoutMs?: number;
   transactionName?: string;
 }
@@ -221,7 +225,7 @@ export class IntegrationImportService extends BaseService {
       },
       {
         name: options.transactionName ?? 'integrationImport',
-        timeout: options.transactionTimeoutMs ?? 60_000,
+        timeout: options.transactionTimeoutMs ?? BACKGROUND_TRANSACTION_TIMEOUT_MS,
       }
     );
 

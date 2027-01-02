@@ -22,7 +22,7 @@
 import { db } from '@scani/db/connection';
 import type { Account, Institution, User, UserWallet } from '@scani/db/schema';
 import * as schema from '@scani/db/schema';
-import { withTransaction } from '@scani/db/transaction';
+import { BACKGROUND_TRANSACTION_TIMEOUT_MS, withTransaction } from '@scani/db/transaction';
 import { createComponentLogger } from '@scani/logging';
 import type { BalanceProvider } from '@scani/providers/core/capabilities';
 import { ProviderRegistry } from '@scani/providers/core/registry';
@@ -593,7 +593,7 @@ export class SyncWalletBalancesUseCase {
           }),
           {
             name: 'sync-wallet-balances',
-            timeout: 120000, // 120s timeout for potentially large sync operations
+            timeout: BACKGROUND_TRANSACTION_TIMEOUT_MS,
           }
         );
         if (ledgerRead.kind === 'read' && ingested) {
