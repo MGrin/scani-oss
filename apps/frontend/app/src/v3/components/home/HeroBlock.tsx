@@ -10,6 +10,7 @@ import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router-dom';
 import { trpc } from '@/lib/trpc';
+import { cn } from '@/lib/utils';
 import type { HomeChart } from '../../hooks/useHomeChart';
 import { useReviewFeed } from '../../hooks/useReviewFeed';
 import {
@@ -73,6 +74,10 @@ import { ReturnsHeroTile } from './ReturnsHeroTile';
  * things and only one of them offers a retry.
  */
 
+/** The delta pill's height, which the line's placeholder and its "no history"
+ *  sentence take too: a late series then moves nothing below the hero. */
+const DELTA_LINE = 'min-h-[22px]';
+
 /**
  * The delta line while the answer is still coming (SC-111).
  *
@@ -86,7 +91,7 @@ function DeltaPending() {
   const { t } = useTranslation();
   return (
     <>
-      <Skeleton aria-hidden="true" className="h-5 w-44" />
+      <Skeleton aria-hidden="true" className={cn(DELTA_LINE, 'w-44')} />
       <span className="sr-only" role="status">
         {t('v3.home.hero.changePending')}
       </span>
@@ -369,7 +374,9 @@ export function HeroBlock({ total, currency, chart, variant = 'full' }: HeroBloc
             ) : deltaState === 'failed' ? (
               <ChartLoadFailure onRetry={() => void series.refetch()} />
             ) : (
-              <span className="text-caption text-muted-foreground">
+              <span
+                className={cn(DELTA_LINE, 'flex items-center text-caption text-muted-foreground')}
+              >
                 {t('v3.home.hero.noHistory')}
               </span>
             )

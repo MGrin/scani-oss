@@ -93,11 +93,15 @@ export function ProfileSettings() {
     },
   });
 
-  useEffect(() => {
-    if (!user) return;
+  // Filled in the render the user arrives in, not in an effect after it: an
+  // effect left one painted frame in which the empty form read as edited, and
+  // the save notice below it pushed Cost basis down 42 px and back (SCANI-152).
+  const [filledFrom, setFilledFrom] = useState<typeof user>(undefined);
+  if (user && user !== filledFrom) {
+    setFilledFrom(user);
     setName(user.name || '');
     setBaseCurrencyId(user.baseCurrencyId || '');
-  }, [user]);
+  }
 
   /**
    * Region names from `Intl`, in whatever language the interface is in.
@@ -129,8 +133,7 @@ export function ProfileSettings() {
 
   const { mutate } = update;
   const pendingSave = useRef<(() => void) | null>(null);
-  // The form reads as dirty for one render before it is filled from the user,
-  // so "dirty" alone is not "the person typed something".
+  // Whether the name was typed in since the last save: what leaving saves.
   const typed = useRef(false);
   useEffect(() => {
     if (!isDirty) {

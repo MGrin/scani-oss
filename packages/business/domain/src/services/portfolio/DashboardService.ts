@@ -9,6 +9,7 @@ import { HoldingRepository } from '../../repositories/HoldingRepository';
 import { HoldingTransactionRepository } from '../../repositories/HoldingTransactionRepository';
 import { VaultRepository } from '../../repositories/VaultRepository';
 import { BaseService } from '../BaseService';
+import { HouseholdAccessService } from '../household/HouseholdAccessService';
 import { AssetAllocationService } from './AssetAllocationService';
 import { measureOverview, type OverviewObserver, observeOverview } from './overview-observation';
 import {
@@ -62,6 +63,9 @@ export interface DashboardOverview {
     income: boolean;
     /** Returns has nothing to measure without a base currency. */
     returns: boolean;
+    /** In a household: the row above the tiles, which pushed them down 74 px
+     *  when its own query answered after the page had shown (SCANI-152). */
+    household: boolean;
   };
   topHoldings: Array<{
     id: string;
@@ -106,6 +110,7 @@ export class DashboardService extends BaseService {
   private readonly vaultRepository = Container.get(VaultRepository);
   private readonly accountRepository = Container.get(AccountRepository);
   private readonly holdingTransactionRepository = Container.get(HoldingTransactionRepository);
+  private readonly householdAccess = Container.get(HouseholdAccessService);
 
   constructor() {
     super('DashboardService');
@@ -221,14 +226,22 @@ export class DashboardService extends BaseService {
     userId: string,
     userBaseCurrencyId: string | undefined
   ): Promise<DashboardOverview['presence']> {
-    const [groups, vaults, wrapped, income] = await Promise.all([
+    const [groups, vaults, wrapped, income, membership] = await Promise.all([
       this.groupRepository.hasActiveForUser(userId),
       this.vaultRepository.hasActiveForUser(userId),
       this.accountRepository.hasWrappedAssetAccount(userId),
       this.holdingTransactionRepository.hasIncomeForUser(userId),
+      this.householdAccess.membershipOf(userId),
     ]);
     const returns = Boolean(userBaseCurrencyId);
-    return { groups, vaults, wrapped, income: returns && income, returns };
+    return {
+      groups,
+      vaults,
+      wrapped,
+      income: returns && income,
+      returns,
+      household: membership !== null,
+    };
   }
 
   /**

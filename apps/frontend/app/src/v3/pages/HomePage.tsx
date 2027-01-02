@@ -318,7 +318,7 @@ export function HomePage() {
                   <HeroBlock total={total} currency={currency} chart={chart} variant="compact" />
                 </DashboardItem>
 
-                <HouseholdLink />
+                <HouseholdLink member={data.presence.household} />
 
                 {/* Full width because it is an alert: a row that has to be noticed
           cannot be the narrow one in a row of three. */}
