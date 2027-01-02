@@ -516,7 +516,19 @@
         "valueByInstitution": "Valor por institución",
         "viewAccounts": "Ver las cuentas",
         "viewHoldings": "Ver las posiciones",
-        "website": "Sitio web"
+        "website": "Sitio web",
+        "unused": {
+          "title": "Añadidas por ti, sin cuentas",
+          "body": "Instituciones que escribiste a mano y que ninguna cuenta usa. Elimina las que ya no necesites.",
+          "remove": "Eliminar",
+          "removeNamed": "Eliminar {{name}}",
+          "consequence": "{{name}} sale de tu lista de instituciones y ya no podrás elegirla para una cuenta. Tus cuentas y tus cifras no cambian. Para volver a usarla, añádela de nuevo.",
+          "removed": "{{name}} eliminada",
+          "removeFailed": "No se ha eliminado {{name}}",
+          "hasAccounts": "Todavía tiene cuentas, que pueden estar ocultas. Elimínalas primero.",
+          "inUse": "Una conexión, una cartera o un token oculto todavía la usa.",
+          "shared": "Es compartida por todos. Solo puedes eliminar instituciones que hayas añadido a mano."
+        }
       },
       "value": "Valor"
     },
@@ -1622,6 +1634,8 @@
         "format": "Formato",
         "holdingsTitle": "Posiciones afectadas",
         "importAnother": "Importar otro archivo",
+        "newTransactions": "Transacciones nuevas",
+        "allHereAlready": "Todas las transacciones de este archivo ya estaban aquí, así que no se ha añadido ninguna.",
         "newHoldings": "Posiciones nuevas",
         "nothingBody": "El archivo se ha analizado, pero no traía ninguna transacción, ningún saldo ni ninguna posición que pudiéramos usar. Comprueba que sea la exportación que querías subir.",
         "row": {

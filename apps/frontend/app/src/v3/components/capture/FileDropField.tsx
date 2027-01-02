@@ -1,7 +1,7 @@
 import { UPLOADED_FILE_MAX_BYTES } from '@scani/shared';
 import { Button } from '@scani/ui/ui/button';
 import { FileUp, Paperclip, X } from 'lucide-react';
-import { type DragEvent, useState } from 'react';
+import { type DragEvent, useId, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { cn } from '@/lib/utils';
 import { formatFileSize } from '../../lib/capture-forms';
@@ -21,8 +21,10 @@ import { formatFileSize } from '../../lib/capture-forms';
  *   fails on the worker, minutes later, on a different screen.
  *
  * Drag and drop is desktop-only in practice, so it is additive: the label wraps
- * the input, which is what makes the whole zone a click target and a keyboard
- * one without a `tabIndex` or a key handler.
+ * the input, which is what makes the whole zone a click target. It is a keyboard
+ * target only because the input is hidden by `sr-only` and not by `hidden`:
+ * an input with `display: none` takes no focus and no screen reader names it
+ * (SCANI-143).
  */
 
 interface FileDropFieldProps {
@@ -52,6 +54,8 @@ export function FileDropField({
   const { t } = useTranslation();
   const [problem, setProblem] = useState<string | null>(null);
   const [dragging, setDragging] = useState(false);
+  const promptId = useId();
+  const noteId = useId();
 
   const limit = formatFileSize(UPLOADED_FILE_MAX_BYTES);
 
@@ -108,7 +112,7 @@ export function FileDropField({
     // it is the right thing to say what it will not take.
     <label
       className={cn(
-        'flex cursor-pointer flex-col items-center justify-center gap-1 rounded-md border border-dashed px-4 py-8 text-center',
+        'relative flex cursor-pointer flex-col items-center justify-center gap-1 rounded-md border border-dashed px-4 py-8 text-center',
         'transition-colors duration-fast ease-emphasized focus-within:ring-2 focus-within:ring-ring',
         dragging
           ? 'border-primary bg-surface-hover'
@@ -128,13 +132,15 @@ export function FileDropField({
         className={cn('mb-1 size-7', problem ? 'text-destructive' : 'text-muted-foreground')}
         aria-hidden="true"
       />
-      <span className="text-label">{prompt}</span>
+      <span id={promptId} className="text-label">
+        {prompt}
+      </span>
       {problem ? (
-        <span role="alert" className="text-caption text-destructive">
+        <span id={noteId} role="alert" className="text-caption text-destructive">
           {problem}
         </span>
       ) : (
-        <span className="text-caption text-muted-foreground">
+        <span id={noteId} className="text-caption text-muted-foreground">
           {t('v3.capture.file.withLimit', { formats, limit })}
         </span>
       )}
@@ -142,7 +148,10 @@ export function FileDropField({
         id={inputId}
         type="file"
         accept={accept}
-        className="hidden"
+        className="sr-only"
+        aria-labelledby={promptId}
+        aria-describedby={noteId}
+        aria-invalid={problem ? true : undefined}
         disabled={disabled}
         onChange={(event) => {
           take(event.target.files?.[0]);

@@ -233,6 +233,7 @@ describe('FeedIngestService.ingest', () => {
         rowsSent: 4,
         entriesWritten: 4,
         insertedEntryIds: expect.any(Array),
+        entriesInserted: 4,
         merges: [],
         reread: { unmatched: 0, answersTakenBack: 0, accounts: [] },
         checkpointsWritten: 1,

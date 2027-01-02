@@ -1,9 +1,11 @@
 import { createCloudOGClient } from '@scani/cloud-client/cloud-services/cloud-og-client';
 import { getCloudClient } from '@scani/cloud-client/runtime';
 import { InstitutionRepository, InstitutionTypeRepository } from '@scani/domain/repositories';
-import { InstitutionService, siteHost } from '@scani/domain/services';
+import { type InstitutionRemoval, InstitutionService, siteHost } from '@scani/domain/services';
 import { BoundedFetchError, fetchHtmlBounded } from '@scani/http-fetch';
 import { createComponentLogger } from '@scani/logging';
+import { emitEntityChange } from '@scani/realtime';
+import { IdInputDto } from '@scani/shared';
 import { TRPCError } from '@trpc/server';
 import ogs from 'open-graph-scraper';
 import { Container } from 'typedi';
@@ -224,6 +226,25 @@ async function scrapeSite(origin: string, userId: string): Promise<OGData> {
   }
 }
 
+const REMOVAL_REFUSALS: Record<
+  Exclude<InstitutionRemoval, 'removed'>,
+  { code: TRPCError['code']; message: string }
+> = {
+  'not-found': { code: 'NOT_FOUND', message: 'Institution not found' },
+  'not-own': {
+    code: 'FORBIDDEN',
+    message: 'This institution is shared. Only one you added by hand can be removed.',
+  },
+  'has-accounts': {
+    code: 'CONFLICT',
+    message: 'This institution still has accounts. Delete them first.',
+  },
+  'in-use': {
+    code: 'PRECONDITION_FAILED',
+    message: 'A connection, a wallet or a hidden token still uses this institution.',
+  },
+};
+
 export const institutionsRouter = router({
   // The institutions this user may pick: the verified catalogue plus their own (SC-1354).
   getAll: protectedProcedure.query(async ({ ctx }) => {
@@ -237,6 +258,29 @@ export const institutionsRouter = router({
   getByUserIdWithSummary: protectedProcedure.query(async ({ ctx }) => {
     const { dbUser } = await requireAuth(ctx);
     return await Container.get(InstitutionService).getInstitutionsByUserIdWithSummary(dbUser.id);
+  }),
+
+  listRemovable: protectedProcedure.query(async ({ ctx }) => {
+    const { dbUser } = await requireAuth(ctx);
+    const rows = await Container.get(InstitutionRepository).findRemovableBy(dbUser.id);
+    return rows.map(({ id, name, website }) => ({ id, name, website }));
+  }),
+
+  remove: protectedProcedure.input(strictInput(IdInputDto)).mutation(async ({ input, ctx }) => {
+    const { dbUser } = await requireAuth(ctx);
+    const outcome = await Container.get(InstitutionService).removeOwnInstitution(
+      dbUser.id,
+      input.id
+    );
+    if (outcome !== 'removed') throw new TRPCError(REMOVAL_REFUSALS[outcome]);
+    emitEntityChange({
+      entityType: 'institution',
+      operationType: 'delete',
+      entityId: input.id,
+      userId: dbUser.id,
+      data: {},
+    });
+    return { success: true };
   }),
 
   // An institution from its website, shared with everyone (SC-1354, mgrin

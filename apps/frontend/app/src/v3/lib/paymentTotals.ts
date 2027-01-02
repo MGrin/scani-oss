@@ -120,6 +120,31 @@ export function formatPaymentInterval(t: TFunction, unit: string, count: number)
 }
 
 /**
+ * The form stores "One-off payment" as a schedule that ends the day it starts.
+ * Such a payment has an interval on record and never repeats by it, so nothing
+ * may print the interval, and no monthly figure may count it: spread over a
+ * year or not, the money does not leave again next month (SCANI-144).
+ */
+export function isOneOff(payment: { anchorDate: string; endDate: string | null }): boolean {
+  return payment.endDate === payment.anchorDate;
+}
+
+/** How often a payment falls due, in words: its interval, or that it is a one-off. */
+export function formatPaymentSchedule(
+  t: TFunction,
+  payment: {
+    intervalUnit: string;
+    intervalCount: number;
+    anchorDate: string;
+    endDate: string | null;
+  }
+): string {
+  return isOneOff(payment)
+    ? t('v3.money.groups.oneOff')
+    : formatPaymentInterval(t, payment.intervalUnit, payment.intervalCount);
+}
+
+/**
  * Today as `YYYY-MM-DD`, matching the shape `paymentOccurrences.dueDate`
  * is stored and returned in, so callers can compare due dates as plain
  * strings.

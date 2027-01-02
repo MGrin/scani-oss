@@ -57,7 +57,10 @@ const logger = createComponentLogger('processor:file-import');
 interface FileImportSummary {
   format: string;
   accountId: string;
+  /** The transactions the file held, those already here included. */
   transactionCount: number;
+  /** How many of them this run added: 0 when the same rows were imported before. */
+  newTransactionCount: number;
   observationCount: number;
   holdingsCreated: string[];
   holdingsTouched: Array<{
@@ -240,6 +243,7 @@ export class FileImportProcessor extends UserJobProcessor<FileImportJob, FileImp
         format: parsed.format,
         accountId: data.accountId,
         transactionCount: 0,
+        newTransactionCount: 0,
         observationCount: 0,
         holdingsCreated: [],
         holdingsTouched: [],
@@ -261,6 +265,7 @@ export class FileImportProcessor extends UserJobProcessor<FileImportJob, FileImp
         format: parsed.format,
         accountId: data.accountId,
         transactionCount: 0,
+        newTransactionCount: 0,
         observationCount: 0,
         holdingsCreated: [],
         holdingsTouched: [],
@@ -291,6 +296,7 @@ export class FileImportProcessor extends UserJobProcessor<FileImportJob, FileImp
         format: parsed.format,
         accountId: data.accountId,
         transactionCount: 0,
+        newTransactionCount: 0,
         observationCount: 0,
         holdingsCreated: [],
         holdingsTouched: [],
@@ -486,6 +492,7 @@ export class FileImportProcessor extends UserJobProcessor<FileImportJob, FileImp
       format: parsed.format,
       accountId: data.accountId,
       transactionCount,
+      newTransactionCount: ingested?.entriesInserted ?? 0,
       observationCount,
       holdingsCreated: ingested?.createdHoldingIds ?? [],
       holdingsTouched,

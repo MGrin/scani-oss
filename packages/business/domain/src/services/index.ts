@@ -10,7 +10,7 @@ export {
   UnknownWrapper,
   WrapperOnLiabilityAccount,
 } from './accounts/AccountService';
-export { InstitutionService } from './accounts/InstitutionService';
+export { type InstitutionRemoval, InstitutionService } from './accounts/InstitutionService';
 export { siteHost } from './accounts/site-host';
 // ai/
 export { AIRouter } from './ai/AIRouter';

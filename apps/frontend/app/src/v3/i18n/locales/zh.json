@@ -2658,7 +2658,19 @@
         "type": "类型",
         "website": "网站",
         "noWebsite": "没有记录",
-        "description": "描述"
+        "description": "描述",
+        "unused": {
+          "title": "由你添加、没有账户的机构",
+          "body": "你手动输入、目前没有账户使用的机构。可以移除不再需要的。",
+          "remove": "移除",
+          "removeNamed": "移除 {{name}}",
+          "consequence": "{{name}} 将从你的机构列表中消失，添加账户时也无法再选择它。你的账户和金额不会改变。如需再次使用，请重新添加。",
+          "removed": "已移除 {{name}}",
+          "removeFailed": "未能移除 {{name}}",
+          "hasAccounts": "它仍有账户，可能是隐藏的账户。请先删除这些账户。",
+          "inUse": "仍有连接、钱包或隐藏的代币在使用它。",
+          "shared": "它由所有人共享。你只能移除自己手动添加的机构。"
+        }
       }
     },
     "documents": {
@@ -3142,6 +3154,8 @@
         "nothingBody": "文件解析成功，但里面没有我们可以使用的交易、余额或持仓。请确认这是你想上传的那个导出文件。",
         "format": "格式",
         "transactions": "交易",
+        "newTransactions": "新增交易",
+        "allHereAlready": "此文件中的交易都已存在，因此没有新增任何交易。",
         "newHoldings": "新增持仓",
         "holdingsTitle": "涉及的持仓",
         "row": {
