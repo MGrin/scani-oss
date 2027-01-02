@@ -8,6 +8,7 @@ import { balanceAt } from '../../engine/balance-at';
 import { assetClassOf, readingPairsFor } from '../../engine/price-at';
 import type { AssetClass, HoldingEvidence } from '../../engine/types';
 import { EngineEvidenceRepository } from '../../repositories/EngineEvidenceRepository';
+import { HoldingRepository } from '../../repositories/HoldingRepository';
 import { classifyHoldingEvidence } from '../foundation/legacy-classification';
 import { PriceHubResolver } from '../pricing/PriceHubResolver';
 import { PriceReader } from '../pricing/PriceReader';
@@ -67,6 +68,7 @@ export class HoldingCacheWriter {
   private readonly prices = Container.get(PriceReader);
   private readonly hubs = Container.get(PriceHubResolver);
   private readonly evidence = Container.get(EngineEvidenceRepository);
+  private readonly holdings = Container.get(HoldingRepository);
   private readonly logger = createComponentLogger('service:HoldingCacheWriter');
 
   async apply(
@@ -255,6 +257,7 @@ export class HoldingCacheWriter {
     const owner = await this.tryLockCurrency(userId, tx);
     if (!owner) {
       // The next reader uses live prices; the sweep later refills metadata.
+      await this.holdings.lockInIdOrder(userId, holdingIds, new Set(), tx);
       const invalidated = await asEngineCalculator(tx, (calculator) =>
         calculator
           .update(schema.holdings)
@@ -356,6 +359,14 @@ export class HoldingCacheWriter {
     }
     // A balance written since it was read here is left for its own writer's revalue.
     if (writes.length === 0) return [];
+    // One UPDATE takes its rows in the order the plan meets them, and a sweep
+    // writes a person's holdings in every account (`HoldingRepository.lockInIdOrder`).
+    await this.holdings.lockInIdOrder(
+      userId,
+      writes.map((w) => w.id),
+      new Set(),
+      tx
+    );
     const values = sql.join(
       writes.map(
         (w) =>
