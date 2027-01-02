@@ -256,7 +256,8 @@ export class TransactionImportCoordinator {
 
   /**
    * `onWritten` hears the earliest day the committed rows move, before anything
-   * that can still fail: a retry finds them stored and names no day.
+   * that can still fail: a retry finds them stored and names no day. It only
+   * serves that retry, so its own failure does not fail the import.
    */
   async execute(
     input: TransactionImportInput,
@@ -265,7 +266,20 @@ export class TransactionImportCoordinator {
     try {
       const fetched = await this.fetch(input);
       const ingested = await this.write(fetched);
-      if (ingested.earliestChangedAt) await onWritten(ingested.earliestChangedAt);
+      if (ingested.earliestChangedAt) {
+        try {
+          await onWritten(ingested.earliestChangedAt);
+        } catch (error) {
+          this.logger.error(
+            {
+              userId: input.userId,
+              accountId: input.accountId,
+              error: error instanceof Error ? error.message : String(error),
+            },
+            'Could not keep the earliest changed day; a retry would rebuild the last days only'
+          );
+        }
+      }
       return await this.finish(fetched, ingested);
     } catch (error) {
       await this.retractCompleteHistoryClaim(input.accountId, input.source);
