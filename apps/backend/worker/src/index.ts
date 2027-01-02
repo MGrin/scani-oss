@@ -119,6 +119,7 @@ import { Container } from 'typedi';
 // the class registers with the typedi Container before WorkerClient
 // pulls them out and registers them.
 import { ProviderFailureExplainer } from './lib/failure-explainer';
+import { hasMemoryForReturns } from './lib/memory-budget';
 import { isPostgresTransientError, PostgresTransientReport } from './lib/postgres-transient-error';
 import { PrecomputingLifecycleMirror, ReturnsPrecomputeScheduler } from './lib/returns-precompute';
 import { startOutboxDispatchLoop } from './outbox/outbox-dispatch-loop';
@@ -433,7 +434,9 @@ async function main(): Promise<void> {
     LIFECYCLE_MIRROR,
     new PrecomputingLifecycleMirror(
       Container.get(LIFECYCLE_MIRROR),
-      new ReturnsPrecomputeScheduler((userId) => precomputeHomeReturns(userId))
+      new ReturnsPrecomputeScheduler((userId) =>
+        precomputeHomeReturns(userId, { hasMemory: () => hasMemoryForReturns() })
+      )
     )
   );
 

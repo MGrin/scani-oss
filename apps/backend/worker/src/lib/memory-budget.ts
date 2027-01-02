@@ -14,6 +14,12 @@ export const CHUNK_RSS_BUDGET_MB = 560;
 // Box-wide, for what worker RSS cannot see: Redis growth and other jobs. The
 // watchdog floor plus one chunk with margin.
 export const CHUNK_MIN_AVAILABLE_MB = 256;
+// For computing Home's returns ahead of the reader. Measured over five nights:
+// free memory fell by 150 to 380 MB during one for a long history, and every
+// watchdog stop of those nights came during one. The work is optional (Home
+// computes on open), so it gives way first; the worker has this much free
+// more than 80% of the time.
+export const RETURNS_MIN_AVAILABLE_MB = 450;
 
 export interface MemoryReading {
   rssMb: number;
@@ -34,6 +40,10 @@ export function readMemory(meminfoPath = '/proc/meminfo'): MemoryReading {
     availableMb = null;
   }
   return { rssMb, availableMb };
+}
+
+export function hasMemoryForReturns(reading: MemoryReading = readMemory()): boolean {
+  return reading.availableMb === null || reading.availableMb >= RETURNS_MIN_AVAILABLE_MB;
 }
 
 export function memoryStopReason(reading: MemoryReading): string | null {

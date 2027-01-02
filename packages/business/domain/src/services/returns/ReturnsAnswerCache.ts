@@ -5,6 +5,7 @@ import { HISTORY_REBUILD_JOB_NAME } from '@scani/shared';
 import { type SQL, sql } from 'drizzle-orm';
 import { Container } from 'typedi';
 import type { ReturnWindowRequest } from '../../lib/returns/window';
+import { UserJobRepository } from '../../repositories/UserJobRepository';
 import type { ReturnsScope } from './ReturnsScopeResolver';
 import { type ReturnsOutcome, ReturnsService } from './ReturnsService';
 import { ReturnsSharedLoads } from './ReturnsSharedLoads';
@@ -127,6 +128,10 @@ export interface ReturnsPrecomputeDeps {
   store: ReturnsAnswerStore;
   isActive: (userId: string) => Promise<boolean>;
   readVersion: (userId: string) => Promise<string>;
+  /** Whether a history rebuild of this user waits or runs. */
+  isRebuilding: (userId: string) => Promise<boolean>;
+  /** Whether the process can take one more window; asked before each. */
+  hasMemory: () => boolean;
   compute: (
     request: { userId: string; scope: ReturnsScope; window: ReturnWindowRequest },
     shared: ReturnsSharedLoads
@@ -138,12 +143,18 @@ const defaultDeps = (): ReturnsPrecomputeDeps => ({
   store: new RedisReturnsAnswerStore(),
   isActive: openedAppRecently,
   readVersion: readReturnsDataVersion,
+  isRebuilding: async (userId) =>
+    (await Container.get(UserJobRepository).findInFlightByName(
+      userId,
+      HISTORY_REBUILD_JOB_NAME
+    )) !== null,
+  hasMemory: () => true,
   compute: (request, shared) => Container.get(ReturnsService).compute(request, { shared }),
   today: () => new Date().toISOString().slice(0, 10),
 });
 
 export interface ReturnsPrecomputeOutcome {
-  skipped?: 'inactive';
+  skipped?: 'inactive' | 'rebuilding' | 'low-memory';
   computed: number;
   alreadyStored: number;
 }
@@ -155,11 +166,18 @@ export interface ReturnsPrecomputeOutcome {
  * it starts write holdings, and so do the hourly prices and rollup. So most
  * Home loads paid the cold compute, 3 s p50. A window already stored under the
  * current version is not computed again.
+ *
+ * Nothing is computed while the user's history is being rebuilt: that answer is
+ * withheld as `rebuilding-history`, and each step of the rebuild moves the
+ * version it was stored under. The end of the last rebuild schedules the next
+ * run. Both checks are made before every window, because one window of a long
+ * history takes tens of seconds and hundreds of MB on a busy worker.
  */
 export async function precomputeHomeReturns(
   userId: string,
-  deps: ReturnsPrecomputeDeps = defaultDeps()
+  overrides: Partial<ReturnsPrecomputeDeps> = {}
 ): Promise<ReturnsPrecomputeOutcome> {
+  const deps = { ...defaultDeps(), ...overrides };
   if (!(await deps.isActive(userId))) return { skipped: 'inactive', computed: 0, alreadyStored: 0 };
   const dataKey = returnsDataKey(userId, await deps.readVersion(userId), deps.today());
   const shared = new ReturnsSharedLoads();
@@ -172,6 +190,8 @@ export async function precomputeHomeReturns(
       alreadyStored += 1;
       continue;
     }
+    if (await deps.isRebuilding(userId)) return { skipped: 'rebuilding', computed, alreadyStored };
+    if (!deps.hasMemory()) return { skipped: 'low-memory', computed, alreadyStored };
     const outcome = await deps.compute({ userId, scope: USER_SCOPE, window }, shared);
     if (outcome.status === 'ok') await deps.store.set(key, outcome);
     computed += 1;
