@@ -133,7 +133,8 @@ export async function noteUndoneArrival(
  * A person's new balance ends a note, since it was stated without the transfer.
  * A change they called money in or out, or growth, does not: it builds on the
  * balance before it, and so do a transfer, an import and the same number typed
- * again.
+ * again. What they called it while typing (`cause`) still says so once that
+ * explanation is undone; one given later in Review (`gap_review`) comes first.
  */
 export async function amountTakenOut(
   tx: Pick<DatabaseTransaction, 'execute'>,
@@ -155,7 +156,7 @@ export async function amountTakenOut(
           AND o.authority = 'person'
           AND o.source <> ${HOLDING_OPEN_OBSERVATION_SOURCE}
           AND o.balance_moved
-          AND coalesce(o.gap_review, '') NOT IN ('flow', 'growth')
+          AND coalesce(o.gap_review, o.cause, '') NOT IN ('flow', 'growth')
           AND ${NOT_MOVED_BY_TRANSFER})
     ORDER BY n.holding_id, n.created_at DESC, n.observed_at DESC
   `)) as unknown as Array<{ holdingId: string; takenOut: boolean }>;

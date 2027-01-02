@@ -2656,6 +2656,48 @@ describe('TransferReviewService — reopening an answer that had to create its d
     }
   );
 
+  async function newestBalanceOf(holdingId: string) {
+    const [newest] = await db
+      .select({ id: schema.holdingBalanceObservations.id })
+      .from(schema.holdingBalanceObservations)
+      .where(eq(schema.holdingBalanceObservations.holdingId, holdingId))
+      .orderBy(desc(schema.holdingBalanceObservations.createdAt))
+      .limit(1);
+    return newest!.id;
+  }
+
+  test.each(['flow', 'growth'] as const)(
+    'a balance typed as %s ends no note, also once that explanation is undone',
+    async (cause) => {
+      const f = fixture!;
+      const { outId, holdingId } = await undoneAfterTyping(f, `typed-${cause}-in`);
+      await typed(holdingId, '1050', cause);
+      const observationId = await newestBalanceOf(holdingId);
+      expect(await new BalanceGapService().undo(f.userId, observationId)).toBe(true);
+      await answerInto(f, outId);
+      expect(await balanceIn(f)).toEqual(['1050']);
+    }
+  );
+
+  test('an amount taken out goes back in after money typed as added had its explanation undone', async () => {
+    const f = fixture!;
+    const { outId, holdingId } = await undoneBesideAnother(f, 'typed-flow-out');
+    await typed(holdingId, '80', 'flow');
+    const observationId = await newestBalanceOf(holdingId);
+    expect(await new BalanceGapService().undo(f.userId, observationId)).toBe(true);
+    await answerInto(f, outId, true);
+    expect(await balanceIn(f)).toEqual(['280']);
+  });
+
+  test('a balance typed with no reason ends the note again once its explanation in Review is undone', async () => {
+    const f = fixture!;
+    const { outId, holdingId } = await undoneAfterTyping(f, 'typed-plain');
+    const observationId = await explainedTo(holdingId, '1050');
+    expect(await new BalanceGapService().undo(f.userId, observationId)).toBe(true);
+    await answerInto(f, outId);
+    expect(await balanceIn(f)).toEqual(['1250']);
+  });
+
   /** 50 declared into the holding from another one, and taken back. */
   async function declaredAndTakenBack(f: Fixture, holdingId: string) {
     await setBalance(f.outHoldingId, '4000');
@@ -2735,18 +2777,13 @@ describe('TransferReviewService — reopening an answer that had to create its d
   /** A balance typed with no reason, then explained in Review as money in or out. */
   async function explainedTo(holdingId: string, balance: string) {
     await typed(holdingId, balance);
-    const [newest] = await db
-      .select({ id: schema.holdingBalanceObservations.id })
-      .from(schema.holdingBalanceObservations)
-      .where(eq(schema.holdingBalanceObservations.holdingId, holdingId))
-      .orderBy(desc(schema.holdingBalanceObservations.createdAt))
-      .limit(1);
+    const observationId = await newestBalanceOf(holdingId);
     const answered = await new BalanceGapService().answer(fixture!.userId, {
-      observationId: newest!.id,
+      observationId,
       answer: 'flow',
     });
     expect(answered).toMatchObject({ result: { wroteKind: 'deposit' } });
-    return newest!.id;
+    return observationId;
   }
 
   test('an explanation undone while a transfer into its holding is undone: both are, with no deadlock', async () => {
