@@ -8,12 +8,14 @@ import { AccountRepository } from '../../repositories/AccountRepository';
 import { EngineEvidenceRepository } from '../../repositories/EngineEvidenceRepository';
 import { FeedInputRepository } from '../../repositories/FeedInputRepository';
 import { HoldingBalanceObservationRepository } from '../../repositories/HoldingBalanceObservationRepository';
+import { HoldingCoverageRepository } from '../../repositories/HoldingCoverageRepository';
 import { HoldingRepository } from '../../repositories/HoldingRepository';
 import {
   type BulkUpsertMerge,
   HoldingTransactionRepository,
 } from '../../repositories/HoldingTransactionRepository';
 import { classifyHoldingEvidence } from '../foundation/legacy-classification';
+import { HistoryRebuildRangeService } from '../holdings/HistoryRebuildRangeService';
 import { AbsenceWriter } from './AbsenceWriter';
 import { AssetResolver } from './AssetResolver';
 import { type BatchProblem, validateBatch } from './blocks/validate-batch';
@@ -137,6 +139,8 @@ export class FeedIngestService {
   private readonly evidence = Container.get(EngineEvidenceRepository);
   private readonly classifier = Container.get(FeedClassifier);
   private readonly absences = Container.get(AbsenceWriter);
+  private readonly coverage = Container.get(HoldingCoverageRepository);
+  private readonly rebuildRange = Container.get(HistoryRebuildRangeService);
 
   /**
    * Writes the batch in the caller's transaction, or in its own, so a failure
@@ -238,6 +242,12 @@ export class FeedIngestService {
       ...legs.rows,
     ];
     const placements = [...placementsByHolding.values()];
+    const legHoldings = await this.classifier.legHoldings(
+      userId,
+      input.id,
+      [...new Set(sent.map(({ row }) => row.tokenId))],
+      tx
+    );
     // Before anything is written into them (R78). An edit takes its holding's
     // row, then the advisory lock an observation insert takes (SC-1319); the
     // checkpoints below append before the cache write, the opposite order, so
@@ -253,12 +263,7 @@ export class FeedIngestService {
       [
         ...placements.filter((p) => !p.created).map((p) => p.holding.id),
         ...(await this.holdings.findIdsInAccount(userId, batch.input.accountId, tx)),
-        ...(await this.classifier.legHoldings(
-          userId,
-          input.id,
-          [...new Set(sent.map(({ row }) => row.tokenId))],
-          tx
-        )),
+        ...legHoldings,
         ...(batch.idFromRaw
           ? await this.holdings.findIdsOfTransfers(userId, { accountId: batch.input.accountId }, tx)
           : []),
@@ -274,6 +279,14 @@ export class FeedIngestService {
           tx
         )
       : null;
+    // Before the upsert and the mirror legs, which write the coverage row a holding lacks.
+    const found = [
+      ...new Set([
+        ...placements.filter((p) => !p.created).map((p) => p.holding.id),
+        ...legHoldings,
+      ]),
+    ];
+    const covered = await this.coverage.findManyByHoldingIds(found, tx);
     // Labelled by the upsert itself, and the legs again once linked (D-5).
     // Keyed by the input, so a re-sent event updates its one row, wherever
     // it is now placed (D-7).
@@ -302,7 +315,11 @@ export class FeedIngestService {
       amount === placement.holding.balance;
 
     let checkpointsWritten = 0;
-    const appendedAt: Date[] = [];
+    const changedFrom = new Map(written.changedFrom);
+    const noteChange = (holdingId: string, at: Date) => {
+      const known = changedFrom.get(holdingId);
+      if (!known || at < known) changedFrom.set(holdingId, at);
+    };
     const opened = new Set<Placement>();
     const parts = new Map<Placement, FeedCheckpoint[]>();
     for (const checkpoint of batch.checkpoints) {
@@ -362,7 +379,7 @@ export class FeedIngestService {
       );
       if (appended !== null) {
         checkpointsWritten += 1;
-        appendedAt.push(checkpoint.at);
+        noteChange(placement.holding.id, checkpoint.at);
       }
     }
 
@@ -458,17 +475,23 @@ export class FeedIngestService {
       ...unheldCheckpointNotice(batch, tokenOf, placementOf, holdingFailureOf).map(toJobNotice),
       ...classified.notices.map(toJobNotice),
     ];
+    for (const leg of classified.mirrorLegs) noteChange(leg.holdingId, leg.at);
+    for (const zero of zeroed) noteChange(zero.holdingId, zero.at);
+    // A checkpoint alone writes no coverage row, so it must not count: the
+    // holding would be rebuilt whole at each one.
+    const gotRows = new Set([
+      ...written.changedFrom.keys(),
+      ...classified.mirrorLegs.map((leg) => leg.holdingId),
+    ]);
+    const uncovered = found.filter((id) => !covered.has(id) && gotRows.has(id));
     const landedEntries = new Set(rows.map(({ entry }) => entry));
     return {
       userId,
       touchedHoldingIds: placements.map((p) => p.holding.id),
       createdHoldingIds: created.map((p) => p.holding.id),
       earliestChangedAt: earliestOf([
-        written.earliestChangedAt,
-        ...appendedAt,
+        await this.rebuildRange.fromFeedRows(changedFrom, [...flipped, ...uncovered], tx),
         ...created.map((p) => p.earliest),
-        ...classified.mirrorLegs.map((leg) => leg.at),
-        ...zeroed.map((z) => z.at),
         ...(adopted?.changedAt ?? []),
       ]),
       notices: noticeDetails.map((notice) => notice.text),

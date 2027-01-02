@@ -742,6 +742,39 @@ describe('FeedIngestService.ingest', () => {
     });
   });
 
+  test('a close alone asks from its own date, each time, though no history is recorded', async () => {
+    await withTestDb(async (tx) => {
+      const fixture = await owner(tx, 1);
+      const token = fixture.tokens[0]!;
+      const holding = await makeHolding(tx, {
+        userId: fixture.userId,
+        accountId: fixture.accountId,
+        tokenId: token.id,
+        kind: 'feed',
+        createdAt: LONG_AGO,
+      });
+      await makeCheckpoint(tx, {
+        userId: fixture.userId,
+        holdingId: holding.id,
+        balance: '100',
+        observedAt: LONG_AGO,
+      });
+
+      const asked = [];
+      for (const [at, amount] of [
+        [T1, '110'],
+        [T2, '120'],
+      ] as const) {
+        const batch = statement(fixture, {
+          entries: [],
+          checkpoints: [close(token.symbol, at, amount)],
+        });
+        asked.push((await ingest(batch, tx)).earliestChangedAt);
+      }
+      expect(asked).toEqual([T1, T2]);
+    });
+  });
+
   test('a new input is created once per (account, source)', async () => {
     await withTestDb(async (tx) => {
       const fixture = await owner(tx, 1);
