@@ -928,7 +928,7 @@ describe('the start day survives retries and continuations (SC-1607)', () => {
     const q = pendingQueue();
     await scheduleMemoryDeferral(whole, stoppedAt(60), q.queue);
     await scheduleMemoryDeferral(narrow, stoppedAt(30), endsWhenJoined(q));
-    expect(q.pending().map(({ data }) => data.rollupProgress)).toEqual([stoppedAt(30)]);
+    expect(q.pending().map(({ data }) => data.lookbackDays)).toEqual([90]);
   });
 
   it('a request whose join finds the waiting rebuild ended still runs', async () => {
