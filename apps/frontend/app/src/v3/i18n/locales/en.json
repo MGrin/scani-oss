@@ -2826,7 +2826,19 @@
         "type": "Type",
         "website": "Website",
         "noWebsite": "None on file",
-        "description": "Description"
+        "description": "Description",
+        "unused": {
+          "title": "Added by you, without accounts",
+          "body": "Institutions you typed in that no account uses. Remove the ones you no longer need.",
+          "remove": "Remove",
+          "removeNamed": "Remove {{name}}",
+          "consequence": "{{name}} leaves your list of institutions, and you can no longer pick it for an account. Your accounts and figures do not change. To use it again, add it again.",
+          "removed": "{{name}} removed",
+          "removeFailed": "{{name}} was not removed",
+          "hasAccounts": "It still has accounts, which may be hidden. Delete them first.",
+          "inUse": "A connection, a wallet or a hidden token still uses it.",
+          "shared": "It is shared with everyone. You can only remove institutions you added by hand."
+        }
       }
     },
     "documents": {

@@ -2658,7 +2658,19 @@
         "type": "Tipe",
         "website": "Situs web",
         "noWebsite": "Tidak ada dalam catatan",
-        "description": "Deskripsi"
+        "description": "Deskripsi",
+        "unused": {
+          "title": "Ditambahkan oleh Anda, tanpa akun",
+          "body": "Institusi yang Anda ketik sendiri dan tidak dipakai akun mana pun. Hapus yang tidak Anda perlukan lagi.",
+          "remove": "Hapus",
+          "removeNamed": "Hapus {{name}}",
+          "consequence": "{{name}} keluar dari daftar institusi Anda dan tidak bisa lagi dipilih untuk akun. Akun dan angka Anda tidak berubah. Untuk memakainya lagi, tambahkan kembali.",
+          "removed": "{{name}} dihapus",
+          "removeFailed": "{{name}} tidak dihapus",
+          "hasAccounts": "Institusi ini masih punya akun, mungkin tersembunyi. Hapus akunnya dulu.",
+          "inUse": "Sebuah koneksi, dompet, atau token tersembunyi masih memakainya.",
+          "shared": "Institusi ini dipakai bersama oleh semua orang. Anda hanya bisa menghapus institusi yang Anda tambahkan sendiri."
+        }
       }
     },
     "documents": {

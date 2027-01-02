@@ -19,6 +19,30 @@ version heading stays there permanently, above every future release. This
 comment is deliberately in that position; explanatory prose should not be.
 -->
 
+## [0.59.0](https://github.com/MGrin/scani-oss/compare/v0.58.3...v0.59.0) (2027-01-02)
+
+
+### Features
+
+* **app:** remove an institution you added by hand once it has no accounts ([8a25d3d](https://github.com/MGrin/scani-oss/commit/8a25d3d2b3f8ae5150937f0301cfe14a2a1a4b45))
+
+
+### Bug Fixes
+
+* adding or removing holdings no longer rebuilds years of history again ([d612109](https://github.com/MGrin/scani-oss/commit/d612109e885b35419e59b958d1ff2602f8782ad4))
+* **app:** file field by keyboard, one-off bills, and what an import added ([d975a7b](https://github.com/MGrin/scani-oss/commit/d975a7bbe7d3d8633cd8220aa84775dd6e243fb9))
+* **history:** a late row also rebuilds the earlier days it moves ([c9a47d0](https://github.com/MGrin/scani-oss/commit/c9a47d0a7c2176b4f10044400445d8c3bec3d198))
+* **history:** a transfer into a hand-kept holding asks from its own date ([e8efdc0](https://github.com/MGrin/scani-oss/commit/e8efdc0617eb57e329b9a9426496145c5bd1ee7c))
+* **holdings:** a change that was answered "timed out" is no longer saved later all the same ([f13aa34](https://github.com/MGrin/scani-oss/commit/f13aa3475a29de4a7953f05dc339163cd73433b1))
+* **import:** a broker file uploaded again no longer counts a payment twice when its ID is on another event too ([94aa21f](https://github.com/MGrin/scani-oss/commit/94aa21ffc124e51fd284c596b0c3ebb64e675677))
+* **import:** a price refresh or a budget app import no longer makes another change fail at the same moment ([8df9019](https://github.com/MGrin/scani-oss/commit/8df9019689f083f07782c909f37f7be87c741f17))
+* **review:** the chart of an account no longer shows money of a transfer answer you took back ([51b67c7](https://github.com/MGrin/scani-oss/commit/51b67c7946732f6ee5660e6525312bee40c1b671))
+* **review:** undoing an older explanation that named a fee also removes the fee ([98fa1ab](https://github.com/MGrin/scani-oss/commit/98fa1abfbeb1bc209f22b405e88bdae41ecf6072))
+* **review:** undoing the explanation of money you typed as added no longer changes what answering a transfer again does ([988f907](https://github.com/MGrin/scani-oss/commit/988f907d50d45f5234073fb47ce759ba0a5f5792))
+* **sync:** a slow balance sync or first exchange import is saved, not rolled back at its limit ([c3c0ba8](https://github.com/MGrin/scani-oss/commit/c3c0ba899125598e46222a1dfdefef5386c99e6a))
+* **wallet:** a confirmed wallet import runs as a job and is added once ([f056499](https://github.com/MGrin/scani-oss/commit/f05649943bd3a6d96ae3445f5f107d90d92a3b0d))
+* **wallet:** cancelling a wallet import adds nothing, or is refused ([fe4d497](https://github.com/MGrin/scani-oss/commit/fe4d49708c03a5cebe573d44ae8c255cf133ec0b))
+
 ## [0.58.3](https://github.com/MGrin/scani-oss/compare/v0.58.2...v0.58.3) (2027-01-02)
 
 
