@@ -430,6 +430,42 @@ describe('FileImportProcessor: a broker export', () => {
     expect(await ledgerOf(owner.userId)).toEqual(ledger);
   });
 
+  test('a file that holds both events of one ID says that one may be counted twice', async () => {
+    const owner = await seed('GBP');
+    const [header = '', deposit = ''] = (await fixtureFor('trading212.csv')(owner.isin)).split(
+      '\n'
+    );
+    const withdrawal = deposit
+      .replace('Deposit', 'Withdrawal')
+      .replace('2026-03-02', '2026-05-06')
+      .replace('1000.00', '-40.00');
+    await upload(owner, `${header}\n${deposit}\n`, PLAIN_212);
+    await upload(owner, `${header}\n${withdrawal}\n`);
+    const { warnings } = await upload(owner, `${header}\n${deposit}\n${withdrawal}\n`);
+    expect(warnings).toEqual([expect.stringMatching(/^1 entry .* may be counted twice/)]);
+  });
+
+  test('two payments of one amount on two days under one ID are both kept', async () => {
+    const owner = await seed('GBP');
+    const [header = '', line = ''] = (await fixtureFor('trading212.csv')(owner.isin)).split('\n');
+    const march = line.replace('1000.00', '40.00');
+    const april = line
+      .replace('Deposit', 'Withdrawal')
+      .replace('2026-03-02', '2026-04-06')
+      .replace('1000.00', '-25.00');
+    // The column of the time has another name in the older file, so its cell says nothing.
+    const older = header.replace('Time (UTC)', 'Time');
+    await upload(owner, `${older}\n${march}\n`, { ...PLAIN_212, date: 'Time' });
+    await upload(owner, `${header}\n${april}\n`);
+    expect(await balancesOf(owner.accountId)).toEqual({ GBP: '15' });
+
+    const may = march.replace('2026-03-02', '2026-05-06');
+    const { warnings } = await upload(owner, `${header}\n${may}\n`);
+    // The May payment takes the key from April's: one ID is one stored row.
+    expect(await balancesOf(owner.accountId)).toEqual({ GBP: '80' });
+    expect(warnings).toEqual([expect.stringMatching(/may be counted twice/)]);
+  });
+
   test('an equal charge does not make two events under one ID the same', async () => {
     const owner = await seed('EUR');
     const card = { type: 'CARD_TRANSACTION', fee: '-1.00', transaction_id: 'twice' };

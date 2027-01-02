@@ -108,6 +108,7 @@ function standsFor(
   const alike =
     sameCells(old.cells, now.cells) &&
     row.tokenId === money.tokenId &&
+    withinDay(row, money) &&
     new Decimal(row.quantity).eq(money.quantity);
   return alike ? money : null;
 }
@@ -187,6 +188,9 @@ export class PlainCsvAdopter {
           const standing = match && standsFor(old, row, match, heldByKey);
           if (standing) {
             result.standing.add(standing.externalId);
+            // Beside another row of its id, that row's key follows the order of
+            // the file, so it may be stored under another one already.
+            if (!alone) result.unmatched += 1;
             continue;
           }
           const suffixes = isCharge(row) ? CHARGE_SUFFIXES : AMOUNT_SUFFIXES;
