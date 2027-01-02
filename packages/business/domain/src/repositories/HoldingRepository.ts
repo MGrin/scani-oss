@@ -132,6 +132,18 @@ export class HoldingRepository extends BaseRepository<Holding, NewHolding> {
     return rows.filter(holdingIsRolledUp).map(({ id, createdAt }) => ({ id, createdAt }));
   }
 
+  /** Every user with a holding created after `after`, whether or not the rollup stores it. */
+  async findUserIdsWithHoldingsCreatedAfter(
+    after: Date,
+    transaction?: DatabaseTransaction
+  ): Promise<string[]> {
+    const rows = await this.getDb(transaction)
+      .selectDistinct({ userId: schema.holdings.userId })
+      .from(schema.holdings)
+      .where(gt(schema.holdings.createdAt, after));
+    return rows.map((row) => row.userId);
+  }
+
   async findByAccountAndToken(
     accountId: string,
     tokenId: string,

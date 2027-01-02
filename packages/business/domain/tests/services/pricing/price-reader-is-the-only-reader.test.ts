@@ -27,6 +27,8 @@ const STATEMENT_ALLOWED = [
   'apps/backend/api/src/presentation/routers/portfolio.ts',
   // The engine's loader: what `PriceReader` reads.
   'packages/business/domain/src/repositories/EngineEvidenceRepository.ts',
+  // Which stored days were computed before a price for them came, not what it is.
+  'packages/business/domain/src/repositories/PortfolioValueDailyRepository.ts',
   'packages/business/domain/src/repositories/TokenPriceRepository.ts',
   // The currencies a typed price is quoted in, and whether a token was ever quoted.
   'packages/business/domain/src/repositories/TokenRepository.ts',

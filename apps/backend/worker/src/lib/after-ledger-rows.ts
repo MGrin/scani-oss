@@ -10,6 +10,7 @@ import {
   enqueueCoalescedBackfill,
   PORTFOLIO_HISTORY_LOOKBACK_DAYS,
   windowStartDay,
+  withFromDay,
 } from '@scani/jobs';
 import { createComponentLogger } from '@scani/logging';
 import { captureException } from '@scani/logging/sentry';
@@ -31,6 +32,19 @@ interface LedgerRowsWritten {
   earliestWrittenAt: string | null;
   warnings: string[];
   warningDetails: Parameters<typeof noteOnResult>[0]['warningDetails'];
+}
+
+/** Under one id per user, so a request joins one that waits and a running one gets a single follow-up. */
+export async function enqueueHistoryRebuild(
+  userId: string,
+  lookbackDays: number,
+  fromDay?: string
+): Promise<void> {
+  await enqueueCoalescedBackfill(
+    backfillQueueOf(Container.get(BullMqEnqueueService), Container.get(QueueClient).get()),
+    'tx-import',
+    (requestId) => withFromDay({ userId, requestId, tokenIds: [], lookbackDays }, fromDay)
+  );
 }
 
 /**
@@ -61,11 +75,7 @@ export async function afterLedgerRows(
     const snapshotWindow = await computeLookbackDays(job.userId);
     const lookbackDays = widenToEarliestWrite(snapshotWindow, result.earliestWrittenAt);
     try {
-      await enqueueCoalescedBackfill(
-        backfillQueueOf(Container.get(BullMqEnqueueService), Container.get(QueueClient).get()),
-        'tx-import',
-        (requestId) => ({ userId: job.userId, requestId, tokenIds: [], lookbackDays })
-      );
+      await enqueueHistoryRebuild(job.userId, lookbackDays);
     } catch (error) {
       // Backfill enqueue failures don't fail the parent tx-import
       // (the ledger rows are already persisted), but they DO leave
@@ -175,28 +185,45 @@ async function computeLookbackDays(userId: string): Promise<number> {
  * stays newer than the newest day's 00:00 UTC until midnight, so every hourly
  * sync asked for the full window again.
  */
-async function pastDaysCovered(
+async function pastDaysCovered(userId: string, added: NewHolding[], now: Date): Promise<boolean> {
+  const { firstDay, missing } = await withoutPastDays(userId, added, now);
+  if (missing.length === 0) return true;
+  return rebuildWillCover(
+    Container.get(QueueClient).get(),
+    userId,
+    firstDay,
+    newestOf(missing),
+    now
+  );
+}
+
+export interface NewHolding {
+  id: string;
+  createdAt: Date;
+}
+
+export function newestOf(holdings: readonly NewHolding[]): Date {
+  return holdings.reduce((at, h) => (h.createdAt > at ? h.createdAt : at), new Date(0));
+}
+
+/** The first day the worker walks for a full window (`boundToHistory`), and those with no row by then. */
+export async function withoutPastDays(
   userId: string,
-  added: Array<{ id: string; createdAt: Date }>,
+  added: readonly NewHolding[],
   now: Date
-): Promise<boolean> {
+): Promise<{ firstDay: string; missing: NewHolding[] }> {
   const repo = Container.get(PortfolioValueDailyRepository);
-  // The days the worker walks for a full window (`boundToHistory`).
   const historyDays = await repo.findHistoryLookbackDays(userId, LOOKBACK_MIN_DAYS);
   const firstDay = windowStartDay(
     { lookbackDays: Math.min(historyDays, LOOKBACK_DEFAULT_DAYS) },
     now
   );
-  const missing = new Set(
+  const ids = new Set(
     await repo.findHoldingIdsNotStoredBy(
       userId,
       added.map((h) => h.id),
       firstDay
     )
   );
-  if (missing.size === 0) return true;
-  const newest = added
-    .filter((h) => missing.has(h.id))
-    .reduce((at, h) => (h.createdAt > at ? h.createdAt : at), new Date(0));
-  return rebuildWillCover(Container.get(QueueClient).get(), userId, firstDay, newest, now);
+  return { firstDay, missing: added.filter((h) => ids.has(h.id)) };
 }
