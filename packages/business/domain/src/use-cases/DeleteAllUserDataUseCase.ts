@@ -59,17 +59,28 @@ export class DeleteAllUserDataUseCase {
   }
 
   /**
+   * What an erasure holds before it touches any other row, `users` included. A
+   * wallet import locks its review and then, through the foreign keys of what it
+   * adds, the person's `users` row. An erasure that took the two the other way
+   * round would wait for the import while the import waits for it, and Postgres
+   * would end one of them. Taking these locks twice in one transaction is harmless.
+   */
+  async lockForErasure(tx: DatabaseTransaction, userId: string): Promise<void> {
+    // Before household or manifest locks: previews must finish before erasure can sweep their receipts.
+    await lockCategoryRuleOwner(tx, userId);
+    // A wallet import that is writing ends first, so what it adds is erased too;
+    // one that has not begun finds its review gone.
+    await this.jobs.lockWalletImports(userId, tx);
+  }
+
+  /**
    * The row half of the flow, inside a transaction the CALLER owns, so that
    * `DeleteAccountUseCase` can remove the account in the same commit (SC-1260).
    * Returns what `purgeAfterCommit` needs, which must run only once that
    * transaction has committed.
    */
   async deleteRows(tx: DatabaseTransaction, userId: string): Promise<Map<PgTable, string[]>> {
-    // Acquire before household or manifest locks: previews must finish before erasure can sweep their receipts.
-    await lockCategoryRuleOwner(tx, userId);
-    // A wallet import that is writing ends first, so what it adds is erased too;
-    // one that has not begun finds its review gone.
-    await this.jobs.lockWalletImports(userId, tx);
+    await this.lockForErasure(tx, userId);
     const echoed = new Map<PgTable, string[]>();
     // Before the manifest deletes the membership: an admin's household passes
     // to the member who joined first, or goes with them when they are alone (SC-1647).
