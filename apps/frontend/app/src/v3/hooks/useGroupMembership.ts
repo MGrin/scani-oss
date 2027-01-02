@@ -8,7 +8,7 @@ import { tokenDisplayName } from '@/lib/utils';
 import { accountValue } from '../lib/accounts';
 import { candidatesFor, compareMembers, type MemberEntry } from '../lib/membership';
 import { directionLabel } from '../lib/money';
-import { formatPaymentInterval } from '../lib/paymentTotals';
+import { formatPaymentSchedule } from '../lib/paymentTotals';
 
 export function useGroupMembership(groupId: string) {
   const { t } = useTranslation();
@@ -89,7 +89,7 @@ export function useGroupMembership(groupId: string) {
         value: payment.expectedAmount,
         currency: tokenSymbol.get(payment.currencyTokenId) ?? '',
       },
-      sublabel: `${formatPaymentInterval(t, payment.intervalUnit, payment.intervalCount)} · ${directionLabel(payment.direction, t)}`,
+      sublabel: `${formatPaymentSchedule(t, payment)} · ${directionLabel(payment.direction, t)}`,
       membership: (excludedBills.has(payment.id)
         ? 'excluded'
         : billSource.get(payment.id) === 'payee'

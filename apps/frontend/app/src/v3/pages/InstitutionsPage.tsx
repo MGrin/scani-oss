@@ -5,19 +5,22 @@ import { useTranslation } from 'react-i18next';
 import { useBaseCurrency } from '@/contexts/BaseCurrencyContext';
 import { trpc } from '@/lib/trpc';
 import { InstitutionsList } from '../components/entities/InstitutionsList';
+import { UnusedInstitutions } from '../components/entities/UnusedInstitutions';
 import type { InstitutionRow } from '../lib/accounts';
 
 /**
  * Where the portfolio is held.
  *
- * No dialogs and no mutations: an institution is created by an import or an
- * integration and has nothing on it a user edits, which is why this page is
- * two queries and a list.
+ * An institution has nothing on it a user edits. The one write here removes
+ * an institution the user typed in, once its last account is gone; those are
+ * not in the list, which holds only institutions with accounts.
  */
 export function InstitutionsPage() {
   const { t } = useTranslation();
   useDocumentTitle(t('v3.entities.institution.pageTitle'));
   const institutionsQuery = trpc.institutions.getByUserIdWithSummary.useQuery();
+  // Not merged into the list's state: the list must not fail with this extra.
+  const unusedQuery = trpc.institutions.listRemovable.useQuery();
   const typesQuery = trpc.institutionTypes.getAll.useQuery();
   const { symbol: currency } = useBaseCurrency();
 
@@ -30,6 +33,7 @@ export function InstitutionsPage() {
         types={typesQuery.data}
         query={mergeQueries(institutionsQuery)}
       />
+      <UnusedInstitutions institutions={unusedQuery.data ?? []} />
     </PageLayout>
   );
 }

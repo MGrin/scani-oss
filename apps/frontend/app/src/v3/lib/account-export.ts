@@ -10,7 +10,7 @@ import type { ExportWorkbook } from '@scani/ui/v3/lib/export/format';
 import { buildSheet, type ExportField } from '@scani/ui/v3/lib/export/workbook';
 import type { TFunction } from 'i18next';
 import type { RouterOutputs } from '@/lib/trpc';
-import { formatIntervalUnits } from './paymentTotals';
+import { formatIntervalUnits, isOneOff } from './paymentTotals';
 
 /**
  * The whole-account payload, laid out as a workbook.
@@ -150,7 +150,12 @@ const payments = (t: TFunction): ExportField<Row<'payments'>>[] => [
   },
   {
     header: t('v3.export.column.every'),
-    value: (row) => exportText(formatInterval(t, row.intervalUnit, row.intervalCount)),
+    value: (row) =>
+      exportText(
+        isOneOff(row)
+          ? t('v3.money.groups.oneOff')
+          : formatInterval(t, row.intervalUnit, row.intervalCount)
+      ),
   },
   { header: t('v3.export.column.starting'), value: (row) => exportDate(row.anchorDate) },
   { header: t('v3.export.column.ending'), value: (row) => exportDate(row.endDate) },

@@ -113,6 +113,12 @@ export function FileImportResult({ result, jobId }: { result: unknown; jobId: st
             label={t('v3.jobs.file.transactions')}
             value={<Numeric value={view.transactionCount} format="plain" decimals={0} />}
           />
+          {view.transactionCount > 0 && view.newTransactionCount !== null ? (
+            <DataRow
+              label={t('v3.jobs.file.newTransactions')}
+              value={<Numeric value={view.newTransactionCount} format="plain" decimals={0} />}
+            />
+          ) : null}
           <DataRow
             label={t('v3.jobs.file.newHoldings')}
             value={<Numeric value={view.newHoldingCount} format="plain" decimals={0} />}
@@ -137,6 +143,11 @@ export function FileImportResult({ result, jobId }: { result: unknown; jobId: st
         {wroteNothing ? (
           <p className="border-t border-border p-4 text-body text-muted-foreground">
             {t('v3.jobs.file.nothingBody')}
+          </p>
+        ) : null}
+        {view.transactionCount > 0 && view.newTransactionCount === 0 ? (
+          <p className="border-t border-border p-4 text-body text-muted-foreground">
+            {t('v3.jobs.file.allHereAlready')}
           </p>
         ) : null}
       </Block>
