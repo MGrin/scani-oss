@@ -23,7 +23,10 @@ for (const { what, path, prompt } of SCREENS) {
     await signIn({ page, testInfo });
     await page.goto(path);
     const field = page.getByLabel(prompt);
-    await expect(field).toBeAttached();
+    // The test's first page load: on CI's Vite dev server the page's 660 modules
+    // were still arriving nearly 8s after the goto, past the 5s an assertion gets. So
+    // this waits for the field itself, within the test's own budget.
+    await field.waitFor({ state: 'attached' });
 
     const focused = () => field.evaluate((input) => input === document.activeElement);
     for (let stops = 0; stops < 60 && !(await focused()); stops += 1) {
