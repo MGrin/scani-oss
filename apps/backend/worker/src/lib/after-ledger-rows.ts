@@ -54,8 +54,10 @@ export async function afterLedgerRows(
   // in `transactions`. Unchanged, they leave every past day as it was, so they
   // queue nothing: IBKR's 48-hour overlap rebuilt a history every hour. An
   // import still rebuilds, since a retry finds its first attempt's rows stored.
-  const historyChanged = readBy === 'import' || result.earliestWrittenAt !== null;
-  if (result.transactions > 0 && historyChanged) {
+  // The first balance a provider reports moves earlier days with no row at all.
+  const historyChanged =
+    readBy === 'import' ? result.transactions > 0 : result.earliestWrittenAt !== null;
+  if (historyChanged) {
     const snapshotWindow = await computeLookbackDays(job.userId);
     const lookbackDays = widenToEarliestWrite(snapshotWindow, result.earliestWrittenAt);
     try {

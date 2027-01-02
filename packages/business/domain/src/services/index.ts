@@ -281,6 +281,7 @@ export { TokenPriceHistoryService } from './tokens/TokenPriceHistoryService';
 export { TokenService } from './tokens/TokenService';
 export { judgeTokenIdentity } from './tokens/token-identity-safety';
 // transactions/
+export { type FollowedWrite, followedWrite } from './transactions/AccountLedgerSync';
 export {
   noteOnResult,
   TransactionImportCoordinator,

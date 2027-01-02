@@ -12,7 +12,12 @@ import {
 } from '../../../src/services/imports/BudgetAppImportService';
 import { withTestDb } from '../../../test/helpers/db';
 import { makeInstitution, makeUser } from '../../../test/helpers/factories';
-import { makeAccount, makeToken } from '../../../test/helpers/factories-extra';
+import {
+  makeAccount,
+  makeHoldingTransaction,
+  makeToken,
+  seedReading,
+} from '../../../test/helpers/factories-extra';
 
 const service = () => Container.get(BudgetAppImportService);
 
@@ -261,6 +266,40 @@ describe('BudgetAppImportService categories (SC-1652)', () => {
 });
 
 describe('BudgetAppImportService.undo', () => {
+  test('names the first record of a holding whose balance was counted back across its rows', async () => {
+    await withTestDb(async (tx) => {
+      const { userId, currency } = await owner(tx);
+      const { importId, holdingIds } = await service().importRegister(
+        request(userId, currency),
+        REGISTER,
+        tx
+      );
+      const [holding] = await tx
+        .select()
+        .from(schema.holdings)
+        .where(eq(schema.holdings.id, holdingIds[0] as string));
+      if (!holding) throw new Error('the register opens a holding');
+      const older = new Date('2026-07-01T00:00:00Z');
+      await makeHoldingTransaction(tx, {
+        userId,
+        holdingId: holding.id,
+        kind: 'deposit',
+        quantity: '5',
+        occurredAt: older,
+      });
+      await seedReading(tx, {
+        userId,
+        holdingId: holding.id,
+        balance: '65',
+        at: new Date('2026-08-20T00:00:00Z'),
+        authority: 'provider',
+      });
+
+      const undone = await service().undo(userId, importId, tx);
+      expect(undone?.earliestChangedAt).toEqual(older);
+    });
+  });
+
   test('removes what the upload added, and the accounts it opened', async () => {
     await withTestDb(async (tx) => {
       const { userId, currency } = await owner(tx);

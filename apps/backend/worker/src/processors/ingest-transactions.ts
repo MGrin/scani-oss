@@ -44,6 +44,12 @@ function describeTerminalProviderFailure(error: unknown): string | null {
   return null;
 }
 
+/** The earlier of two ISO instants, where either may be missing. */
+function earlier<A extends string | null>(a: A, b: string | undefined): A | string {
+  if (b === undefined) return a;
+  return a === null || b < a ? b : a;
+}
+
 // Dispatches a single transaction-import to TransactionImportCoordinator,
 // then kicks off downstream price-backfill + portfolio-rollup so the
 // net-worth chart fills in once the tx ledger has new dates to price.
@@ -59,12 +65,18 @@ export class IngestTransactionsProcessor extends UserJobProcessor<TransactionImp
     const coordinator = Container.get(TransactionImportCoordinator);
     let result: Awaited<ReturnType<typeof coordinator.execute>>;
     try {
-      result = await coordinator.execute({
-        userId: data.userId,
-        accountId: data.accountId,
-        source: data.source,
-        since: data.since ? new Date(data.since) : undefined,
-      });
+      result = await coordinator.execute(
+        {
+          userId: data.userId,
+          accountId: data.accountId,
+          source: data.source,
+          since: data.since ? new Date(data.since) : undefined,
+        },
+        async (at) => {
+          const historyChangedFrom = earlier(at.toISOString(), data.historyChangedFrom);
+          await ctx.job.updateData({ ...data, historyChangedFrom });
+        }
+      );
     } catch (error) {
       // Coordinator throws TransactionImportUnrecoverableError for
       // classified user-actionable failures. Bridge to BullMQ's
@@ -86,7 +98,10 @@ export class IngestTransactionsProcessor extends UserJobProcessor<TransactionImp
       throw asJobFailure(error, ctx.job.id);
     }
 
-    await afterLedgerRows(data, result);
+    await afterLedgerRows(data, {
+      ...result,
+      earliestWrittenAt: earlier(result.earliestWrittenAt, data.historyChangedFrom),
+    });
 
     return result;
   }

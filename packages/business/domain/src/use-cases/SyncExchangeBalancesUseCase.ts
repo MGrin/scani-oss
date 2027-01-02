@@ -41,6 +41,7 @@ import {
 import { providerInputSource } from '../services/foundation/plan-feed-inputs';
 import {
   AccountLedgerSync,
+  followedWrite,
   type LedgerRead,
   type LedgerWrite,
 } from '../services/transactions/AccountLedgerSync';
@@ -532,15 +533,16 @@ export class SyncExchangeBalancesUseCase {
               }),
               { name: 'syncExchangeBalances', timeout: BACKGROUND_TRANSACTION_TIMEOUT_MS }
             );
-            if (ledgerRead.kind === 'read' && ingested) {
-              const ledger = await this.ledgerSync.finish(ledgerRead.fetched, ingested);
-              if (ledger.transactions > 0) {
-                ledgerWrites.push({
-                  userId: account.userId,
-                  accountId: account.id,
-                  result: ledger,
-                });
-              }
+            const ledger =
+              ledgerRead.kind === 'read' && ingested
+                ? await this.ledgerSync.finish(ledgerRead.fetched, ingested)
+                : null;
+            const write = followedWrite(ledger, {
+              source: EXCHANGE_BALANCE_SYNC_SOURCE,
+              historyMovedFrom: result.historyMovedFrom?.toISOString() ?? null,
+            });
+            if (write) {
+              ledgerWrites.push({ userId: account.userId, accountId: account.id, result: write });
             }
             holdingsUpdated += result.updated;
             holdingsCreated += result.created;

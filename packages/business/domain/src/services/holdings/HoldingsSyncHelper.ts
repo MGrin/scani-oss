@@ -70,12 +70,24 @@ export interface ProcessSnapshotsForAccountResult {
   // Balance observations the run wrote, zeroes included. Unlike `updated`, an
   // unchanged balance the wallet sync re-stamps adds nothing (SC-1600).
   observationsWritten: number;
+  // The earliest day these balances move, when that lies before the day they
+  // were read for; else null. The first balance a provider reports for a
+  // holding does it: every day before it is counted back from it from then on.
+  // A later one leaves the days before it alone.
+  historyMovedFrom: Date | null;
 }
 
 /** A row of the answer the sync keeps, and the balance it becomes. */
 interface KeptRow {
   holding: IntegrationHolding;
   snapshot: LegacySnapshot;
+}
+
+/** `from`, when its UTC day is before the days of all these readings. */
+function movedBefore(from: Date | null, readAt: readonly Date[]): Date | null {
+  if (from === null) return null;
+  const dayOf = (at: Date) => at.toISOString().slice(0, 10);
+  return readAt.every((at) => dayOf(from) < dayOf(at)) ? from : null;
 }
 
 /** Contract address first, as the wallet sync has always keyed its holdings. */
@@ -135,7 +147,13 @@ export class HoldingsSyncHelper extends BaseService {
       },
     });
     const ingested = await this.feedIngest.ingest(batch, input.tx);
-    return await this.count(input, kept, ingested);
+    return {
+      ...(await this.count(input, kept, ingested)),
+      historyMovedFrom: movedBefore(ingested.earliestChangedAt, [
+        fetchedAt,
+        ...batch.checkpoints.map((checkpoint) => checkpoint.at),
+      ]),
+    };
   }
 
   /**
@@ -236,8 +254,8 @@ export class HoldingsSyncHelper extends BaseService {
     input: ProcessSnapshotsForAccountInput,
     kept: readonly KeptRow[],
     ingested: IngestResult
-  ): Promise<ProcessSnapshotsForAccountResult> {
-    const result: ProcessSnapshotsForAccountResult = {
+  ): Promise<Omit<ProcessSnapshotsForAccountResult, 'historyMovedFrom'>> {
+    const result: Omit<ProcessSnapshotsForAccountResult, 'historyMovedFrom'> = {
       updated: 0,
       created: 0,
       removed: 0,

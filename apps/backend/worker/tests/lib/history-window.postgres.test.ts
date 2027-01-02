@@ -12,7 +12,9 @@ import { getDb } from '@scani/db';
 import * as schema from '@scani/db/schema';
 import { PortfolioValueDailyRepository } from '@scani/domain/repositories';
 import {
+  followedWrite,
   HistoryRebuildRangeService,
+  HoldingsSyncHelper,
   PortfolioValueCache,
   TransactionImportCoordinator,
 } from '@scani/domain/services';
@@ -289,13 +291,21 @@ async function remove(userId: string, ...holdingIds: string[]): Promise<string |
 /** Runs every queued rebuild, then a whole one, and expects the whole one to move nothing. */
 async function expectSameAsWhole(
   userId: string,
-  removed?: ReadonlySet<string>
+  removed?: ReadonlySet<string>,
+  // Holdings a sync opened today. A whole rebuild also writes them a row worth
+  // nothing on each day before; no total reads those, so they may be missing.
+  opened: ReadonlySet<string> = new Set()
 ): Promise<{ narrow: number; whole: number }> {
   let narrow = 0;
   for (let job = pending()[0]; job; job = pending()[0]) narrow += await rebuild(job);
   const sized = await stored(userId);
   const whole = await rebuild(wholeJob(userId));
-  expect(daysMoved(sized, await stored(userId), removed)).toEqual([]);
+  const all = await stored(userId);
+  for (const [key, row] of all) {
+    const empty = row.totalValue === '0' && row.coverageQuality === 'unknown';
+    if (empty && opened.has(row.scopeId) && !sized.has(key)) all.delete(key);
+  }
+  expect(daysMoved(sized, all, removed)).toEqual([]);
   return { narrow, whole };
 }
 
@@ -700,6 +710,23 @@ describe('a late row on an older holding also moves the days before it', () => {
       .insert(schema.holdingCoverage)
       .values(on.map((h) => ({ holdingId: h.id, hasCompleteTxHistory: false })));
 
+  const fetchedOf = (p: Portfolio, events: TransactionEvent[]) => ({
+    userId: p.userId,
+    accountId: p.first.accountId,
+    source: 'ibkr-api',
+    since: ago(60),
+    routerResult: {
+      events,
+      fetchedAt: new Date(),
+      horizonMs: undefined,
+      warnings: [],
+      warningDetails: [],
+      hasCompleteTxHistory: false,
+      historyRetractions: [],
+      historyStartsAt: null,
+    },
+  });
+
   /** These rows as a sync stores them in the account, and the days it asks to rebuild. */
   const arrive = async (
     p: Portfolio,
@@ -707,22 +734,7 @@ describe('a late row on an older holding also moves the days before it', () => {
     readBy: 'import' | 'balance-sync' = 'balance-sync'
   ): Promise<number | undefined> => {
     const ledger = Container.get(TransactionImportCoordinator);
-    const fetched = {
-      userId: p.userId,
-      accountId: p.first.accountId,
-      source: 'ibkr-api',
-      since: ago(60),
-      routerResult: {
-        events,
-        fetchedAt: new Date(),
-        horizonMs: undefined,
-        warnings: [],
-        warningDetails: [],
-        hasCompleteTxHistory: false,
-        historyRetractions: [],
-        historyStartsAt: null,
-      },
-    };
+    const fetched = fetchedOf(p, events);
     const result = await ledger.finish(fetched, await ledger.write(fetched));
     await afterLedgerRows(fetched, result, readBy);
     return pending()[0]?.data.lookbackDays;
@@ -879,71 +891,76 @@ describe('a late row on an older holding also moves the days before it', () => {
     });
   }
 
+  /** A portfolio of holdings by hand and from feeds, with rows, transfers and readings. */
+  const randomPortfolio = async (random: () => number) => {
+    const int = (from: number, to: number) => from + Math.floor(random() * (to - from + 1));
+    const pick = <T>(from: readonly T[]) => from[int(0, from.length - 1)] as T;
+    const either = ['feed', 'snapshot'] as const;
+    const mostlyFeed = ['feed', 'feed', 'snapshot'] as const;
+    const p = await portfolio(pick(mostlyFeed));
+    if (random() < 0.3) {
+      await getDb()
+        .update(schema.users)
+        .set({ costBasisMethod: 'uk_section_104' })
+        .where(eq(schema.users.id, p.userId));
+    }
+    const other = await makeToken(getDb());
+    rows.tokens.push(other.id);
+    await dailyPrices(other.id, p.usdId, 71, (days) => 50 + (days % 7));
+
+    const account = p.first.accountId;
+    const made = new Map([[p.first.id, 60]]);
+    const held = [p.first];
+    const add = async (kind: Kind, daysAgo: number, tokenId?: string, inAccount?: string) => {
+      const added = await p.holding(kind, daysAgo, tokenId, inAccount);
+      made.set(added.id, daysAgo);
+      held.push(added);
+      return added;
+    };
+    const cash = await add(pick(mostlyFeed), 50, p.usdId, account);
+    await add(pick(either), 35, other.id, account);
+    await add(pick(either), 45);
+    const on = (h: Holding, daysAgo: number) =>
+      Math.min(Math.max(1, daysAgo), made.get(h.id) as number);
+
+    await p.move(cash, 'deposit', '5000', 50);
+    for (let i = 0; i < int(3, 9); i++) {
+      const from = pick(held);
+      const day = int(1, made.get(from.id) as number);
+      const what = random();
+      if (what < 0.25) {
+        const transferGroupId = randomUUID();
+        await p.move(from, 'withdraw', `-${int(1, 20)}`, day, { transferGroupId });
+        const but = held.filter((h) => h.id !== from.id);
+        const likely = but.filter((h) => h.tokenId === from.tokenId || random() < 0.3);
+        const to = pick([...likely, ...but.slice(0, 1)]);
+        const arrival = `${int(1, 20)}`;
+        await p.move(to, 'deposit', arrival, on(to, day - int(0, 6)), { transferGroupId });
+      } else if (what < 0.75) {
+        const kind = pick(['buy', 'reward', 'deposit', 'correction']);
+        await p.move(from, kind, `${int(1, 30)}`, day);
+      } else {
+        await p.move(from, 'sell', `-${int(1, 20)}`, day);
+      }
+    }
+    for (const h of held) {
+      const days = new Set(
+        Array.from({ length: int(0, 3) }, () => int(1, made.get(h.id) as number))
+      );
+      for (const day of days) {
+        await p.read(h, String(int(random() < 0.15 ? -20 : 0, 200)), day);
+      }
+    }
+    for (const h of held) if (random() < 0.85) await recorded(h);
+    await rebuild(wholeJob(p.userId));
+    return { p, other, int, pick };
+  };
+
   // Of 60 seeds tried, 31 left days wrong before; these are some of them.
   for (const seed of [1, 5, 11, 14, 28, 33, 45, 58]) {
     test(`random portfolio, seed ${seed}`, async () => {
       const random = seeded(seed + 5000);
-      const int = (from: number, to: number) => from + Math.floor(random() * (to - from + 1));
-      const pick = <T>(from: readonly T[]) => from[int(0, from.length - 1)] as T;
-      const either = ['feed', 'snapshot'] as const;
-      const mostlyFeed = ['feed', 'feed', 'snapshot'] as const;
-      const p = await portfolio(pick(mostlyFeed));
-      if (random() < 0.3) {
-        await getDb()
-          .update(schema.users)
-          .set({ costBasisMethod: 'uk_section_104' })
-          .where(eq(schema.users.id, p.userId));
-      }
-      const other = await makeToken(getDb());
-      rows.tokens.push(other.id);
-      await dailyPrices(other.id, p.usdId, 71, (days) => 50 + (days % 7));
-
-      const account = p.first.accountId;
-      const made = new Map([[p.first.id, 60]]);
-      const held = [p.first];
-      const add = async (kind: Kind, daysAgo: number, tokenId?: string, inAccount?: string) => {
-        const added = await p.holding(kind, daysAgo, tokenId, inAccount);
-        made.set(added.id, daysAgo);
-        held.push(added);
-        return added;
-      };
-      const cash = await add(pick(mostlyFeed), 50, p.usdId, account);
-      await add(pick(either), 35, other.id, account);
-      await add(pick(either), 45);
-      const on = (h: Holding, daysAgo: number) =>
-        Math.min(Math.max(1, daysAgo), made.get(h.id) as number);
-
-      await p.move(cash, 'deposit', '5000', 50);
-      for (let i = 0; i < int(3, 9); i++) {
-        const from = pick(held);
-        const day = int(1, made.get(from.id) as number);
-        const what = random();
-        if (what < 0.25) {
-          const transferGroupId = randomUUID();
-          await p.move(from, 'withdraw', `-${int(1, 20)}`, day, { transferGroupId });
-          const but = held.filter((h) => h.id !== from.id);
-          const likely = but.filter((h) => h.tokenId === from.tokenId || random() < 0.3);
-          const to = pick([...likely, ...but.slice(0, 1)]);
-          const arrival = `${int(1, 20)}`;
-          await p.move(to, 'deposit', arrival, on(to, day - int(0, 6)), { transferGroupId });
-        } else if (what < 0.75) {
-          const kind = pick(['buy', 'reward', 'deposit', 'correction']);
-          await p.move(from, kind, `${int(1, 30)}`, day);
-        } else {
-          await p.move(from, 'sell', `-${int(1, 20)}`, day);
-        }
-      }
-      for (const h of held) {
-        const days = new Set(
-          Array.from({ length: int(0, 3) }, () => int(1, made.get(h.id) as number))
-        );
-        for (const day of days) {
-          await p.read(h, String(int(random() < 0.15 ? -20 : 0, 200)), day);
-        }
-      }
-      for (const h of held) if (random() < 0.85) await recorded(h);
-      await rebuild(wholeJob(p.userId));
-
+      const { p, other, int, pick } = await randomPortfolio(random);
       const late = Array.from({ length: int(1, 3) }, () => {
         const day = int(1, 30);
         const what = random();
@@ -955,6 +972,137 @@ describe('a late row on an older holding also moves the days before it', () => {
       });
       await arrive(p, late);
       await expectSameAsWhole(p.userId);
+    });
+  }
+
+  /** One hourly sync: the rows of the ledger and the balances read before it, in one transaction. */
+  const synced = async (
+    p: Portfolio,
+    balances: ReadonlyArray<readonly [Token | { symbol: string; name: string }, string]>,
+    events: TransactionEvent[] = []
+  ): Promise<number | undefined> => {
+    const ledger = Container.get(TransactionImportCoordinator);
+    const fetched = fetchedOf(p, events);
+    const at = new Date();
+    const { ingested, balance } = await getDb().transaction(async (tx) => ({
+      ingested: events.length > 0 ? await ledger.write(fetched, tx) : null,
+      balance: await Container.get(HoldingsSyncHelper).processSnapshotsForAccount({
+        userId: p.userId,
+        accountId: p.first.accountId,
+        inputSource: 'provider:test',
+        snapshots: balances.map(([token, amount]) => ({
+          externalId: token.symbol,
+          balance: amount,
+          capturedAt: at,
+          tokenType: token.symbol === 'USD' ? 'fiat' : 'crypto',
+          tokenIdentity: { symbol: token.symbol, name: token.name },
+        })),
+        exits: [],
+        fetchedAt: at,
+        typeCodes: new Set(['crypto', 'fiat']),
+        holdingMatch: 'token-id',
+        staleStrategy: 'preserve',
+        sourceTag: 'sync_exchange_balances',
+        respectHiddenForCounts: false,
+        unchangedCheckpoint: 'skip',
+        updateOnly: false,
+        arrival: 'auto_discovered',
+        tx,
+      }),
+    }));
+    const write = followedWrite(ingested && (await ledger.finish(fetched, ingested)), {
+      source: 'sync_exchange_balances',
+      historyMovedFrom: balance.historyMovedFrom?.toISOString() ?? null,
+    });
+    if (write) await afterLedgerRows({ ...fetched, source: write.source }, write, 'balance-sync');
+    return pending()[0]?.data.lookbackDays;
+  };
+  const DOLLARS = { symbol: 'USD', name: 'US Dollar' };
+
+  const openedToday = async (userId: string): Promise<Set<string>> => {
+    const held = await getDb()
+      .select({ id: schema.holdings.id, createdAt: schema.holdings.createdAt })
+      .from(schema.holdings)
+      .where(eq(schema.holdings.userId, userId));
+    return new Set(held.filter((h) => h.createdAt > ago(1)).map((h) => h.id));
+  };
+  /** Today moves with every balance, and no sync asks for it: the nightly rollup stores it. */
+  const rollUpToday = (userId: string) =>
+    Container.get(RollupPortfolioValueDailyUseCase).execute({ userId, lookbackDays: 1 });
+
+  test('the first balance a provider reports for a holding, with no row', async () => {
+    const p = await portfolio();
+    await p.move(p.first, 'buy', '20', 30);
+    await recorded(p.first);
+    await rebuild(wholeJob(p.userId));
+
+    // 120 by its rows: every day is counted back from 130 now.
+    await synced(p, [[p.share, '130']]);
+    await expectSameAsWhole(p.userId);
+
+    // The next one holds from today on, as every hourly change does.
+    jobs.clear();
+    expect(await synced(p, [[p.share, '131']])).toBeUndefined();
+  });
+
+  test('a balance reported beside a holding kept by hand opens another and moves no earlier day', async () => {
+    const p = await portfolio('snapshot');
+    await p.read(p.first, '120', 10);
+    await recorded(p.first);
+    await rebuild(wholeJob(p.userId));
+
+    expect(await synced(p, [[p.share, '130']])).toBeUndefined();
+    const opened = await openedToday(p.userId);
+    expect(opened.size).toBe(1);
+    await rollUpToday(p.userId);
+    await expectSameAsWhole(p.userId, undefined, opened);
+  });
+
+  test('a late row in one sync with the first reported balance, as one request', async () => {
+    const p = await portfolio();
+    await recorded(p.first);
+    await rebuild(wholeJob(p.userId));
+
+    await synced(p, [[p.share, '130']], [event('buy', of(p.share, '10'), 20)]);
+    expect(jobs.size).toBe(1);
+    await expectSameAsWhole(p.userId);
+
+    // After a reported balance a row moves no day before it, with a balance beside it or not.
+    jobs.clear();
+    const after = event('buy', of(p.share, '2'), 0, { occurredAt: new Date() });
+    expect(await synced(p, [[p.share, '132']], [after])).toBeLessThanOrEqual(9);
+  });
+
+  test('a balance edited by hand, dated before the imported row that replaces it', async () => {
+    const p = await portfolio();
+    await recorded(p.first);
+    await p.move(p.first, 'deposit', '10', 40, {
+      source: 'user-balance-edit',
+      sourceMetadata: { cause: 'flow', editedAt: ago(20).toISOString() },
+    });
+    await rebuild(wholeJob(p.userId));
+
+    await arrive(p, [event('deposit', of(p.share, '10'), 21)]);
+    await expectSameAsWhole(p.userId);
+  });
+
+  for (const seed of [3, 5, 8, 12, 16, 22, 25, 33]) {
+    test(`balances and late rows of one sync, random portfolio, seed ${seed}`, async () => {
+      const random = seeded(seed + 7000);
+      const { p, other, int, pick } = await randomPortfolio(random);
+      const events = Array.from({ length: int(0, 2) }, () => {
+        const token = pick([p.share, other]);
+        if (random() < 0.4) return bought(token, `${int(1, 9)}`, `${int(10, 400)}`, int(1, 30));
+        return event('buy', of(token, `${int(1, 9)}`), int(1, 30));
+      });
+      const tokens = [p.share, other, DOLLARS].filter(() => random() < 0.6);
+      await synced(
+        p,
+        tokens.map((token) => [token, String(int(1, 300))] as const),
+        events
+      );
+      await rollUpToday(p.userId);
+      await expectSameAsWhole(p.userId, undefined, await openedToday(p.userId));
     });
   }
 });

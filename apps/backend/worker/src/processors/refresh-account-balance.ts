@@ -1,4 +1,4 @@
-import { PortfolioValueCache } from '@scani/domain/services';
+import { followedWrite, PortfolioValueCache } from '@scani/domain/services';
 import { RefreshAccountBalanceUseCase } from '@scani/domain/use-cases';
 import { REFRESH_ACCOUNT_BALANCE, type RefreshAccountBalanceJob } from '@scani/jobs';
 import { createComponentLogger } from '@scani/logging';
@@ -78,10 +78,11 @@ export class RefreshAccountBalanceProcessor extends UserJobProcessor<
       await Container.get(PortfolioValueCache).bust(data.userId);
 
       // The ledger read with the balance (SC-1665) is followed as an import's is.
-      if (result.ledger) {
+      const write = followedWrite(result.ledger, result);
+      if (write) {
         await afterLedgerRows(
-          { userId: data.userId, accountId: result.accountId, source: result.ledger.source },
-          result.ledger,
+          { userId: data.userId, accountId: result.accountId, source: write.source },
+          write,
           'balance-sync'
         );
       }
