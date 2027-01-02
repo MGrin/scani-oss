@@ -1069,9 +1069,8 @@ describe('a late row on an older holding also moves the days before it', () => {
 
     // After a reported balance a row moves no day before it, with a balance beside it or not.
     jobs.clear();
-    expect(
-      await synced(p, [[p.share, '132']], [event('buy', of(p.share, '2'), 0)])
-    ).toBeLessThanOrEqual(9);
+    const after = event('buy', of(p.share, '2'), 0, { occurredAt: new Date() });
+    expect(await synced(p, [[p.share, '132']], [after])).toBeLessThanOrEqual(9);
   });
 
   test('a balance edited by hand, dated before the imported row that replaces it', async () => {
