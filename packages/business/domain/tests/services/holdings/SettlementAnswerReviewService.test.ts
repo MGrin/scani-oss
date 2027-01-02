@@ -566,6 +566,25 @@ describe('SettlementAnswerReviewService — an answer given as a balance edit', 
     });
   });
 
+  test('is undone with the fee row carved out of it', async () => {
+    await withTestDb(async (tx) => {
+      const { user, cash, closing } = await legacyFixture(tx, T1, false);
+      await tx.insert(schema.holdingTransactions).values({
+        userId: user.id,
+        holdingId: cash.id,
+        tokenId: cash.tokenId,
+        kind: 'fee',
+        quantity: '-5',
+        occurredAt: T1,
+        source: 'user-balance-edit',
+        externalId: `manual-edit:${T1.toISOString()}:fee`,
+        sourceMetadata: { cause: 'flow' },
+      });
+      expect(await new BalanceGapService().undo(user.id, closing.id, tx)).toBe(true);
+      expect(await ledger(tx, user.id)).toEqual([]);
+    });
+  });
+
   test('called growth, it is undone without taking a row that is not its own', async () => {
     await withTestDb(async (tx) => {
       const { user, closing } = await legacyFixture(tx, T1, false);

@@ -12,6 +12,7 @@ import {
 } from '../../lib/balances/gap-answer-receipt';
 import { HoldingBalanceObservationRepository } from '../../repositories/HoldingBalanceObservationRepository';
 import { HoldingRepository } from '../../repositories/HoldingRepository';
+import { manualEditFeeExternalId } from './ManualBalanceEditService';
 
 /**
  * The answered or asked observation, locked, after every holding its answer's
@@ -57,8 +58,9 @@ const ROW_WRITING_ANSWERS: readonly (string | null)[] = ['flow', 'correction'];
 /**
  * Each answered observation's receipt. An answer given through
  * `BalanceGapService.answer` carries one in `source_metadata.gapAnswer`; one
- * given as a balance edit before that existed carries none, and its row is
- * found by the external id the edit stamped from the observation's own time.
+ * given as a balance edit before that existed carries none, and its row, with
+ * the fee row carved out of it, is found by the external id the edit stamped
+ * from the observation's own time.
  * Undoing an answer and retiring it both read this, so they find the same rows.
  */
 export async function answerReceipts(
@@ -93,19 +95,25 @@ export async function answerReceipts(
         inArray(schema.holdingTransactions.source, [...GAP_ANSWER_ROW_SOURCES]),
         inArray(
           schema.holdingTransactions.externalId,
-          legacy.map((observation) => legacyAnswerExternalId(observation.observedAt))
+          legacy.flatMap((observation) => {
+            const key = legacyAnswerExternalId(observation.observedAt);
+            return [key, manualEditFeeExternalId(key)];
+          })
         )
       )
     );
   for (const observation of legacy) {
-    const row = rows.find(
-      (candidate) =>
-        candidate.holdingId === observation.holdingId &&
-        candidate.externalId === legacyAnswerExternalId(observation.observedAt)
-    );
+    const key = legacyAnswerExternalId(observation.observedAt);
+    const rowUnder = (externalId: string) =>
+      rows.find(
+        (candidate) =>
+          candidate.holdingId === observation.holdingId && candidate.externalId === externalId
+      );
+    const row = rowUnder(key);
     if (row)
       receipts.set(observation.id, {
         transactionId: row.id,
+        feeTransactionId: rowUnder(manualEditFeeExternalId(key))?.id ?? null,
         answeredAt: observation.gapReviewedAt?.toISOString(),
       });
   }

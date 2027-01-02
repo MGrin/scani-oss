@@ -18,6 +18,8 @@ type Cells = Readonly<Record<string, unknown>>;
 interface FileRow {
   cells: Cells;
   money: Map<string, NewHoldingTransaction>;
+  /** Whether it moves shares too. */
+  shares: boolean;
 }
 
 /** What the plain reading stored for one row of the file: its amount, its charge. */
@@ -31,6 +33,11 @@ interface StoredRow {
 export interface PlainCsvAdoption {
   /** Stored rows of events in this file that stay beside what the file writes now. */
   unmatched: number;
+  /**
+   * Rows of the file not to write: each is the same event as a stored row that
+   * stays, and its key is held by another event the broker gave the same ID.
+   */
+  standing: Set<string>;
   /** The holdings an adopted row may leave, whose balance then changes too. */
   holdingIds: string[];
   /** When the ledger changed outside the batch's own rows. */
@@ -59,16 +66,51 @@ const DAY_MS = 24 * 60 * 60 * 1000;
  * Whether the one stored row and the one row of the file under an id can be the
  * same event although a cell differs: the money moved within a day, or is the
  * same amount, whose sign the old reading could not tell. An id found on two
- * unlike events is no proof.
+ * unlike events is no proof, and nor is an equal charge, which a broker takes
+ * on many of them.
  */
 function sameEvent(old: StoredRow, now: FileRow): boolean {
   return old.rows.some((was) =>
-    [...now.money.values()].some(
-      (is) =>
-        Math.abs(was.occurredAt.getTime() - is.occurredAt.getTime()) < DAY_MS ||
-        new Decimal(was.quantity).abs().eq(new Decimal(is.quantity).abs())
+    [...now.money].some(
+      ([suffix, is]) =>
+        withinDay(was, is) ||
+        (!isCharge(was) && !CHARGE_SUFFIXES.includes(suffix) && sameSize(was, is))
     )
   );
+}
+
+type Movement = Pick<HeldRow, 'quantity' | 'occurredAt'>;
+
+const withinDay = (a: Pick<Movement, 'occurredAt'>, b: Pick<Movement, 'occurredAt'>) =>
+  Math.abs(a.occurredAt.getTime() - b.occurredAt.getTime()) < DAY_MS;
+
+const sameSize = (a: Pick<Movement, 'quantity'>, b: Pick<Movement, 'quantity'>) =>
+  new Decimal(a.quantity).abs().eq(new Decimal(b.quantity).abs());
+
+const isCharge = (row: PlainCsvRow) => row.externalId.endsWith(':fee');
+
+/**
+ * The file's row that stored `row` already stands for although another event
+ * holds its key, or null. Only for an event that is this one payment and
+ * nothing else, read alike then and now: what is not written is then surely
+ * there already.
+ */
+function standsFor(
+  old: StoredRow,
+  row: PlainCsvRow,
+  now: FileRow,
+  heldByKey: ReadonlyMap<string, Movement>
+): NewHoldingTransaction | null {
+  const [money, ...more] = now.money.values();
+  if (!money || more.length > 0 || now.shares || old.rows.length > 1) return null;
+  const holder = heldByKey.get(money.externalId);
+  if (!holder || withinDay(holder, money) || sameSize(holder, money)) return null;
+  const alike =
+    sameCells(old.cells, now.cells) &&
+    row.tokenId === money.tokenId &&
+    withinDay(row, money) &&
+    new Decimal(row.quantity).eq(money.quantity);
+  return alike ? money : null;
 }
 
 function push<K, V>(map: Map<K, V[]>, key: K, value: V): void {
@@ -106,6 +148,7 @@ export class PlainCsvAdopter {
     const { userId, accountId, idFromRaw } = from;
     const result: PlainCsvAdoption = {
       unmatched: 0,
+      standing: new Set(),
       holdingIds: [],
       changedAt: [],
       answersTakenBack: 0,
@@ -124,7 +167,8 @@ export class PlainCsvAdopter {
 
     const stored = this.storedRows(plain, idFromRaw);
     const file = this.fileRows(entries, legs, idFromRaw);
-    const taken = new Set(held.map((row) => row.externalId));
+    const heldByKey = new Map(held.map((row) => [row.externalId, row]));
+    const taken = new Set(heldByKey.keys());
 
     for (const [base, olds] of stored) {
       const candidates = file.get(base);
@@ -141,7 +185,15 @@ export class PlainCsvAdopter {
         if (match) free.delete(match);
         for (const row of old.rows) {
           if (new Decimal(row.quantity).isZero()) continue;
-          const suffixes = row.externalId.endsWith(':fee') ? CHARGE_SUFFIXES : AMOUNT_SUFFIXES;
+          const standing = match && standsFor(old, row, match, heldByKey);
+          if (standing) {
+            result.standing.add(standing.externalId);
+            // Beside another row of its id, that row's key follows the order of
+            // the file, so it may be stored under another one already.
+            if (!alone) result.unmatched += 1;
+            continue;
+          }
+          const suffixes = isCharge(row) ? CHARGE_SUFFIXES : AMOUNT_SUFFIXES;
           const now = suffixes
             .map((suffix) => match?.money.get(suffix))
             .find((money) => money !== undefined && !taken.has(money.externalId));
@@ -248,9 +300,14 @@ export class PlainCsvAdopter {
     const byId = new Map<string, FileRow>();
     for (const { entry, row } of entries) {
       const id = row.externalId.replace(OWN_SUFFIX, '');
-      const read = byId.get(id) ?? { cells: (row.rawPayload ?? {}) as Cells, money: new Map() };
+      const read = byId.get(id) ?? {
+        cells: (row.rawPayload ?? {}) as Cells,
+        money: new Map(),
+        shares: false,
+      };
       byId.set(id, read);
       if (entry.asset.typeCode === 'fiat') read.money.set(row.externalId.slice(id.length), row);
+      else read.shares = true;
     }
     for (const { row, settles } of legs) {
       if (settles === undefined) continue;
