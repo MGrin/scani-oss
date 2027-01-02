@@ -1,5 +1,9 @@
 import { HoldingRepository, PortfolioValueDailyRepository } from '@scani/domain/repositories';
-import { noteOnResult, PortfolioValueCache } from '@scani/domain/services';
+import {
+  HistoryRebuildRangeService,
+  noteOnResult,
+  PortfolioValueCache,
+} from '@scani/domain/services';
 import { ReconcilePaymentsUseCase } from '@scani/domain/use-cases';
 import {
   backfillQueueOf,
@@ -123,6 +127,12 @@ export async function afterLedgerRows(
 // A holding the last rollup did not know has no rows on past days, and a short
 // window never writes them. The balance syncs create such holdings without a
 // rebuild of their own, so it gets the full window here — once.
+//
+// That one rebuild reads what is there when it runs. Rows and prices of the
+// same import can land after it, also where no row counts as written (a retry
+// of an import that stopped before it asked for a rebuild), and a late row moves
+// the days before it too. So while the holding is new, each window still reaches
+// its earliest record.
 async function computeLookbackDays(userId: string): Promise<number> {
   try {
     const repo = Container.get(PortfolioValueDailyRepository);
@@ -141,8 +151,15 @@ async function computeLookbackDays(userId: string): Promise<number> {
       return LOOKBACK_DEFAULT_DAYS;
     }
 
-    const adaptive = Math.max(ageDays + LOOKBACK_SAFETY_PAD_DAYS, LOOKBACK_MIN_DAYS);
-    return Math.min(adaptive, LOOKBACK_DEFAULT_DAYS);
+    const sinceLast = Math.max(ageDays + LOOKBACK_SAFETY_PAD_DAYS, LOOKBACK_MIN_DAYS);
+    if (added.length === 0) return Math.min(sinceLast, LOOKBACK_DEFAULT_DAYS);
+    const earliest = await Container.get(HistoryRebuildRangeService).fromWholeHoldings(
+      added.map((h) => h.id)
+    );
+    if (!earliest) return LOOKBACK_DEFAULT_DAYS;
+    // Padded like a written row: the job can date an opening or link a transfer
+    // just before the earliest record, and asks prices for its own window only.
+    return Math.min(widenToEarliestWrite(sinceLast, earliest, now), LOOKBACK_DEFAULT_DAYS);
   } catch {
     // If the lookup itself fails, fall back to the safe default rather
     // than skipping the backfill.

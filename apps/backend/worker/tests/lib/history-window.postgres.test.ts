@@ -117,6 +117,26 @@ afterEach(async () => {
   await rows.drop();
 });
 
+/** A price of the token for each of the last `count` days. */
+async function dailyPrices(
+  tokenId: string,
+  baseTokenId: string,
+  count: number,
+  priceAt: (daysAgo: number) => number
+): Promise<void> {
+  await getDb()
+    .insert(schema.tokenPrices)
+    .values(
+      Array.from({ length: count }, (_, days) => ({
+        tokenId,
+        baseTokenId,
+        price: String(priceAt(days)),
+        timestamp: ago(days),
+        granularity: 'daily',
+      }))
+    );
+}
+
 /** A user with a share priced a little higher each day, and a holding of it bought 60 days ago. */
 async function portfolio(kind: Kind = 'feed') {
   const db = getDb();
@@ -130,15 +150,7 @@ async function portfolio(kind: Kind = 'feed') {
   rows.users.push(user.id);
   const share = await makeToken(db);
   rows.tokens.push(share.id);
-  await db.insert(schema.tokenPrices).values(
-    Array.from({ length: 71 }, (_, days) => ({
-      tokenId: share.id,
-      baseTokenId: usd.id,
-      price: String(200 - days),
-      timestamp: ago(days),
-      granularity: 'daily',
-    }))
-  );
+  await dailyPrices(share.id, usd.id, 71, (days) => 200 - days);
   const institution = await makeInstitution(db);
   rows.institutions.push(institution.id);
 
@@ -198,11 +210,11 @@ function daysMoved(
   a: Awaited<ReturnType<typeof stored>>,
   b: Awaited<ReturnType<typeof stored>>,
   // A removed holding's own rows go with it, on every day.
-  removedId?: string
+  removed: ReadonlySet<string> = new Set()
 ): string[] {
   const moved = new Set<string>();
   for (const key of new Set([...a.keys(), ...b.keys()])) {
-    if (removedId && key.endsWith(removedId)) continue;
+    if (removed.has(key.slice(key.lastIndexOf(' ') + 1))) continue;
     if (!Bun.deepEquals(a.get(key), b.get(key))) moved.add(key.slice(0, 10));
   }
   return [...moved].sort();
@@ -244,10 +256,10 @@ const wholeJob = (userId: string): Job => ({
   state: 'delayed',
 });
 
-/** Removes the holding as the router does: its start read first, one rebuild queued after. */
-async function remove(userId: string, holdingId: string): Promise<string | undefined> {
-  const fromDay = await Container.get(HistoryRebuildRangeService).fromRemovedHoldings([holdingId]);
-  await Container.get(DeleteHoldingUseCase).execute(holdingId, userId);
+/** Removes the holdings as the router does: their start read first, one rebuild queued after. */
+async function remove(userId: string, ...holdingIds: string[]): Promise<string | undefined> {
+  const fromDay = await Container.get(HistoryRebuildRangeService).fromRemovedHoldings(holdingIds);
+  for (const id of holdingIds) await Container.get(DeleteHoldingUseCase).execute(id, userId);
   const lookbackDays = await daily().findHistoryLookbackDays(
     userId,
     PORTFOLIO_HISTORY_LOOKBACK_DAYS
@@ -259,12 +271,15 @@ async function remove(userId: string, holdingId: string): Promise<string | undef
 }
 
 /** Runs every queued rebuild, then a whole one, and expects the whole one to move nothing. */
-async function expectSameAsWhole(userId: string): Promise<{ narrow: number; whole: number }> {
+async function expectSameAsWhole(
+  userId: string,
+  removed?: ReadonlySet<string>
+): Promise<{ narrow: number; whole: number }> {
   let narrow = 0;
   for (let job = pending()[0]; job; job = pending()[0]) narrow += await rebuild(job);
   const sized = await stored(userId);
   const whole = await rebuild(wholeJob(userId));
-  expect(daysMoved(sized, await stored(userId))).toEqual([]);
+  expect(daysMoved(sized, await stored(userId), removed)).toEqual([]);
   return { narrow, whole };
 }
 
@@ -284,7 +299,7 @@ describe('a removal rebuilds from the first day it moves, and no day is left beh
     expect(await remove(p.userId, through.id)).toBe(utcDay(ago(20)));
     const days = await expectSameAsWhole(p.userId);
 
-    const moved = daysMoved(before, await stored(p.userId), through.id);
+    const moved = daysMoved(before, await stored(p.userId), new Set([through.id]));
     expect(moved[0]).toBe(utcDay(ago(20)));
     // The cost the shares brought with them is gone from the holding they went to.
     const cost = (at: Awaited<ReturnType<typeof stored>>) =>
@@ -309,7 +324,7 @@ describe('a removal rebuilds from the first day it moves, and no day is left beh
     // In transit from day 12, so the days before its own first record move too.
     const fromDay = await remove(p.userId, late.id);
     await expectSameAsWhole(p.userId);
-    expect(daysMoved(before, await stored(p.userId), late.id)[0]).toBe(utcDay(ago(12)));
+    expect(daysMoved(before, await stored(p.userId), new Set([late.id]))[0]).toBe(utcDay(ago(12)));
     expect(fromDay).toBe(utcDay(ago(12)));
   });
 
@@ -327,7 +342,9 @@ describe('a removal rebuilds from the first day it moves, and no day is left beh
     // The payment goes with the trade, and the cash before it is counted back across it.
     const fromDay = await remove(p.userId, bought.id);
     await expectSameAsWhole(p.userId);
-    expect(daysMoved(before, await stored(p.userId), bought.id)[0]).toBe(utcDay(ago(40)));
+    expect(daysMoved(before, await stored(p.userId), new Set([bought.id]))[0]).toBe(
+      utcDay(ago(40))
+    );
     expect(fromDay).toBe(utcDay(ago(40)));
   });
 
@@ -370,30 +387,133 @@ describe('a removal rebuilds from the first day it moves, and no day is left beh
   });
 });
 
+/** The same numbers for the same seed, every run. */
+function seeded(seed: number): () => number {
+  let a = seed * 2654435761;
+  return () => {
+    a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+describe('a removal from a random portfolio leaves no day behind', () => {
+  // Of 180 seeds tried, those where the start day used before left days wrong.
+  for (const seed of [16, 43, 87, 93, 103, 113, 120, 165, 176]) {
+    test(`seed ${seed}`, async () => {
+      const random = seeded(seed);
+      const int = (from: number, to: number) => from + Math.floor(random() * (to - from + 1));
+      const pick = <T>(from: readonly T[]) => from[int(0, from.length - 1)] as T;
+      const db = getDb();
+      const p = await portfolio(pick(['feed', 'snapshot'] as const));
+      if (random() < 0.3) {
+        await db
+          .update(schema.users)
+          .set({ costBasisMethod: 'uk_section_104' })
+          .where(eq(schema.users.id, p.userId));
+      }
+      const other = await makeToken(db);
+      rows.tokens.push(other.id);
+      await dailyPrices(other.id, p.usdId, 71, (days) => 50 + (days % 7));
+
+      // The first three are old, the rest young: a young one is removed.
+      const holdings: Holding[] = [p.first];
+      const made = new Map([[p.first.id, 60]]);
+      const count = int(3, 6);
+      for (let i = 0; i < count; i++) {
+        const daysAgo = i < 2 ? int(25, 55) : int(3, 14);
+        const kind = pick(['feed', 'snapshot'] as const);
+        const tokenId = i === 0 ? p.usdId : pick([undefined, undefined, other.id, p.usdId]);
+        const holding = await p.holding(kind, daysAgo, tokenId);
+        made.set(holding.id, daysAgo);
+        holdings.push(holding);
+      }
+      const but = (one: Holding) => holdings.filter((h) => h.id !== one.id);
+      /** That day, or the day the holding was made when that is later. */
+      const on = (h: Holding, daysAgo: number) =>
+        Math.min(Math.max(1, daysAgo), made.get(h.id) as number);
+
+      for (let i = 0; i < int(5, 11); i++) {
+        const from = pick(holdings);
+        const day = on(from, int(1, 50));
+        const amount = int(1, 30);
+        const what = random();
+        if (what < 0.35) {
+          const likely = but(from).filter((h) => h.tokenId === from.tokenId || random() < 0.2);
+          const to = pick([...likely, ...but(from).slice(0, 1)]);
+          const transferGroupId = randomUUID();
+          const answer =
+            random() < 0.5 ? { transferReview: 'internal', transferReviewSource: 'user' } : {};
+          await p.move(from, 'withdraw', `-${amount}`, day, { transferGroupId, ...answer });
+          await p.move(to, 'deposit', `${amount}`, on(to, day - int(-1, 9)), { transferGroupId });
+        } else if (what < 0.65) {
+          const cash = pick(but(from));
+          const trade = await p.move(from, 'buy', `${amount}`, day);
+          const settles = { settlesTransactionId: trade.id };
+          await p.move(cash, 'settle_out', `-${amount * 9}`, on(cash, day - int(0, 2)), settles);
+          if (random() < 0.3) await p.move(pick(but(from)), 'fee', '-1', day, settles);
+        } else if (what < 0.85) {
+          const kind = pick(['buy', 'reward', 'deposit', 'opening_balance', 'correction']);
+          await p.move(from, kind, `${amount}`, day);
+        } else {
+          await p.move(from, 'sell', `-${amount}`, day);
+        }
+      }
+      for (const h of holdings) {
+        const days = new Set(Array.from({ length: int(0, 2) }, () => on(h, int(1, 45))));
+        for (const day of days) {
+          await p.read(h, String(int(random() < 0.15 ? -20 : 0, 200)), day);
+        }
+      }
+      await rebuild(wholeJob(p.userId));
+
+      const gone = new Set(Array.from({ length: int(1, 2) }, () => pick(holdings.slice(3)).id));
+      await remove(p.userId, ...gone);
+      await expectSameAsWhole(p.userId, gone);
+    });
+  }
+});
+
 describe('a new holding is rebuilt in full once', () => {
-  const ledgerWrite = async (userId: string) => {
+  const ledgerWrite = async (
+    userId: string,
+    earliest: Date | null = new Date(),
+    readBy: 'import' | 'balance-sync' = 'balance-sync'
+  ) => {
     const known = new Set(jobs.keys());
     await afterLedgerRows(
       { userId, accountId: 'account', source: 'test' },
       {
         transactions: 1,
-        earliestWrittenAt: new Date().toISOString(),
+        earliestWrittenAt: earliest?.toISOString() ?? null,
         warnings: [],
         warningDetails: [],
       },
-      'balance-sync'
+      readBy
     );
     return [...jobs].filter(([id]) => !known.has(id)).map(([, job]) => job);
   };
-
-  test('the next sync of the same day asks only for the last days', async () => {
-    const p = await portfolio();
-    await rebuild(wholeJob(p.userId));
-    const added = await p.holding('feed', 0);
+  type Portfolio = Awaited<ReturnType<typeof portfolio>>;
+  /** A feed holding made now, as a sync or an import finds it. */
+  const found = async (p: Portfolio, tokenId?: string) => {
+    const added = await p.holding('feed', 0, tokenId);
     await getDb()
       .update(schema.holdings)
       .set({ createdAt: new Date() })
       .where(eq(schema.holdings.id, added.id));
+    return added;
+  };
+  /** Runs what is queued, then forgets it, as an hour that passed would. */
+  const runQueued = async () => {
+    for (let job = pending()[0]; job; job = pending()[0]) await rebuild(job);
+    jobs.clear();
+  };
+
+  test('the next sync of the same day reaches back to its first record only', async () => {
+    const p = await portfolio();
+    await rebuild(wholeJob(p.userId));
+    const added = await found(p);
     await p.move(added, 'buy', '2', 30);
 
     const [once] = await ledgerWrite(p.userId);
@@ -404,13 +524,71 @@ describe('a new holding is rebuilt in full once', () => {
     await rebuild(once as Job, async (daysDone) => {
       if (daysDone === 30) during = await ledgerWrite(p.userId);
     });
-    expect(during.map((job) => job.data.lookbackDays)).toEqual([8]);
+    expect(during.map((job) => job.data.lookbackDays)).toEqual([38]);
     for (const job of pending()) await rebuild(job);
 
     jobs.clear();
     const [next] = await ledgerWrite(p.userId);
-    expect(next?.data.lookbackDays).toBe(8);
+    // 30 days back to its first record, and the week every written row gets.
+    expect(next?.data.lookbackDays).toBe(38);
     await expectSameAsWhole(p.userId);
+  });
+
+  test('one whose first record is a day old asks for a few days', async () => {
+    const p = await portfolio();
+    await rebuild(wholeJob(p.userId));
+    const added = await found(p);
+    await p.move(added, 'buy', '2', 1);
+    expect((await ledgerWrite(p.userId, ago(1)))[0]?.data.lookbackDays).toBe(
+      PORTFOLIO_HISTORY_LOOKBACK_DAYS
+    );
+    await runQueued();
+
+    const [next] = await ledgerWrite(p.userId);
+    expect(next?.data.lookbackDays).toBe(9);
+    await expectSameAsWhole(p.userId);
+  });
+
+  test('its rows come after its rebuild, and the retry that finds them writes none', async () => {
+    const p = await portfolio();
+    const added = await found(p);
+    await rebuild(wholeJob(p.userId));
+    // The first attempt stored them and stopped before it asked for a rebuild.
+    await p.move(added, 'buy', '2', 30);
+
+    await ledgerWrite(p.userId, null, 'import');
+    expect((await expectSameAsWhole(p.userId)).narrow).toBe(38);
+  });
+
+  for (const readBy of ['balance-sync', 'import'] as const) {
+    test(`a row between its records comes later, by ${readBy}`, async () => {
+      const p = await portfolio();
+      const added = await found(p);
+      await p.move(added, 'buy', '7', 40);
+      await p.read(added, '10', 0);
+      await ledgerWrite(p.userId, ago(40), readBy);
+      await runQueued();
+      // The balance before the reading is counted back across it, to day 40.
+      await p.move(added, 'buy', '3', 5);
+
+      await ledgerWrite(p.userId, ago(5), readBy);
+      expect((await expectSameAsWhole(p.userId)).narrow).toBe(48);
+    });
+  }
+
+  test('its prices come after its rebuild, from before its first record on', async () => {
+    const p = await portfolio();
+    const token = await makeToken(getDb());
+    rows.tokens.push(token.id);
+    const added = await found(p, token.id);
+    await p.move(added, 'buy', '2', 40);
+    await ledgerWrite(p.userId, ago(40));
+    await runQueued();
+    await dailyPrices(token.id, p.usdId, 50, (days) => 90 - days);
+    await p.move(added, 'buy', '1', 1);
+
+    await ledgerWrite(p.userId, ago(1));
+    expect((await expectSameAsWhole(p.userId)).narrow).toBe(48);
   });
 
   test('control: one added after a rebuild began still gets its own', async () => {
@@ -421,11 +599,7 @@ describe('a new holding is rebuilt in full once', () => {
     jobs.set('running', running);
     await rebuild(running, async (daysDone) => {
       if (daysDone !== 30) return;
-      const added = await p.holding('feed', 0);
-      await getDb()
-        .update(schema.holdings)
-        .set({ createdAt: new Date() })
-        .where(eq(schema.holdings.id, added.id));
+      const added = await found(p);
       await p.move(added, 'buy', '2', 50);
       asked = await ledgerWrite(p.userId);
     });
