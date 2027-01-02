@@ -40,6 +40,7 @@ import { TokenRepository } from '../../repositories/TokenRepository';
 import { LearnedCategoryRules } from '../categories/LearnedCategoryRules';
 import { FeedIngestService, type IngestResult } from '../feeds/FeedIngestService';
 import { legacyTransactionBatch } from '../feeds/legacy/transaction-batch';
+import { HistoryRebuildRangeService } from '../holdings/HistoryRebuildRangeService';
 import { ManualEditSupersessionService } from '../holdings/ManualEditSupersessionService';
 import { OpeningBalanceReconciliationService } from '../holdings/OpeningBalanceReconciliationService';
 import { PriceHubResolver } from '../pricing/PriceHubResolver';
@@ -251,11 +252,21 @@ export class TransactionImportCoordinator {
   private readonly router = Container.get(TransactionRouter);
   private readonly transferReviews = Container.get(TransferReviewService);
   private readonly editSupersession = Container.get(ManualEditSupersessionService);
+  private readonly rebuildRange = Container.get(HistoryRebuildRangeService);
 
-  async execute(input: TransactionImportInput): Promise<TransactionImportResult> {
+  /**
+   * `onWritten` hears the earliest day the committed rows move, before anything
+   * that can still fail: a retry finds them stored and names no day.
+   */
+  async execute(
+    input: TransactionImportInput,
+    onWritten: (earliestChangedAt: Date) => Promise<void> = async () => {}
+  ): Promise<TransactionImportResult> {
     try {
       const fetched = await this.fetch(input);
-      return await this.finish(fetched, await this.write(fetched));
+      const ingested = await this.write(fetched);
+      if (ingested.earliestChangedAt) await onWritten(ingested.earliestChangedAt);
+      return await this.finish(fetched, ingested);
     } catch (error) {
       await this.retractCompleteHistoryClaim(input.accountId, input.source);
       throw error;
@@ -498,6 +509,8 @@ export class TransactionImportCoordinator {
       warnings: [...fetched.warnings, ...ingested.notices],
       warningDetails: [...fetched.warningDetails, ...ingested.noticeDetails],
     };
+    // A removed edit can be dated before every row that replaces it.
+    let editsMoved: Date | null = null;
     if (ingested.rowsSent > 0) {
       // A leg whose trade is the batch's only row of that external id is
       // linked inside the write already. This sweep takes the rest, as it
@@ -540,7 +553,11 @@ export class TransactionImportCoordinator {
       // movement is not counted twice (SC-1468). Non-fatal for the same reason
       // as the rule pass above: the imported rows are already safe.
       try {
-        await this.editSupersession.supersede(userId, ingested.touchedHoldingIds);
+        const { removedFrom } = await this.editSupersession.supersede(
+          userId,
+          ingested.touchedHoldingIds
+        );
+        editsMoved = await this.rebuildRange.fromFeedRows(removedFrom, []);
       } catch (error) {
         this.logger.warn(
           { accountId, source, error: error instanceof Error ? error.message : error },
@@ -641,6 +658,9 @@ export class TransactionImportCoordinator {
     // synthesize opening_balance rows because the full history is by
     // definition missing.
     let earliestWritten = ingested.earliestChangedAt;
+    if (editsMoved && (!earliestWritten || editsMoved < earliestWritten)) {
+      earliestWritten = editsMoved;
+    }
     if (!since && uniqueHoldings.size > 0) {
       for (const holdingId of uniqueHoldings) {
         try {

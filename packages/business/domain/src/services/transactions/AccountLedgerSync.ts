@@ -10,11 +10,35 @@ import {
   type TransactionImportResult,
 } from './TransactionImportCoordinator';
 
-/** A ledger read with a balance that wrote rows, for the worker to follow as an import. */
+/**
+ * What a balance sync wrote for the worker to follow as an import: the rows of
+ * the ledger read with the balance, a balance that moves earlier days, or both.
+ */
 export interface LedgerWrite {
   readonly userId: string;
   readonly accountId: string;
-  readonly result: TransactionImportResult;
+  readonly result: FollowedWrite;
+}
+
+export type FollowedWrite = Pick<
+  TransactionImportResult,
+  'source' | 'transactions' | 'earliestWrittenAt' | 'warnings' | 'warningDetails'
+>;
+
+/** One write to follow for both, so that they ask for one rebuild; null when neither wrote. */
+export function followedWrite(
+  ledger: TransactionImportResult | null,
+  balance: { source: string; historyMovedFrom: string | null }
+): FollowedWrite | null {
+  const from = balance.historyMovedFrom;
+  if (ledger === null || ledger.transactions === 0) {
+    if (from === null) return null;
+    const { source } = balance;
+    return { source, transactions: 0, earliestWrittenAt: from, warnings: [], warningDetails: [] };
+  }
+  const written = ledger.earliestWrittenAt;
+  if (from === null || (written !== null && written <= from)) return ledger;
+  return { ...ledger, earliestWrittenAt: from };
 }
 
 export type LedgerRead =

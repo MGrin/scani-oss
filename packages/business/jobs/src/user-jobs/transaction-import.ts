@@ -12,6 +12,9 @@ export interface TransactionImportJob extends UserJobBase {
   since?: string;
   // Surfaces in user_jobs.payloadSummary so /jobs shows a useful label.
   institutionId?: string;
+  // The earliest instant whose history an attempt's committed rows move, kept
+  // for a retry: it finds them stored and would ask to rebuild the last days only.
+  historyChangedFrom?: string;
 }
 
 const transactionImportSchema: z.ZodType<TransactionImportJob> = z.object({
@@ -21,6 +24,7 @@ const transactionImportSchema: z.ZodType<TransactionImportJob> = z.object({
   source: z.string().min(1),
   since: z.string().optional(),
   institutionId: z.string().optional(),
+  historyChangedFrom: z.string().datetime().optional(),
 });
 
 export const TRANSACTION_IMPORT: UserJobDescriptor<TransactionImportJob> = {

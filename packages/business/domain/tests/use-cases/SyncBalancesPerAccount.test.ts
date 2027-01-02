@@ -325,6 +325,76 @@ async function refresh(
   return { result, fetched };
 }
 
+describe('a first reported balance asks for the days it moves, and a later one does not', () => {
+  const asked = (owner: Owner, source: string) => [
+    {
+      userId: owner.userId,
+      accountId: owner.accountId,
+      result: {
+        source,
+        transactions: 0,
+        earliestWrittenAt: T0.toISOString(),
+        warnings: [],
+        warningDetails: [],
+      },
+    },
+  ];
+
+  test('hourly exchange sync', async () => {
+    const exchange = await institution();
+    const owner = await exchangeOwner(exchange);
+    const coin = await token(fresh('ZA'));
+    await holding(owner, { tokenId: coin.id, balance: '5', source: EXCHANGE_TAG });
+    const report = (balance: string, capturedAt?: Date) =>
+      syncExchange(
+        exchange,
+        new Map([
+          [
+            owner.userId,
+            [snapshot(coin.symbol, coin.symbol, balance, capturedAt ? { capturedAt } : {})],
+          ],
+        ])
+      );
+
+    expect((await report('7')).ledgerWrites).toEqual(asked(owner, EXCHANGE_TAG));
+    expect((await report('8', NOW)).ledgerWrites).toEqual([]);
+  });
+
+  test('hourly wallet sync', async () => {
+    const chain = await institution();
+    const owner = await walletOwner(chain);
+    const coin = await token(fresh('ZB'));
+    await holding(owner, {
+      tokenId: coin.id,
+      balance: '5',
+      source: WALLET_TAG,
+      externalId: coin.symbol,
+    });
+    const report = async (balance: string, capturedAt: Date) => {
+      const answer = [snapshot(coin.symbol, coin.symbol, balance, { capturedAt })];
+      return (await syncWallets([owner], new Map([[owner.userId, answer]]))).result;
+    };
+
+    const { ledgerWrites } = await report('7', CAPTURED);
+    expect(ledgerWrites).toMatchObject([{ userId: owner.userId, result: { transactions: 0 } }]);
+    expect((await report('8', NOW)).ledgerWrites).toEqual([]);
+  });
+
+  test('a refresh', async () => {
+    const exchange = await institution();
+    const owner = await exchangeOwner(exchange);
+    const coin = await token(fresh('ZC'));
+    await holding(owner, { tokenId: coin.id, balance: '5', source: EXCHANGE_TAG });
+
+    const { result } = await refresh(owner, [snapshot(coin.symbol, coin.symbol, '7')]);
+    expect(result.historyMovedFrom?.slice(0, 10)).toBe(T0.toISOString().slice(0, 10));
+    const again = await refresh(owner, [
+      snapshot(coin.symbol, coin.symbol, '8', { capturedAt: NOW }),
+    ]);
+    expect(again.result.historyMovedFrom).toBeNull();
+  });
+});
+
 const holdingsOf = (accountId: string) =>
   getDb()
     .select()
