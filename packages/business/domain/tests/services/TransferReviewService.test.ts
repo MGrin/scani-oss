@@ -33,6 +33,8 @@ import { HoldingCacheWriter } from '../../src/services/feeds/HoldingCacheWriter'
 import { FoundationClassificationService } from '../../src/services/foundation/FoundationClassificationService';
 import { BalanceGapService } from '../../src/services/holdings/BalanceGapService';
 import { HOLDING_OPEN_OBSERVATION_SOURCE } from '../../src/services/holdings/HoldingService';
+import { BalanceAtTimeService } from '../../src/services/pricing/BalanceAtTimeService';
+import { DriftLedgerService } from '../../src/services/returns/DriftLedgerService';
 import {
   MalformedCursorError,
   TransferReviewService,
@@ -2656,6 +2658,126 @@ describe('TransferReviewService — reopening an answer that had to create its d
     }
   );
 
+  async function newestBalanceOf(holdingId: string) {
+    const [newest] = await db
+      .select({ id: schema.holdingBalanceObservations.id })
+      .from(schema.holdingBalanceObservations)
+      .where(eq(schema.holdingBalanceObservations.holdingId, holdingId))
+      .orderBy(desc(schema.holdingBalanceObservations.createdAt))
+      .limit(1);
+    return newest!.id;
+  }
+
+  test.each(['flow', 'growth'] as const)(
+    'a balance typed as %s ends no note, also once that explanation is undone',
+    async (cause) => {
+      const f = fixture!;
+      const { outId, holdingId } = await undoneAfterTyping(f, `typed-${cause}-in`);
+      await typed(holdingId, '1050', cause);
+      const observationId = await newestBalanceOf(holdingId);
+      expect(await new BalanceGapService().undo(f.userId, observationId)).toBe(true);
+      await answerInto(f, outId);
+      expect(await balanceIn(f)).toEqual(['1050']);
+    }
+  );
+
+  test('an amount taken out goes back in after money typed as added had its explanation undone', async () => {
+    const f = fixture!;
+    const { outId, holdingId } = await undoneBesideAnother(f, 'typed-flow-out');
+    await typed(holdingId, '80', 'flow');
+    const observationId = await newestBalanceOf(holdingId);
+    expect(await new BalanceGapService().undo(f.userId, observationId)).toBe(true);
+    await answerInto(f, outId, true);
+    expect(await balanceIn(f)).toEqual(['280']);
+  });
+
+  test('a balance typed with no reason ends the note again once its explanation in Review is undone', async () => {
+    const f = fixture!;
+    const { outId, holdingId } = await undoneAfterTyping(f, 'typed-plain');
+    const observationId = await explainedTo(holdingId, '1050');
+    expect(await new BalanceGapService().undo(f.userId, observationId)).toBe(true);
+    await answerInto(f, outId);
+    expect(await balanceIn(f)).toEqual(['1250']);
+  });
+
+  const chartAt = async (holdingId: string, at: Date) =>
+    (
+      await Container.get(BalanceAtTimeService).getBalance(holdingId, at, undefined)
+    ).balance?.toString();
+
+  /** An instant no balance written before or after it shares. */
+  async function between() {
+    await Bun.sleep(5);
+    const at = new Date();
+    await Bun.sleep(5);
+    return at;
+  }
+
+  test('the chart of a holding that was there shows no money of an answer taken back', async () => {
+    const f = fixture!;
+    const { holdingId } = await answerIntoEmptyAccount(f, {
+      quantity: '200',
+      externalId: 'past-1',
+    });
+    const second = await answerAnother(f, '30', 'past-2');
+    const answered = await between();
+    expect(await chartAt(holdingId, answered)).toBe('230');
+
+    expect(await service().reopen(f.userId, second)).toBe(true);
+    const undone = await between();
+    expect(await chartAt(holdingId, answered)).toBe('200');
+    expect(await chartAt(holdingId, undone)).toBe('200');
+    expect(await balanceIn(f)).toEqual(['200']);
+
+    await answerInto(f, second);
+    expect(await chartAt(holdingId, await between())).toBe('230');
+    expect(await balanceIn(f)).toEqual(['230']);
+  });
+
+  test('a balance typed after an answer stays on the chart when the answer is taken back', async () => {
+    const f = fixture!;
+    const { holdingId } = await answerIntoEmptyAccount(f, {
+      quantity: '200',
+      externalId: 'kept-1',
+    });
+    const second = await answerAnother(f, '30', 'kept-2');
+    const answered = await between();
+    await typed(holdingId, '900');
+    const stated = await between();
+
+    expect(await service().reopen(f.userId, second)).toBe(true);
+    // The 900 was stated over the 230, so the 230 stays under it.
+    expect(await chartAt(holdingId, answered)).toBe('230');
+    expect(await chartAt(holdingId, stated)).toBe('900');
+    expect(await balanceIn(f)).toEqual(['870']);
+  });
+
+  test('growth typed after an answer is the same growth once the answer is taken back', async () => {
+    const f = fixture!;
+    const { holdingId } = await answerIntoEmptyAccount(f, {
+      quantity: '200',
+      externalId: 'grown-1',
+    });
+    const second = await answerAnother(f, '30', 'grown-2');
+    await typed(holdingId, '250', 'growth');
+    const growth = async () =>
+      (
+        await Container.get(DriftLedgerService).forHoldings(
+          f.userId,
+          new Map([[holdingId, f.tokenId]]),
+          { tx: undefined }
+        )
+      )
+        .get(holdingId)
+        ?.filter((row) => row.kind === 'drift_growth')
+        .map((row) => row.quantity);
+    expect(await growth()).toEqual(['20']);
+
+    expect(await service().reopen(f.userId, second)).toBe(true);
+    expect(await balanceIn(f)).toEqual(['220']);
+    expect(await growth()).toEqual(['20']);
+  });
+
   /** 50 declared into the holding from another one, and taken back. */
   async function declaredAndTakenBack(f: Fixture, holdingId: string) {
     await setBalance(f.outHoldingId, '4000');
@@ -2735,18 +2857,13 @@ describe('TransferReviewService — reopening an answer that had to create its d
   /** A balance typed with no reason, then explained in Review as money in or out. */
   async function explainedTo(holdingId: string, balance: string) {
     await typed(holdingId, balance);
-    const [newest] = await db
-      .select({ id: schema.holdingBalanceObservations.id })
-      .from(schema.holdingBalanceObservations)
-      .where(eq(schema.holdingBalanceObservations.holdingId, holdingId))
-      .orderBy(desc(schema.holdingBalanceObservations.createdAt))
-      .limit(1);
+    const observationId = await newestBalanceOf(holdingId);
     const answered = await new BalanceGapService().answer(fixture!.userId, {
-      observationId: newest!.id,
+      observationId,
       answer: 'flow',
     });
     expect(answered).toMatchObject({ result: { wroteKind: 'deposit' } });
-    return newest!.id;
+    return observationId;
   }
 
   test('an explanation undone while a transfer into its holding is undone: both are, with no deadlock', async () => {

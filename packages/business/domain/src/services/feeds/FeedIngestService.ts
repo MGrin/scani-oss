@@ -278,7 +278,7 @@ export class FeedIngestService {
     // Keyed by the input, so a re-sent event updates its one row, wherever
     // it is now placed (D-7).
     const written = await this.ledger.bulkUpsert(
-      sent.map(({ row }) => row),
+      sent.flatMap(({ row }) => (adopted?.standing.has(row.externalId) ? [] : [row])),
       tx,
       { arbiter: 'input' }
     );

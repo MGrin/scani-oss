@@ -91,6 +91,7 @@ import {
   withdrawPairingRefusal,
 } from '../lib/transfer-unlink';
 import { isReturnedTransit, upstreamEventKey } from '../lib/upstream-event';
+import { HoldingBalanceObservationRepository } from '../repositories/HoldingBalanceObservationRepository';
 import { HoldingCoverageRepository } from '../repositories/HoldingCoverageRepository';
 import { HoldingRepository } from '../repositories/HoldingRepository';
 import { HoldingTransactionRepository } from '../repositories/HoldingTransactionRepository';
@@ -145,6 +146,8 @@ interface ArrivalFact {
   opening: string | null;
   /** Whether a person stated the balance after the arrival. */
   typedSince: boolean;
+  /** The balances written for these arrivals and no other, by observation id. */
+  recorded: readonly string[];
 }
 
 /**
@@ -447,6 +450,7 @@ export class TransferReviewService {
   private readonly priceReader = Container.get(PriceReader);
   private readonly ledger = Container.get(HoldingTransactionRepository);
   private readonly holdings = Container.get(HoldingRepository);
+  private readonly observations = Container.get(HoldingBalanceObservationRepository);
   private readonly coverage = Container.get(HoldingCoverageRepository);
   private readonly syncOwnership = Container.get(BalanceSyncOwnershipService);
   private readonly opener = Container.get(TransferDestinationOpener);
@@ -2365,7 +2369,15 @@ export class TransferReviewService {
         EXISTS (SELECT 1 FROM holding_balance_observations o
           WHERE o.holding_id = a.holding_id
             AND o.created_at > a.created_at
-            AND ${NOT_MOVED_BY_TRANSFER}) AS typed_since
+            AND ${NOT_MOVED_BY_TRANSFER}) AS typed_since,
+        (SELECT coalesce(json_agg(o.id), '[]'::json) FROM holding_balance_observations o
+          WHERE o.holding_id = a.holding_id
+            AND o.created_at = a.created_at
+            AND o.source <> ${HOLDING_OPEN_OBSERVATION_SOURCE}
+            AND NOT EXISTS (SELECT 1 FROM holding_transactions m
+              WHERE m.holding_id = o.holding_id
+                AND m.created_at = o.created_at
+                AND m.id NOT IN (${ids}))) AS recorded
       FROM holding_transactions a
       JOIN holdings h ON h.id = a.holding_id
       JOIN accounts acc ON acc.id = h.account_id
@@ -2377,6 +2389,7 @@ export class TransferReviewService {
       source: string;
       opening: string | null;
       typed_since: boolean;
+      recorded: string[];
     }>;
     return new Map(
       rows.map((row) => [
@@ -2386,6 +2399,7 @@ export class TransferReviewService {
           kind: holdingKindOf(row),
           opening: row.opening,
           typedSince: row.typed_since,
+          recorded: row.recorded,
         },
       ])
     );
@@ -2466,6 +2480,7 @@ export class TransferReviewService {
     const survivors: string[] = [];
     const putBackHoldings: string[] = [];
     const restore: { holdingId: string; quantity: string }[] = [];
+    const replaced: string[] = [];
     const undone: { holdingId: string; outflowId: string; takenOut: boolean }[] = [];
     for (const row of removed) {
       const fact = facts.get(row.id);
@@ -2498,6 +2513,7 @@ export class TransferReviewService {
         if (typed === 'leave' && fact?.typedSince) tell('left');
         else {
           restore.push({ holdingId: row.holdingId, quantity: row.quantity });
+          if (!fact?.typedSince) replaced.push(...(fact?.recorded ?? []));
           tell('lowered');
         }
       } else if (created && fact?.kind === 'snapshot') {
@@ -2574,6 +2590,13 @@ export class TransferReviewService {
         tx
       );
     }
+    // The balances the arrivals had written still hold their amounts, so a chart
+    // of the days since would show money that did not come. After the
+    // loop above, which starts from them. A holding an arrival opened keeps its
+    // opening: every later balance was counted from it. So does one a person typed
+    // a balance over: without it, the step to a balance they called growth would
+    // hold the amount too, as profit.
+    await this.observations.supersede(userId, replaced, tx);
     // Once every balance is written, so each note sits on the holding's newest.
     for (const { holdingId, outflowId, takenOut } of undone) {
       await noteUndoneArrival(tx, holdingId, outflowId, takenOut);

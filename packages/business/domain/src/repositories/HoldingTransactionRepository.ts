@@ -217,7 +217,15 @@ export type PlainCsvRow = Pick<
 /** A row that already carries a key a file writes, with what was decided about it. */
 export type HeldRow = Pick<
   HoldingTransaction,
-  'id' | 'externalId' | 'inputId' | 'kind' | 'transferReview' | 'transferGroupId' | 'kindOrigin'
+  | 'id'
+  | 'externalId'
+  | 'inputId'
+  | 'kind'
+  | 'quantity'
+  | 'occurredAt'
+  | 'transferReview'
+  | 'transferGroupId'
+  | 'kindOrigin'
 >;
 
 /** What was decided about a row as a transfer, and the label it gave, cleared. */
@@ -1024,6 +1032,8 @@ export class HoldingTransactionRepository extends BaseRepository<
             externalId: t.externalId,
             inputId: t.inputId,
             kind: t.kind,
+            quantity: t.quantity,
+            occurredAt: t.occurredAt,
             transferReview: t.transferReview,
             transferGroupId: t.transferGroupId,
             kindOrigin: t.kindOrigin,
