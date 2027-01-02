@@ -2926,6 +2926,7 @@
       },
       "label": {
         "walletImport": "Impor dompet",
+        "walletImportConfirm": "Impor kepemilikan dompet",
         "exchangeImport": "Impor bursa",
         "documentParse": "Pembacaan dokumen",
         "invoiceParse": "Pembacaan faktur",
@@ -3093,6 +3094,13 @@
           "title": "Dompet diimpor",
           "when": "Dikonfirmasi pada {{when}}",
           "body": "Baris yang Anda simpan telah dibuat sebagai kepemilikan. Mengimpor dompet ini lagi dari sini akan menggandakannya, jadi ini dikunci."
+        },
+        "confirmJob": {
+          "running": "Impor sedang berjalan",
+          "runningBody": "Kepemilikan yang dipilih sedang ditambahkan. Halaman ini boleh ditutup, impor tetap berjalan.",
+          "open": "Buka impor",
+          "failed": "Impor terakhir dompet ini tidak selesai dan tidak ada yang ditambahkan. Pilih lagi di bawah, atau buka impor itu untuk mencoba lagi dengan pilihan yang sama.",
+          "notImported_other": "{{count}} bagian tidak diimpor"
         },
         "unavailable": {
           "title": "Daftar yang terdeteksi tidak ada di sini",

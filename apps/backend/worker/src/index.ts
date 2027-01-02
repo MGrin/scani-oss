@@ -169,6 +169,7 @@ import { UserBackupRestoreProcessor } from './processors/user-backup-restore';
 import { UserDataDeleteProcessor } from './processors/user-data-delete';
 import { WalletBalancesProcessor } from './processors/wallet-balances';
 import { WalletImportProcessor } from './processors/wallet-import';
+import { WalletImportConfirmProcessor } from './processors/wallet-import-confirm';
 import { WeeklyDigestProcessor } from './processors/weekly-digest';
 
 const logger = createComponentLogger('worker');
@@ -217,6 +218,7 @@ function resolveProcessors() {
     Container.get(DocumentParseProcessor),
     Container.get(ExchangeImportProcessor),
     Container.get(WalletImportProcessor),
+    Container.get(WalletImportConfirmProcessor),
     Container.get(FileImportProcessor),
     Container.get(ManualHoldingsCreateProcessor),
     Container.get(PortfolioHistoryBackfillProcessor),

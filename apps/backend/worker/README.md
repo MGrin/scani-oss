@@ -55,6 +55,7 @@ src/
     ├── user-data-delete.ts             (user-initiated)
     ├── wallet-balances.ts              (scheduled, hourly)
     ├── wallet-import.ts                (user-initiated)
+    ├── wallet-import-confirm.ts        (user-initiated)
     └── weekly-digest.ts                (scheduled, Monday 08:00 UTC)
 ```
 

@@ -8,6 +8,7 @@ import { StaticRouter } from 'react-router-dom';
 import { ExchangeImportResult } from '@/v3/components/jobs/ExchangeImportResult';
 import { FileImportResult } from '@/v3/components/jobs/FileImportResult';
 import { GenericJobResult } from '@/v3/components/jobs/GenericJobResult';
+import { WalletImportConfirmResult } from '@/v3/components/jobs/WalletImportConfirmResult';
 import { WalletImportResult } from '@/v3/components/jobs/WalletImportResult';
 import { resolveV3ReviewRenderer } from '@/v3/lib/job-result';
 
@@ -28,6 +29,7 @@ describe('the v3 registry', () => {
     // and the import survived as long as ONE entry was still delegated.
     for (const kind of [
       'wallet-import',
+      'wallet-import-confirm',
       'exchange-import',
       'screenshot-parse',
       'file-import',
@@ -335,5 +337,24 @@ describe('WalletImportResult', () => {
       <WalletImportResult result={{ needsReview: true }} jobId="job-1" reviewOutcome="discarded" />
     );
     expect(html).toContain('Nothing from this wallet was written');
+  });
+});
+
+describe('WalletImportConfirmResult', () => {
+  test('says what was written, what was not, and leads to the holdings', () => {
+    const html = render(
+      <WalletImportConfirmResult
+        result={{
+          accountsCreated: 1,
+          holdingsCreated: 2766,
+          errors: [{ chainId: 'x', chainName: 'Unknown', error: 'Failed to import ABC' }],
+        }}
+      />
+    );
+    expect(html).toContain('Wallet imported');
+    expect(html).toContain('2,766');
+    expect(html).toContain('1 part was not imported');
+    expect(html).toContain('Failed to import ABC');
+    expect(html).toContain('View holdings');
   });
 });

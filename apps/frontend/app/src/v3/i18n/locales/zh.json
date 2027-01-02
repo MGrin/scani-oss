@@ -2926,6 +2926,7 @@
       },
       "label": {
         "walletImport": "钱包导入",
+        "walletImportConfirm": "钱包持仓导入",
         "exchangeImport": "交易所导入",
         "documentParse": "文档解析",
         "invoiceParse": "发票解析",
@@ -3093,6 +3094,13 @@
           "title": "钱包已导入",
           "when": "已于 {{when}} 确认",
           "body": "你保留的行已创建为持仓。从这里再次导入这个钱包会造成重复，因此这里已锁定。"
+        },
+        "confirmJob": {
+          "running": "正在导入",
+          "runningBody": "正在添加所选持仓。可以关闭此页面，导入会继续进行。",
+          "open": "打开导入任务",
+          "failed": "这个钱包的上次导入未完成，未添加任何内容。请在下方重新选择，或打开该导入任务以相同的选择重试。",
+          "notImported_other": "{{count}} 项未导入"
         },
         "unavailable": {
           "title": "检测到的列表不在这里",

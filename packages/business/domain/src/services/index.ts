@@ -113,6 +113,8 @@ export { HoldingService } from './holdings/HoldingService';
 export { HoldingsSyncHelper } from './holdings/HoldingsSyncHelper';
 export {
   type DiscoveredAccountInfo,
+  type IntegrationImportOptions,
+  type IntegrationImportResult,
   IntegrationImportService,
   type IntegrationImportTarget,
 } from './holdings/IntegrationImportService';

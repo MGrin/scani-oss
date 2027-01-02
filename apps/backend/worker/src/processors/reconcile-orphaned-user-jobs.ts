@@ -11,6 +11,11 @@ const logger = createComponentLogger('processor:reconcile-orphaned-user-jobs');
 // orphaned.
 const PENDING_CUTOFF_MS = 30 * 1000; // 30s
 
+// How long a job no processor took is tried again. A release replaces the
+// worker minutes after the api, so a job with a new name can fail on the old
+// one; past this, its name has no processor at all.
+const UNTAKEN_RETRY_MS = 24 * 60 * 60 * 1000;
+
 // Reconcile user_jobs rows stuck in `queued`. The api inserts the
 // mirror row BEFORE queue.add(...). If the api crashes between those
 // steps the row sits in `queued` forever with no BullMQ entry — `/jobs`
@@ -39,7 +44,21 @@ export class ReconcileOrphanedUserJobsProcessor extends ScheduledJobProcessor {
         // *terminal* verdict now (SC-153). Ask the queue before declaring one:
         // if BullMQ still holds the job, the row is behind, not orphaned.
         const live = await queue.getJob(row.jobId);
-        if (live) continue;
+        if (live) {
+          // A processor's first write takes the row out of `queued`, so one the
+          // queue has failed meanwhile was never run.
+          if (
+            (await live.getState()) === 'failed' &&
+            Date.now() - row.createdAt.getTime() < UNTAKEN_RETRY_MS
+          ) {
+            await live.retry('failed', { resetAttemptsMade: true });
+            logger.info(
+              { jobId: row.jobId, jobName: row.jobName, userId: row.userId },
+              'Re-queued a job no processor had taken'
+            );
+          }
+          continue;
+        }
 
         const marked = await userJobRepo.markDead(row.jobId, {
           reason: 'never_delivered',

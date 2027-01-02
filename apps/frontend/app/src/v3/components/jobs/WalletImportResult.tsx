@@ -10,14 +10,15 @@ import { DataRow, DataRowList } from '@scani/ui/v3/components/DataRow';
 import { Numeric } from '@scani/ui/v3/components/Numeric';
 import { describeQueryError } from '@scani/ui/v3/lib/errors';
 import { CheckCircle2, EyeOff, History, Loader2, ShieldAlert, Trash2 } from 'lucide-react';
-import { useId, useState } from 'react';
+import { useEffect, useId, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, useNavigate } from 'react-router-dom';
 import { useBaseCurrency } from '@/contexts/BaseCurrencyContext';
 import { invalidatePortfolioQueries } from '@/hooks/invalidatePortfolioQueries';
 import { trpc } from '@/lib/trpc';
+import { useJobStatus } from '@/v3/hooks/useJobStatus';
 import { useHoldingActions } from '../../hooks/useHoldingActions';
-import { V3_CAPTURE_ROUTES, V3_ROUTES } from '../../lib/routes';
+import { jobDetailPath, V3_CAPTURE_ROUTES, V3_ROUTES } from '../../lib/routes';
 import { isScamToken } from '../../lib/tokens';
 import {
   deriveWalletSelection,
@@ -49,11 +50,13 @@ export function WalletImportResult({
   jobId,
   actionTakenAt,
   reviewOutcome,
+  confirmation,
 }: {
   result: unknown;
   jobId: string;
   actionTakenAt?: Date | string | null;
   reviewOutcome?: string | null;
+  confirmation?: { jobId: string; running: boolean } | null;
 }) {
   if (reviewOutcome === 'discarded') {
     return <DiscardedReviewCard actionTakenAt={actionTakenAt} subject="wallet" />;
@@ -65,7 +68,17 @@ export function WalletImportResult({
     return <WalletReviewUnavailable view={view} />;
   }
   if (view.kind === 'review') {
-    return <WalletReviewPicker view={view} jobId={jobId} actionTakenAt={actionTakenAt} />;
+    if (confirmation?.running && !actionTakenAt) {
+      return <WalletImportRunning pickerJobId={jobId} importJobId={confirmation.jobId} />;
+    }
+    return (
+      <WalletReviewPicker
+        view={view}
+        jobId={jobId}
+        actionTakenAt={actionTakenAt}
+        failedImportId={confirmation?.jobId}
+      />
+    );
   }
   return <WalletImportedHoldings view={view} jobId={jobId} actionTakenAt={actionTakenAt} />;
 }
@@ -126,6 +139,48 @@ function WalletReviewUnavailable({
 }
 
 /**
+ * The review opened again while its import runs. The picker stays shut, since
+ * the answer is given; the import's end brings back the review's own row, which
+ * says "imported", or offers the picker again where the import failed.
+ */
+function WalletImportRunning({
+  pickerJobId,
+  importJobId,
+}: {
+  pickerJobId: string;
+  importJobId: string;
+}) {
+  const { t } = useTranslation();
+  const utils = trpc.useUtils();
+  const { state, finalFailure } = useJobStatus(importJobId);
+  const ended = state === 'completed' || finalFailure;
+
+  useEffect(() => {
+    if (!ended) return;
+    void utils.jobs.getMine.invalidate({ jobId: pickerJobId });
+    void utils.review.listPending.invalidate();
+  }, [ended, pickerJobId, utils]);
+
+  return (
+    <Block className="flex flex-col gap-2 p-4">
+      <div className="flex items-center gap-2">
+        <Loader2
+          className="size-4 shrink-0 text-muted-foreground motion-safe:animate-spin"
+          aria-hidden="true"
+        />
+        <h2 className="text-title">{t('v3.jobs.wallet.confirmJob.running')}</h2>
+      </div>
+      <p className="text-body text-muted-foreground">
+        {t('v3.jobs.wallet.confirmJob.runningBody')}
+      </p>
+      <Button asChild variant="outline" className="mt-1 self-start">
+        <Link to={jobDetailPath(importJobId)}>{t('v3.jobs.wallet.confirmJob.open')}</Link>
+      </Button>
+    </Block>
+  );
+}
+
+/**
  * Pick which detected balances become holdings.
  *
  * The one thing that is not v2's: **the filter cannot hide a row the button
@@ -140,10 +195,12 @@ function WalletReviewPicker({
   view,
   jobId,
   actionTakenAt,
+  failedImportId,
 }: {
   view: Extract<WalletImportView, { kind: 'review' }>;
   jobId: string;
   actionTakenAt?: Date | string | null;
+  failedImportId?: string;
 }) {
   const { t } = useTranslation();
   const navigate = useNavigate();
@@ -160,14 +217,19 @@ function WalletReviewPicker({
       const copy = describeQueryError(error, t('v3.jobs.wallet.subject'), 'create');
       setFailure(`${copy.title}. ${copy.detail}`);
     },
-    onSuccess: async (data) => {
+    onSuccess: async (data: { jobId?: string; holdingsCreated: number }) => {
+      void utils.jobs.getMine.invalidate({ jobId });
+      void utils.jobs.listMine.invalidate();
+      void utils.review.listPending.invalidate();
+      if (data.jobId) {
+        // The import keeps one id, so its page may still hold an earlier failure.
+        void utils.jobs.getMine.reset({ jobId: data.jobId });
+        navigate(jobDetailPath(data.jobId));
+        return;
+      }
+      // An api from before the import was a job answers once it is written.
       showSuccess(t('v3.jobs.wallet.toast.imported', { count: data.holdingsCreated }));
-      await Promise.all([
-        utils.jobs.getMine.invalidate({ jobId }),
-        utils.jobs.listMine.invalidate(),
-        utils.review.listPending.invalidate(),
-        invalidatePortfolioQueries(utils, { refetchType: 'all' }),
-      ]);
+      await invalidatePortfolioQueries(utils, { refetchType: 'all' });
       navigate(V3_ROUTES.holdings);
     },
   });
@@ -212,6 +274,15 @@ function WalletReviewPicker({
 
   return (
     <div className="flex flex-col gap-4">
+      {failedImportId ? (
+        <Block className="flex flex-col gap-2 p-4">
+          <p className="text-body">{t('v3.jobs.wallet.confirmJob.failed')}</p>
+          <Button asChild variant="outline" className="self-start">
+            <Link to={jobDetailPath(failedImportId)}>{t('v3.jobs.wallet.confirmJob.open')}</Link>
+          </Button>
+        </Block>
+      ) : null}
+
       <Block className="flex flex-col">
         <BlockHeader title={t(`v3.jobs.wallet.outcome.${view.outcome}`)} />
         <DataRowList className="border-t border-border">

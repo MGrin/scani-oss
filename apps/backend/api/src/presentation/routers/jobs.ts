@@ -20,6 +20,7 @@
 
 import type { UserJob } from '@scani/db/schema';
 import { UserJobRepository } from '@scani/domain/repositories';
+import { WALLET_IMPORT, walletImportConfirmJobId } from '@scani/jobs';
 import { QueueClient } from '@scani/queue';
 import { reviewOutcomeSchema } from '@scani/shared';
 import { TRPCError } from '@trpc/server';
@@ -114,6 +115,25 @@ async function describeRetryAvailability(row: UserJob): Promise<RetryAvailabilit
   return { available: true, queueHasJob: true };
 }
 
+/**
+ * The import of a wallet review that is not answered yet, or null when nobody
+ * confirmed it. The queue says whether it still runs, since the picker is shut
+ * while it does and a row that outlived its queue entry would shut it for good.
+ */
+async function describeConfirmation(
+  userId: string,
+  row: UserJob
+): Promise<{ jobId: string; running: boolean } | null> {
+  if (row.jobName !== WALLET_IMPORT.name || row.state !== 'completed' || row.actionTakenAt) {
+    return null;
+  }
+  const jobId = walletImportConfirmJobId(userId, row.jobId);
+  if (!(await Container.get(UserJobRepository).findOneMine(userId, jobId))) return null;
+  const job = await getQueue().getJob(jobId);
+  // `completed` counts as running: this row was read before the stamp was.
+  return { jobId, running: job !== undefined && (await job.getState()) !== 'failed' };
+}
+
 export const jobsRouter = router({
   status: protectedProcedure
     .input(strictInput(z.object({ jobId: z.string().min(1) })))
@@ -203,6 +223,9 @@ export const jobsRouter = router({
    * a button that silently fails for exactly the oldest, most-stuck jobs.
    * One lookup per detail-page open; deliberately not offered on the list,
    * where it would be one lookup per row.
+   *
+   * `confirmation` is the import a wallet review was confirmed into, so the
+   * review opened again shows that import and not the picker.
    */
   getMine: protectedProcedure
     .input(strictInput(z.object({ jobId: z.string().min(1) })))
@@ -217,7 +240,11 @@ export const jobsRouter = router({
       // the name the client already reads, so only a vouched-for sentence
       // survives and nothing downstream had to learn a new field.
       const { error: _raw, ...rest } = row;
-      return { ...rest, retry: await describeRetryAvailability(row) };
+      return {
+        ...rest,
+        retry: await describeRetryAvailability(row),
+        confirmation: await describeConfirmation(ctx.userId, row),
+      };
     }),
 
   /**
@@ -244,9 +271,22 @@ export const jobsRouter = router({
     )
     .mutation(async ({ ctx, input }) => {
       const repo = Container.get(UserJobRepository);
+      const discarding = input.outcome === 'discarded';
+      const row = discarding ? await repo.findOneMine(ctx.userId, input.jobId) : null;
+      if (row && (await describeConfirmation(ctx.userId, row))?.running) {
+        throw new TRPCError({
+          code: 'CONFLICT',
+          message: 'This list is being imported. Cancel the import first.',
+        });
+      }
       const stamp = await repo.markActionTaken(ctx.userId, input.jobId, input.outcome);
       if (!stamp) {
         throw new TRPCError({ code: 'NOT_FOUND', message: 'Job not found' });
+      }
+      // The stamp may be an import's, and the page would say nothing was imported.
+      const kept = discarding ? await repo.findOneMine(ctx.userId, input.jobId) : null;
+      if (kept?.reviewOutcome === 'imported') {
+        throw new TRPCError({ code: 'CONFLICT', message: 'This list was already imported.' });
       }
       return { actionTakenAt: stamp };
     }),
@@ -342,7 +382,9 @@ export const jobsRouter = router({
    *
    * Side effects already written by the running processor (DB rows it
    * inserted, R2 uploads it triggered) are not rolled back; cancellation
-   * stops *further* progress and prevents retry, nothing else.
+   * stops *further* progress and prevents retry, nothing else. Except a
+   * confirmed wallet import: it writes in one transaction, which a cancel
+   * before its commit rolls back.
    */
   cancel: protectedProcedure
     .input(strictInput(z.object({ jobId: z.string().min(1) })))

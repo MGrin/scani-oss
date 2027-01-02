@@ -31,6 +31,7 @@ const CAPTURE_JOB_NAMES = new Set([
   'screenshot-parse',
   'file-import',
   'wallet-import',
+  'wallet-import-confirm',
   'exchange-import',
   'transaction-import',
 ]);
