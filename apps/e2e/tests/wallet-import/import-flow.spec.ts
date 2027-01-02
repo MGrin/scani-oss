@@ -1,6 +1,6 @@
 import { signIn } from '../../fixtures/auth';
 import { expect, test } from '../../fixtures/test';
-import { waitForJob } from '../../fixtures/ui';
+import { trpcGet, trpcMutate, waitForJob } from '../../fixtures/ui';
 
 const API_BASE_URL = process.env.API_BASE_URL ?? 'http://localhost:3011';
 const ORIGIN = 'http://localhost:5173';
@@ -21,6 +21,7 @@ interface WalletReviewReturn {
   walletId: string;
   address: string;
   chains: Array<{
+    institutionId: string;
     institutionName: string;
     chainId: number | string;
     snapshots: Array<{
@@ -36,7 +37,7 @@ interface WalletReviewReturn {
 
 for (const wallet of WALLETS) {
   test.describe(`wallet-import: ${wallet.chain} address import`, () => {
-    test(`paste address → enqueue import → review includes ${wallet.symbol} holding`, async ({
+    test(`paste address → enqueue import → review includes ${wallet.symbol} → confirmed once`, async ({
       page,
     }, testInfo) => {
       await signIn({ page, testInfo });
@@ -68,6 +69,37 @@ for (const wallet of WALLETS) {
           }),
         ])
       );
+
+      // The review is answered on its page; the import is a job of its own,
+      // and its page says when it ended.
+      await page.goto(`/jobs/${encodeURIComponent(jobId)}`);
+      await page.getByRole('button', { name: /^Import \d+ holdings?$/ }).click();
+      await page.waitForURL(/wallet-import-confirm/);
+      const importId = decodeURIComponent(new URL(page.url()).pathname.split('/').pop() ?? '');
+      const imported = await waitForJob(page, importId, { timeoutMs: 90_000 });
+      expect(imported.state).toBe('completed');
+      await expect(page.getByRole('heading', { name: 'Wallet imported' })).toBeVisible();
+
+      // Confirmed again, as from a second tab: the same import, no second one.
+      const kept = (status.returnvalue?.chains ?? []).flatMap((chain) =>
+        chain.snapshots.map(({ externalId }) => ({
+          institutionId: chain.institutionId,
+          externalId,
+        }))
+      );
+      const again = await trpcMutate<{ jobId: string }>(page, 'wallet.confirmHoldings', {
+        pickerJobId: jobId,
+        kept,
+      });
+      expect(again.jobId).toBe(importId);
+      const { holdings } = await trpcGet<{ holdings: Array<{ token: { symbol: string } }> }>(
+        page,
+        'holdings.getWithDetails'
+      );
+      expect(holdings.map((holding) => holding.token.symbol)).toEqual([wallet.symbol]);
+
+      await page.goto(`/jobs/${encodeURIComponent(jobId)}`);
+      await expect(page.getByRole('heading', { name: 'Wallet imported' })).toBeVisible();
     });
   });
 }

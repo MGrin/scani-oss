@@ -8,6 +8,7 @@
 
 import { db } from '@scani/db/connection';
 import * as schema from '@scani/db/schema';
+import type { DatabaseTransaction } from '@scani/db/transaction';
 import { createComponentLogger } from '@scani/logging';
 import { ProviderRegistry } from '@scani/providers/core/registry';
 import { type HoldingSnapshot, toJobNotice } from '@scani/providers/core/types';
@@ -21,6 +22,8 @@ import {
   type ChainProbeFailure,
   type DiscoveredAccountInfo,
   IntegrationCredentialsService,
+  type IntegrationImportOptions,
+  type IntegrationImportResult,
   IntegrationImportService,
   type IntegrationImportTarget,
   PriceWarmupService,
@@ -41,7 +44,7 @@ export interface ImportWalletInput {
 /**
  * Wire shape of one chain's worth of pre-fetched balance snapshots
  * stored on `user_jobs.result` between the worker's
- * `prepareReview` step and the `confirmFromReview` mutation. JSON-safe:
+ * `prepareReview` step and the `wallet-import-confirm` job. JSON-safe:
  * `capturedAt` is an ISO string, all metadata is plain JSON.
  */
 export interface WalletReviewChain {
@@ -122,6 +125,11 @@ export interface ImportWalletResult {
   }>;
 }
 
+/** What one confirmed import wrote, as its review keeps it. */
+export type WalletImportLanding = Pick<ImportWalletResult, 'accounts' | 'errors'> & {
+  holdingsCreated: number;
+};
+
 interface PreparedChain {
   institution: typeof schema.institutions.$inferSelect;
   institutionCode: string;
@@ -149,7 +157,7 @@ export class ImportWalletAddressUseCase {
 
   /**
    * Phase 1 of the review-aware wallet-import flow. Detects chains +
-   * fetches balances + serializes the result so a downstream mutation
+   * fetches balances + serializes the result so the confirmed import
    * can consume it. Does NOT create accounts or holdings.
    */
   async prepareReview(
@@ -248,7 +256,8 @@ export class ImportWalletAddressUseCase {
   /**
    * Phase 2 — runs the import using user-approved snapshots. Skips
    * detection + balance fetch (already done by `prepareReview`); calls
-   * IntegrationImportService.import + priceWarmup directly.
+   * IntegrationImportService.import + priceWarmup directly. `once` runs in
+   * the import's transaction (`IntegrationImportOptions`).
    */
   async importFromReview(
     args: {
@@ -260,7 +269,10 @@ export class ImportWalletAddressUseCase {
       walletAccountTypeId: string;
       chains: WalletReviewChain[];
     },
-    userId: string
+    userId: string,
+    once: Pick<IntegrationImportOptions, 'beforeWrites'> & {
+      beforeCommit: (landed: WalletImportLanding, tx: DatabaseTransaction) => Promise<void>;
+    }
   ): Promise<ImportWalletResult> {
     if (args.chains.length === 0) {
       return {
@@ -272,6 +284,23 @@ export class ImportWalletAddressUseCase {
         errors: [],
       };
     }
+
+    const chainByInstitutionId = new Map(args.chains.map((c) => [c.institutionId, c]));
+    const accountsOf = (imported: IntegrationImportResult): ImportWalletResult['accounts'] =>
+      imported.accounts.map((a) => ({
+        id: a.id,
+        name: a.name,
+        chainId: chainByInstitutionId.get(a.institutionId)?.chainId ?? a.institutionId,
+        chainName: a.institutionName,
+        institutionId: a.institutionId,
+        institutionName: a.institutionName,
+      }));
+    const errorsOf = (imported: IntegrationImportResult): ImportWalletResult['errors'] =>
+      imported.errors.map((err) => ({
+        chainId: err.accountInfo.externalId,
+        chainName: 'Unknown',
+        error: err.error,
+      }));
 
     const targets: IntegrationImportTarget[] = await Promise.all(
       args.chains.map(async (chain) => {
@@ -334,37 +363,25 @@ export class ImportWalletAddressUseCase {
       tokenTypeMap: { crypto: args.cryptoTokenTypeId },
       resolveTokenTypeId: (_snapshot, fallbackCryptoTypeId) => fallbackCryptoTypeId,
       transactionName: 'importWallet',
-      // Not the limit of background work: the person who confirmed the review
-      // waits for this in a request. A longer limit would only save the import
-      // after the connection has given up and the person was shown an error.
-      transactionTimeoutMs: 120_000,
+      beforeWrites: once.beforeWrites,
+      beforeCommit: (landed, tx) =>
+        once.beforeCommit(
+          {
+            accounts: accountsOf(landed),
+            holdingsCreated: landed.holdings.length,
+            errors: errorsOf(landed),
+          },
+          tx
+        ),
     });
 
-    await this.storePublicRpcMarkers(
-      userId,
-      args.chains.map((c) => c.institutionId),
-      args.address
-    );
-
-    const prices = await this.priceWarmupService.warm({
-      userId,
+    const prices = await this.finishImport(userId, {
+      institutionIds: args.chains.map((c) => c.institutionId),
+      address: args.address,
       tokenIds: importResult.tokenIds,
     });
 
     const accountById = new Map(importResult.accounts.map((a) => [a.id, a]));
-    const chainByInstitutionId = new Map(args.chains.map((c) => [c.institutionId, c]));
-
-    const accounts: ImportWalletResult['accounts'] = importResult.accounts.map((a) => {
-      const chain = chainByInstitutionId.get(a.institutionId);
-      return {
-        id: a.id,
-        name: a.name,
-        chainId: chain?.chainId ?? a.institutionId,
-        chainName: a.institutionName,
-        institutionId: a.institutionId,
-        institutionName: a.institutionName,
-      };
-    });
     const holdings: ImportWalletResult['holdings'] = importResult.holdings.map((h) => {
       const account = accountById.get(h.accountId);
       const price = prices.get(h.tokenId);
@@ -386,16 +403,25 @@ export class ImportWalletAddressUseCase {
 
     return {
       walletLabel: this.computeWalletLabel(args.displayName, args.address),
-      accounts,
+      accounts: accountsOf(importResult),
       holdings,
       chainsDetected: args.chains.length,
       tokensImported: holdings.length,
-      errors: importResult.errors.map((err) => ({
-        chainId: err.accountInfo.externalId,
-        chainName: 'Unknown',
-        error: err.error,
-      })),
+      errors: errorsOf(importResult),
     };
+  }
+
+  /**
+   * What an import still owes once its rows are committed: the markers the
+   * transaction import reads the address from, and prices. Safe to run again,
+   * for a worker that stopped between the two.
+   */
+  async finishImport(
+    userId: string,
+    landed: { institutionIds: string[]; address: string; tokenIds: string[] }
+  ): Promise<Map<string, string>> {
+    await this.storePublicRpcMarkers(userId, landed.institutionIds, landed.address);
+    return await this.priceWarmupService.warm({ userId, tokenIds: landed.tokenIds });
   }
 
   private async resolveDetectedInstitutionIds(

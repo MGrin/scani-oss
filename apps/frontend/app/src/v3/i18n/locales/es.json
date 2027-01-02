@@ -1753,6 +1753,7 @@
         "priceRefresh": "Actualización de precios",
         "transactionImport": "Importación del historial de transacciones",
         "walletImport": "Importación de monedero",
+        "walletImportConfirm": "Importación de posiciones del monedero",
         "backup": "Copia de seguridad",
         "restore": "Restauración de copia",
         "budgetAppImport": "Importación de app de presupuestos",
@@ -1909,6 +1910,15 @@
           "body": "Las filas que has conservado se han creado como posiciones. Volver a importar este monedero desde aquí las duplicaría, así que esto está bloqueado.",
           "title": "Monedero importado",
           "when": "Confirmado el {{when}}"
+        },
+        "confirmJob": {
+          "running": "La importación está en curso",
+          "runningBody": "Se están añadiendo las posiciones elegidas. Se puede cerrar esta página; la importación continúa.",
+          "open": "Abrir la importación",
+          "failed": "La última importación de este monedero no terminó y no se añadió nada. Elige de nuevo las posiciones abajo o abre esa importación para repetirla con la misma selección.",
+          "notImported_one": "{{count}} parte no se importó",
+          "notImported_many": "{{count}} partes no se importaron",
+          "notImported_other": "{{count}} partes no se importaron"
         },
         "empty": {
           "noChains": "No se ha detectado ninguna cadena para esta dirección. O no tiene actividad en ninguna cadena admitida por la aplicación, o las llamadas de detección no han respondido. Volver a ejecutar la importación es seguro.",

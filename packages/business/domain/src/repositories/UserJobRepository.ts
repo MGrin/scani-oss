@@ -488,6 +488,40 @@ export class UserJobRepository {
     return (row as UserJob | undefined) ?? null;
   }
 
+  /** The same row held until the transaction ends, so one answer to it is written at a time. */
+  async lockMine(
+    userId: string,
+    jobId: string,
+    transaction: DatabaseTransaction
+  ): Promise<UserJob | null> {
+    const [row] = await transaction
+      .select()
+      .from(schema.userJobs)
+      .where(and(eq(schema.userJobs.jobId, jobId), eq(schema.userJobs.userId, userId)))
+      .for('update');
+    return (row as UserJob | undefined) ?? null;
+  }
+
+  /**
+   * Stamp a review as imported and keep what the import wrote beside its
+   * payload, in the import's own transaction: a run that finds the record has
+   * nothing left to import.
+   */
+  async settleImported(
+    userId: string,
+    jobId: string,
+    record: Record<string, unknown>,
+    transaction: DatabaseTransaction
+  ): Promise<void> {
+    await this.markActionTaken(userId, jobId, 'imported', transaction);
+    await transaction
+      .update(schema.userJobs)
+      // Through text: postgres.js would encode the string a second time for a
+      // parameter it is told is jsonb.
+      .set({ result: sql`${schema.userJobs.result} || ${JSON.stringify(record)}::text::jsonb` })
+      .where(and(eq(schema.userJobs.jobId, jobId), eq(schema.userJobs.userId, userId)));
+  }
+
   /**
    * Completed jobs of a reviewable kind that the user has not yet acted
    * on. Ordering matches the rest of the job surfaces: newest first.

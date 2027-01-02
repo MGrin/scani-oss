@@ -99,6 +99,7 @@ export function JobDetailPage() {
           deadAt: job.deadAt,
           failureReason: job.failureReason,
           retry: job.retry,
+          confirming: job.confirmation?.running ?? false,
           statusMessage: live.statusMessage,
         }}
       />
@@ -108,6 +109,7 @@ export function JobDetailPage() {
             jobId: job.jobId,
             actionTakenAt: job.actionTakenAt,
             reviewOutcome: job.reviewOutcome,
+            confirmation: job.confirmation,
           })
         : null}
       {burstRequestId ? <RefreshBurstAccounts requestId={burstRequestId} /> : null}

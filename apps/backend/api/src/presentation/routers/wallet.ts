@@ -4,19 +4,13 @@
  */
 
 import { randomUUID } from 'node:crypto';
-import { HoldingExclusionRepository, UserJobRepository } from '@scani/domain/repositories';
-import { sourceForChainId, WalletDiscoveryService } from '@scani/domain/services';
-import { ImportWalletAddressUseCase, type WalletReviewChain } from '@scani/domain/use-cases';
-import {
-  PORTFOLIO_HISTORY_BACKFILL,
-  PORTFOLIO_HISTORY_LOOKBACK_DAYS,
-  TRANSACTION_IMPORT,
-  WALLET_IMPORT,
-} from '@scani/jobs';
+import { UserJobRepository } from '@scani/domain/repositories';
+import { WalletDiscoveryService } from '@scani/domain/services';
+import { keptWalletChains } from '@scani/domain/use-cases';
+import { WALLET_IMPORT, WALLET_IMPORT_CONFIRM, walletImportConfirmJobId } from '@scani/jobs';
 import { createComponentLogger } from '@scani/logging';
 import { isBurnAddress } from '@scani/providers/core';
 import { BullMqEnqueueService } from '@scani/queue';
-import { emitEntityChange } from '@scani/realtime';
 import { TRPCError } from '@trpc/server';
 import { Container } from 'typedi';
 import { z } from 'zod';
@@ -82,16 +76,11 @@ export const walletRouter = router({
     }),
 
   /**
-   * Confirm-and-import the user-approved subset of a wallet review.
+   * Enqueue the import of the rows a person kept of a wallet review.
    *
-   * Reads the picker job's result jsonb (saved by the worker's prepare
-   * phase), filters its snapshots to the keys the user kept, and runs
-   * the actual import — creating accounts only for chains that survive
-   * the filter, only the kept holdings, then enqueues per-account
-   * transaction-import jobs and a single portfolio-history-backfill so
-   * the chart fills in for the new tokens. Idempotent at the
-   * `markActionTaken` boundary; the auto-stamp prevents double-clicks
-   * from re-running.
+   * Only checks the answer; the `wallet-import-confirm` job writes it. One
+   * review has one job id, so a second confirmation is given the import that
+   * is queued, running or done, and the job itself imports a review once.
    */
   confirmHoldings: protectedProcedure
     .input(
@@ -119,171 +108,40 @@ export const walletRouter = router({
       const repo = Container.get(UserJobRepository);
       const job = await repo.findOneMine(dbUser.id, input.pickerJobId);
       if (!job) throw new TRPCError({ code: 'NOT_FOUND', message: 'Job not found' });
+      const chains = keptWalletChains(job.result, input.kept);
+      // `holdingsCreated` is for a page loaded before this became a job: it
+      // says the number in its toast and does not know the job's id.
+      const holdingsCreated = (chains ?? []).reduce((n, chain) => n + chain.snapshots.length, 0);
       if (job.actionTakenAt) {
+        const jobId = walletImportConfirmJobId(dbUser.id, input.pickerJobId);
+        if (job.reviewOutcome === 'imported' && (await repo.findOneMine(dbUser.id, jobId))) {
+          return { jobId, holdingsCreated };
+        }
         throw new TRPCError({
           code: 'BAD_REQUEST',
           message: 'This wallet import has already been confirmed.',
         });
       }
-      const result = (job.result ?? {}) as Record<string, unknown>;
-      if (result.needsReview !== true || !Array.isArray(result.chains)) {
+      if (chains === null) {
         throw new TRPCError({
           code: 'BAD_REQUEST',
           message: 'Job has no review payload to confirm.',
         });
       }
-
-      const allChains = result.chains as WalletReviewChain[];
-      const keptByChain = new Map<string, Set<string>>();
-      for (const k of input.kept) {
-        const set = keptByChain.get(k.institutionId) ?? new Set();
-        set.add(k.externalId);
-        keptByChain.set(k.institutionId, set);
-      }
-
-      const filtered: WalletReviewChain[] = allChains
-        .map((chain) => {
-          const keep = keptByChain.get(chain.institutionId);
-          if (!keep) return null;
-          const snapshots = chain.snapshots.filter((s) => keep.has(s.externalId));
-          if (snapshots.length === 0) return null;
-          return { ...chain, snapshots };
-        })
-        .filter((c): c is WalletReviewChain => c !== null);
-
-      if (filtered.length === 0) {
+      if (chains.length === 0) {
         throw new TRPCError({
           code: 'BAD_REQUEST',
           message: 'None of the kept selections matched the picker payload.',
         });
       }
-
-      const importResult = await Container.get(ImportWalletAddressUseCase).importFromReview(
-        {
-          address: String(result.address ?? ''),
-          displayName: typeof result.displayName === 'string' ? result.displayName : undefined,
-          walletId: String(result.walletId ?? ''),
-          userBaseCurrencyId:
-            typeof result.userBaseCurrencyId === 'string' ? result.userBaseCurrencyId : null,
-          cryptoTokenTypeId: String(result.cryptoTokenTypeId ?? ''),
-          walletAccountTypeId: String(result.walletAccountTypeId ?? ''),
-          chains: filtered,
-        },
-        dbUser.id
-      );
-
-      for (const account of importResult.accounts) {
-        emitEntityChange({
-          entityType: 'account',
-          operationType: 'create',
-          entityId: account.id,
-          userId: dbUser.id,
-          data: { institutionId: account.institutionId, name: account.name },
-        });
-      }
-      for (const holding of importResult.holdings) {
-        emitEntityChange({
-          entityType: 'holding',
-          operationType: 'create',
-          entityId: holding.id,
-          userId: dbUser.id,
-          data: { accountId: holding.accountId },
-        });
-      }
-      if (importResult.holdings.length > 0) {
-        emitEntityChange({
-          entityType: 'holding',
-          operationType: 'sync',
-          userId: dbUser.id,
-          data: {
-            reason: 'wallet_import_confirmed',
-            holdingsAffected: importResult.holdings.length,
-          },
-        });
-      }
-
-      // Mirror the prior wallet-import flow: per-EVM-account
-      // transaction-import + a single portfolio-history-backfill.
-      let txImportEnqueued = 0;
-      const enqueue = Container.get(BullMqEnqueueService);
-      for (const account of importResult.accounts) {
-        const source = sourceForChainId(account.chainId);
-        if (!source) continue;
-        try {
-          await enqueue.add(TRANSACTION_IMPORT, {
-            userId: dbUser.id,
-            requestId: randomUUID(),
-            accountId: account.id,
-            source,
-            institutionId: account.institutionId,
-          });
-          txImportEnqueued++;
-        } catch (err) {
-          logger.warn(
-            { accountId: account.id, error: err instanceof Error ? err.message : String(err) },
-            'Failed to chain-enqueue transaction-import (non-fatal)'
-          );
-        }
-      }
-      // No backfill enqueue here. Each per-account transaction-import
-      // enqueues its own coalesced backfill on completion (see
-      // IngestTransactionsProcessor). Driving the backfill from the
-      // tx-imports guarantees it runs *after* the transaction ledger
-      // is populated — without that ordering, BalanceAtTimeService
-      // anchors on the current holding balance only and the chart
-      // shows a flat line instead of a real PnL curve.
-      // Wallets with no EVM chains (Solana etc.) won't hit a
-      // tx-import, so kick a single backfill in that case to keep the
-      // chart responsive even without on-chain history.
-      if (txImportEnqueued === 0 && importResult.holdings.length > 0) {
-        try {
-          await enqueue.add(PORTFOLIO_HISTORY_BACKFILL, {
-            userId: dbUser.id,
-            requestId: randomUUID(),
-            tokenIds: [],
-            lookbackDays: PORTFOLIO_HISTORY_LOOKBACK_DAYS,
-          });
-        } catch (err) {
-          logger.warn(
-            { error: err instanceof Error ? err.message : String(err) },
-            'Failed to enqueue portfolio-history-backfill (non-fatal)'
-          );
-        }
-      }
-
-      await repo.markActionTaken(dbUser.id, input.pickerJobId);
-
-      // Record which tokens the user kept vs rejected so the hourly
-      // wallet-balances cron's auto-discovery never resurrects a rejected
-      // token, and clears a stale exclusion if a token is re-added.
-      // Non-fatal: the import already succeeded.
-      try {
-        const keptEntries: { institutionId: string; externalId: string }[] = [];
-        const excludedEntries: { institutionId: string; externalId: string }[] = [];
-        for (const chain of allChains) {
-          const keep = keptByChain.get(chain.institutionId);
-          for (const snapshot of chain.snapshots) {
-            const entry = { institutionId: chain.institutionId, externalId: snapshot.externalId };
-            if (keep?.has(snapshot.externalId)) keptEntries.push(entry);
-            else excludedEntries.push(entry);
-          }
-        }
-        const exclusionRepo = Container.get(HoldingExclusionRepository);
-        await exclusionRepo.removeExclusions(dbUser.id, keptEntries);
-        await exclusionRepo.recordExclusions(dbUser.id, excludedEntries, 'user_unchecked');
-      } catch (err) {
-        logger.warn(
-          { error: err instanceof Error ? err.message : String(err) },
-          'Failed to record wallet-import holding exclusions (non-fatal)'
-        );
-      }
-
-      return {
-        accountsCreated: importResult.accounts.length,
-        holdingsCreated: importResult.holdings.length,
-        accountIds: importResult.accounts.map((a) => a.id),
-        holdingIds: importResult.holdings.map((h) => h.id),
-        transactionImportEnqueued: txImportEnqueued,
-      };
+      const { walletLabel } = job.result as { walletLabel?: unknown };
+      const jobId = await Container.get(BullMqEnqueueService).add(WALLET_IMPORT_CONFIRM, {
+        userId: dbUser.id,
+        requestId: randomUUID(),
+        pickerJobId: input.pickerJobId,
+        kept: input.kept,
+        label: typeof walletLabel === 'string' ? walletLabel : undefined,
+      });
+      return { jobId, holdingsCreated };
     }),
 });

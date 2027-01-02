@@ -9,6 +9,7 @@ import { FileImportResult } from '../components/jobs/FileImportResult';
 import { GenericJobResult } from '../components/jobs/GenericJobResult';
 import { ManualHoldingsCreateResult } from '../components/jobs/ManualHoldingsCreateResult';
 import { ScreenshotParseResult } from '../components/jobs/ScreenshotParseResult';
+import { WalletImportConfirmResult } from '../components/jobs/WalletImportConfirmResult';
 import { WalletImportResult } from '../components/jobs/WalletImportResult';
 
 /**
@@ -43,6 +44,8 @@ interface ReviewRendererProps {
    *  on; this says *what* happened, so a discarded parse is not rendered as an
    *  imported one (SC-138). */
   reviewOutcome: string | null;
+  /** The import a wallet review was confirmed into, while it has no answer. */
+  confirmation?: { jobId: string; running: boolean } | null;
 }
 
 export interface ReviewRenderer {
@@ -53,14 +56,19 @@ export interface ReviewRenderer {
 const RENDERERS: Record<string, ReviewRenderer> = {
   'wallet-import': {
     kind: 'wallet-import',
-    render: ({ result, jobId, actionTakenAt, reviewOutcome }) => (
+    render: ({ result, jobId, actionTakenAt, reviewOutcome, confirmation }) => (
       <WalletImportResult
         result={result}
         jobId={jobId}
         actionTakenAt={actionTakenAt}
         reviewOutcome={reviewOutcome}
+        confirmation={confirmation}
       />
     ),
+  },
+  'wallet-import-confirm': {
+    kind: 'wallet-import-confirm',
+    render: ({ result }) => <WalletImportConfirmResult result={result} />,
   },
   'exchange-import': {
     kind: 'exchange-import',

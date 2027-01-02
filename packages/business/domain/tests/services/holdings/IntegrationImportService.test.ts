@@ -139,7 +139,6 @@ async function walletOptions(userId: string) {
     tokenTypeMap: { crypto: types.crypto },
     resolveTokenTypeId: (_snapshot, fallback) => fallback,
     transactionName: 'importWallet',
-    transactionTimeoutMs: 120_000,
   } satisfies IntegrationImportOptions;
 }
 

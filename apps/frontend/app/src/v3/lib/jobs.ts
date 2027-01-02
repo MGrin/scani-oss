@@ -329,6 +329,8 @@ export function summariseJobPayload(
         .join(' · ');
       return parts || null;
     }
+    case 'wallet-import-confirm':
+      return typeof summary.label === 'string' && summary.label ? summary.label : null;
     case 'screenshot-parse': {
       const count = Number(summary.fileCount ?? 0);
       return Number.isFinite(count) && count > 0 ? t('v3.jobs.fileCount', { count }) : null;

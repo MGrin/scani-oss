@@ -35,6 +35,7 @@ export const JOB_NAMES = {
   documentParse: 'document-parse',
   exchangeImport: 'exchange-import',
   walletImport: 'wallet-import',
+  walletImportConfirm: 'wallet-import-confirm',
   fileImport: 'file-import',
   manualHoldingsCreate: 'manual-holdings-create',
   portfolioHistoryBackfill: HISTORY_REBUILD_JOB_NAME,

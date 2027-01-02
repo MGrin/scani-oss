@@ -8,6 +8,11 @@ export { BackfillStatementFeesUseCase } from './BackfillStatementFeesUseCase';
 export { BulkAssignAccountGroupsUseCase } from './BulkAssignAccountGroupsUseCase';
 export { BulkAssignHoldingGroupsUseCase } from './BulkAssignHoldingGroupsUseCase';
 export {
+  ConfirmWalletImportUseCase,
+  keptWalletChains,
+  WalletReviewClosedError,
+} from './ConfirmWalletImportUseCase';
+export {
   CreateHoldingsWithDependenciesUseCase,
   DuplicateHoldingTokenError,
 } from './CreateHoldingsWithDependenciesUseCase';
@@ -35,10 +40,7 @@ export {
 // Exchange/Broker Import Use Cases
 export { ImportExchangeAccountsUseCase } from './ImportExchangeAccountsUseCase';
 export { ImportIbkrAccountsUseCase } from './ImportIbkrAccountsUseCase';
-export {
-  ImportWalletAddressUseCase,
-  type WalletReviewChain,
-} from './ImportWalletAddressUseCase';
+export { ImportWalletAddressUseCase } from './ImportWalletAddressUseCase';
 export { LinkTransferPairsUseCase } from './LinkTransferPairsUseCase';
 export {
   type HistoryRecomputeCohort,

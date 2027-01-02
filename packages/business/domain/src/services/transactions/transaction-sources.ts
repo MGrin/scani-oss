@@ -9,7 +9,7 @@
  *    deposits and SHOULD create holdings on the fly.
  *  - **Wallet-derived sources** — on-chain wallets (EVM via `etherscan`,
  *    Solana, and any future chain). These imports are review-gated:
- *    `wallet.confirmHoldings` pre-creates only the holdings the user
+ *    `wallet-import-confirm` pre-creates only the holdings the user
  *    kept, so the transaction router must be FIND-ONLY for them — it
  *    must never create a holding for a token the user dropped at
  *    review (that is how spam/airdrop tokens used to leak back in).

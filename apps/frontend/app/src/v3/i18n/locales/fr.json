@@ -2337,6 +2337,7 @@
       },
       "label": {
         "walletImport": "Import de portefeuille",
+        "walletImportConfirm": "Import des positions du portefeuille",
         "exchangeImport": "Import depuis une plateforme d’échange",
         "documentParse": "Analyse de document",
         "invoiceParse": "Analyse de facture",
@@ -2540,6 +2541,15 @@
           "title": "Portefeuille importé",
           "when": "Confirmé le {{when}}",
           "body": "Les lignes que vous avez conservées ont été créées comme positions. Réimporter ce portefeuille d’ici les dupliquerait : c’est donc verrouillé."
+        },
+        "confirmJob": {
+          "running": "L’import est en cours",
+          "runningBody": "Les positions choisies sont en cours d’ajout. Vous pouvez fermer cette page, l’import continue.",
+          "open": "Ouvrir l’import",
+          "failed": "Le dernier import de ce portefeuille ne s’est pas terminé et rien n’a été ajouté. Choisissez à nouveau les positions ci-dessous, ou ouvrez cet import pour le relancer avec le même choix.",
+          "notImported_one": "{{count}} élément n’a pas été importé",
+          "notImported_many": "{{count}} éléments n’ont pas été importés",
+          "notImported_other": "{{count}} éléments n’ont pas été importés"
         },
         "unavailable": {
           "title": "La liste détectée n’est pas ici",
