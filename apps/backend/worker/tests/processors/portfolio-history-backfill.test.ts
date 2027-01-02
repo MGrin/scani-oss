@@ -626,7 +626,7 @@ describe('memory deferral (SC-1298)', () => {
     const scheduled = await scheduleMemoryDeferral(
       { userId: 'user-1', requestId: 'tx-import-1', tokenIds: [], lookbackDays: 400 },
       progress,
-      { add }
+      { add, getJobState: noJob }
     );
 
     expect(scheduled).toBe(true);
@@ -653,7 +653,7 @@ describe('memory deferral (SC-1298)', () => {
         lookbackDays: 400,
       },
       { anchor: '2026-09-23T01:00:00.000Z', nextDayOffset: 300 },
-      { add }
+      { add, getJobState: noJob }
     );
 
     expect(scheduled).toBe(false);
@@ -696,7 +696,7 @@ describe('handleMemoryStop (SC-1298)', () => {
       { userId: 'user-1', requestId: 'tx-import-1', tokenIds: [], lookbackDays: 400 },
       '2026-09-23T01:00:00.000Z',
       stop(),
-      { add }
+      { add, getJobState: noJob }
     );
 
     expect(out).toEqual({ deferredAtDayOffset: 300 });
@@ -720,7 +720,7 @@ describe('handleMemoryStop (SC-1298)', () => {
         },
         '2026-09-23T01:00:00.000Z',
         thrown,
-        { add }
+        { add, getJobState: noJob }
       )
     ).rejects.toBe(thrown);
     expect(add).not.toHaveBeenCalled();
@@ -858,9 +858,67 @@ describe('the start day survives retries and continuations (SC-1607)', () => {
         fromDay: '2026-09-30',
       },
       { anchor: '2026-10-07T01:00:00.000Z', nextDayOffset: 30 },
-      { add }
+      { add, getJobState: noJob }
     );
     expect((add.mock.calls[0]![1] as Data).fromDay).toBe('2026-09-30');
+  });
+
+  const DAY = '2026-10-20';
+  const stoppedAt = (nextDayOffset: number, hour = '01', day = DAY) => ({
+    anchor: new Date(`${day}T${hour}:00:00Z`).toISOString(),
+    nextDayOffset,
+  });
+  const narrow = { userId: 'user-1', requestId: 'tx-import', tokenIds: [], lookbackDays: 90 };
+  const whole = { ...narrow, requestId: 'mutation-1', lookbackDays: 400 };
+
+  for (const [order, stops] of [
+    ['the wide one first', [whole, narrow]],
+    ['the narrow one first', [narrow, whole]],
+  ] as const) {
+    it(`two rebuilds stopped by memory both run to their end, ${order}`, async () => {
+      const q = pendingQueue();
+      const offsets = { 'tx-import': 30, 'mutation-1': 180 };
+      for (const [i, job] of stops.entries()) {
+        await scheduleMemoryDeferral(
+          job,
+          stoppedAt(offsets[job.requestId as keyof typeof offsets], `0${i + 1}`),
+          q.queue
+        );
+      }
+      expect(q.pending().map(({ data }) => data)).toEqual([
+        {
+          userId: 'user-1',
+          requestId: `${MEMORY_DEFER_REQUEST_PREFIX}1`,
+          tokenIds: [],
+          lookbackDays: 400,
+          rollupProgress: stoppedAt(30, '02'),
+        } as Data,
+      ]);
+    });
+  }
+
+  it('a joined continuation keeps the earlier start day', async () => {
+    const q = pendingQueue();
+    await scheduleMemoryDeferral({ ...whole, fromDay: '2026-06-01' }, stoppedAt(60), q.queue);
+    await scheduleMemoryDeferral({ ...whole, fromDay: '2026-02-01' }, stoppedAt(90), q.queue);
+    expect(q.pending().map(({ data }) => data.fromDay)).toEqual(['2026-02-01']);
+  });
+
+  it('one that cannot join gets a job of its own, and its chain goes on', async () => {
+    const q = pendingQueue();
+    await scheduleMemoryDeferral(whole, stoppedAt(60, '23', '2026-10-19'), q.queue);
+    await scheduleMemoryDeferral(narrow, stoppedAt(30), q.queue);
+    expect(q.pending().map(({ data }) => data.lookbackDays)).toEqual([400, 90]);
+    const own = q.pending()[1]!.data.requestId;
+    expect(nextMemoryDeferRequestId(own)).toBe(`${MEMORY_DEFER_REQUEST_PREFIX}2`);
+  });
+
+  it('one that stops while the earlier rest runs is not dropped onto it', async () => {
+    const q = pendingQueue();
+    await scheduleMemoryDeferral(whole, stoppedAt(60), q.queue);
+    q.pending()[0]!.state = 'active';
+    await scheduleMemoryDeferral(narrow, stoppedAt(30), q.queue);
+    expect(q.pending().map(({ data }) => data.lookbackDays)).toEqual([90]);
   });
 });
 
