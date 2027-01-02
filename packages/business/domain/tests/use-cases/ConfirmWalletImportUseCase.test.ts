@@ -14,12 +14,14 @@ import { Container } from 'typedi';
 import { UserJobRepository } from '../../src/repositories/UserJobRepository';
 import { FeedIngestService } from '../../src/services/feeds/FeedIngestService';
 import { HoldingResolver } from '../../src/services/feeds/HoldingResolver';
+import { IntegrationImportService } from '../../src/services/holdings/IntegrationImportService';
 import { PriceWarmupService } from '../../src/services/pricing/PriceWarmupService';
 import {
   ConfirmWalletImportUseCase,
   WalletImportCancelledError,
   WalletReviewClosedError,
 } from '../../src/use-cases/ConfirmWalletImportUseCase';
+import { DeleteAccountUseCase } from '../../src/use-cases/DeleteAccountUseCase';
 import { DeleteAllUserDataUseCase } from '../../src/use-cases/DeleteAllUserDataUseCase';
 import { ImportWalletAddressUseCase } from '../../src/use-cases/ImportWalletAddressUseCase';
 import { committedRows } from '../../test/helpers/committed-rows';
@@ -162,6 +164,8 @@ async function review() {
 
 const holdingsOf = (userId: string) =>
   getDb().select().from(schema.holdings).where(eq(schema.holdings.userId, userId));
+const usersWith = (userId: string) =>
+  getDb().select({ id: schema.users.id }).from(schema.users).where(eq(schema.users.id, userId));
 const accountsOf = (userId: string) =>
   getDb().select().from(schema.accounts).where(eq(schema.accounts.userId, userId));
 
@@ -385,6 +389,58 @@ describe('ConfirmWalletImportUseCase', () => {
     expect(await holdingsOf(userId)).toEqual([]);
     expect(await accountsOf(userId)).toEqual([]);
     expect(await jobs().findOneMine(userId, pickerJobId)).toBeNull();
+  });
+
+  test('the account deleted as it begins to write: both end, and nothing is left', async () => {
+    const { userId, pickerJobId, importJobId, kept } = await review();
+    let deleted: Promise<{ deleted: boolean }> | undefined;
+    // The import holds its review here and has not yet touched the users row.
+    const proto = IntegrationImportService.prototype as unknown as {
+      processTarget: (...args: unknown[]) => Promise<unknown>;
+    };
+    const processTarget = proto.processTarget;
+    const spy = spyOn(proto, 'processTarget').mockImplementation(async function (
+      this: unknown,
+      ...args: unknown[]
+    ) {
+      if (!deleted) {
+        deleted = Container.get(DeleteAccountUseCase).execute(userId);
+        deleted.catch(() => undefined);
+        await someoneWaits();
+      }
+      return processTarget.apply(this, args);
+    });
+    restores.push(() => spy.mockRestore());
+
+    await expect(confirm({ userId, pickerJobId, importJobId, kept })).rejects.toBeInstanceOf(
+      WalletReviewClosedError
+    );
+
+    expect((await deleted)?.deleted).toBe(true);
+    expect(await usersWith(userId)).toEqual([]);
+    expect(await holdingsOf(userId)).toEqual([]);
+    expect(await accountsOf(userId)).toEqual([]);
+  });
+
+  test('begun while the account is being deleted: it waits, then finds its review gone', async () => {
+    const { userId, pickerJobId, importJobId, kept } = await review();
+    let imported: Promise<unknown> | undefined;
+    const deleteRows = DeleteAllUserDataUseCase.prototype.deleteRows;
+    const spy = spyOn(DeleteAllUserDataUseCase.prototype, 'deleteRows').mockImplementation(
+      async function (this: DeleteAllUserDataUseCase, ...args: Parameters<typeof deleteRows>) {
+        imported = confirm({ userId, pickerJobId, importJobId, kept });
+        imported.catch(() => undefined);
+        await someoneWaits();
+        return deleteRows.apply(this, args);
+      }
+    );
+    restores.push(() => spy.mockRestore());
+
+    expect((await Container.get(DeleteAccountUseCase).execute(userId)).deleted).toBe(true);
+
+    await expect(imported).rejects.toBeInstanceOf(WalletReviewClosedError);
+    expect(await usersWith(userId)).toEqual([]);
+    expect(await holdingsOf(userId)).toEqual([]);
   });
 
   test('what the database said about a part left out goes to the log, not to the person', async () => {
