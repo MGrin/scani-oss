@@ -292,9 +292,9 @@ export class RefreshAccountBalanceUseCase {
 
     // The body waits on the feed input's row lock while a concurrent cron or
     // import ingests the account (N-i), and only the connection's
-    // statement_timeout ends that wait. A shorter race would report a failure
-    // for a transaction that then commits; this one outlasts the longest wait
-    // by as long again for the writes.
+    // statement_timeout ends that wait. A shorter limit would give up on a
+    // refresh that only waits its turn; this one outlasts the longest wait by
+    // as long again for the writes.
     // Balance first, then the ledger: a row posted between the two reads is
     // dated after the balance anchor and counts once (SC-1665, Q-1).
     const ledgerRead = await this.ledgerSync.read({
