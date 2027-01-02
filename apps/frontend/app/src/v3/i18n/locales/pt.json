@@ -1753,6 +1753,7 @@
         "priceRefresh": "Atualização de preços",
         "transactionImport": "Importação do histórico de transações",
         "walletImport": "Importação de carteira",
+        "walletImportConfirm": "Importação de posições da carteira",
         "backup": "Backup",
         "restore": "Restauração de backup",
         "budgetAppImport": "Importação de aplicação de orçamento",
@@ -1909,6 +1910,15 @@
           "body": "As linhas que manteve foram criadas como posições. Importar esta carteira outra vez a partir daqui duplicá-las-ia, por isso isto está bloqueado.",
           "title": "Carteira importada",
           "when": "Confirmado a {{when}}"
+        },
+        "confirmJob": {
+          "running": "A importação está em curso",
+          "runningBody": "As posições escolhidas estão a ser adicionadas. Pode fechar esta página; a importação continua.",
+          "open": "Abrir a importação",
+          "failed": "A última importação desta carteira não terminou e nada foi adicionado. Escolha as posições novamente abaixo ou abra essa importação para tentar de novo com a mesma seleção.",
+          "notImported_one": "{{count}} parte não foi importada",
+          "notImported_many": "{{count}} partes não foram importadas",
+          "notImported_other": "{{count}} partes não foram importadas"
         },
         "empty": {
           "noChains": "Não foi detetada nenhuma cadeia para este endereço. Ou não tem atividade numa cadeia que esta aplicação suporte, ou as chamadas de deteção não responderam. Voltar a correr a importação é seguro.",

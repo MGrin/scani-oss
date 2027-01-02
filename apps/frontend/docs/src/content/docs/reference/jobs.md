@@ -112,7 +112,8 @@ per-user job ID so the user can see "in flight" status in the SPA.
 | `screenshot-parse` | Upload a screenshot | Send to OpenAI Vision; materialise the extracted holdings under a manual institution. |
 | `document-parse` | Upload an invoice | Classify the PDF, extract text (OCR only for pages that need it), then read vendor / amount / dates via the AI provider. Lands in the review feed for confirmation. |
 | `exchange-import` | Connect an exchange | First-time backfill: sync balances + transactions; create accounts/holdings. |
-| `wallet-import` | Add a wallet | First-time backfill: scan the address across the chain; create holdings. |
+| `wallet-import` | Add a wallet | Scan the address across the chains and list what it holds, for the user to pick from. Writes no holdings. |
+| `wallet-import-confirm` | User confirms that list | Import the picked rows, once per list, in one transaction; then enqueue a `transaction-import` per account. |
 | `file-import` | Upload a CSV / file | Parse and ingest. |
 | `holding-price-update` | User edits a private-token price | Persist the new price + audit row in `token_price_edit_history`. |
 | `refresh-account-balance` | User triggers a manual sync | Force-refresh one account's balance, then its ledger since the read-through point, written in one transaction (SC-1665). |

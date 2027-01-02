@@ -42,6 +42,7 @@ export interface JobLabel {
  */
 const BY_NAME: Record<string, { labelKey: string; icon: LucideIcon }> = {
   'wallet-import': { labelKey: 'v3.jobs.label.walletImport', icon: Coins },
+  'wallet-import-confirm': { labelKey: 'v3.jobs.label.walletImportConfirm', icon: Coins },
   'exchange-import': { labelKey: 'v3.jobs.label.exchangeImport', icon: Link2 },
   // Covers both images and PDFs — the label in the result body
   // differentiates further based on the file extension.

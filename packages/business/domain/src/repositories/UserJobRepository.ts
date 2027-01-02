@@ -124,10 +124,12 @@ export class UserJobRepository {
         updatedAt: new Date(),
       })
       // A retry may revive a failed row; a cancel is the user's decision and
-      // its next attempt must not undo it (SC-1607).
+      // its next attempt must not undo it (SC-1607). A completed row stays too:
+      // what it did is written, and an attempt after it only finishes the rest.
       .where(
         and(
           eq(schema.userJobs.jobId, jobId),
+          ne(schema.userJobs.state, 'completed'),
           sql`${schema.userJobs.failureReason} IS DISTINCT FROM 'cancelled'`
         )
       );
@@ -234,7 +236,7 @@ export class UserJobRepository {
    *
    * Three things make this deliberately unlike `markFailed`:
    *
-   * 1. **No state guard.** By the time this runs the row is normally already
+   * 1. **Any state but `completed`.** By the time this runs the row is normally already
    *    `failed` from the last attempt's write, so the usual
    *    `state IN ('queued','active','progress')` filter would drop it. It
    *    sets `state` too, because the row it most needs to correct is the one
@@ -277,7 +279,13 @@ export class UserJobRepository {
         finishedAt: sql`COALESCE(${schema.userJobs.finishedAt}, ${now.toISOString()}::timestamptz)`,
         updatedAt: now,
       })
-      .where(and(eq(schema.userJobs.jobId, jobId), isNull(schema.userJobs.deadAt)))
+      .where(
+        and(
+          eq(schema.userJobs.jobId, jobId),
+          ne(schema.userJobs.state, 'completed'),
+          isNull(schema.userJobs.deadAt)
+        )
+      )
       .returning({ jobId: schema.userJobs.jobId });
     return updated.length > 0;
   }
@@ -486,6 +494,59 @@ export class UserJobRepository {
       .where(and(eq(schema.userJobs.jobId, jobId), eq(schema.userJobs.userId, userId)))
       .limit(1);
     return (row as UserJob | undefined) ?? null;
+  }
+
+  /** The same row held until the transaction ends, so one answer to it is written at a time. */
+  async lockMine(
+    userId: string,
+    jobId: string,
+    transaction: DatabaseTransaction
+  ): Promise<UserJob | null> {
+    const [row] = await transaction
+      .select()
+      .from(schema.userJobs)
+      .where(and(eq(schema.userJobs.jobId, jobId), eq(schema.userJobs.userId, userId)))
+      .for('update');
+    return (row as UserJob | undefined) ?? null;
+  }
+
+  /**
+   * The person's wallet reviews and their imports, held until the transaction
+   * ends. An erasure takes them before any holding, as an import does, and the
+   * review before its import: that is the order they were made in.
+   */
+  async lockWalletImports(userId: string, transaction: DatabaseTransaction): Promise<void> {
+    await transaction
+      .select({ jobId: schema.userJobs.jobId })
+      .from(schema.userJobs)
+      .where(
+        and(
+          eq(schema.userJobs.userId, userId),
+          inArray(schema.userJobs.jobName, ['wallet-import', 'wallet-import-confirm'])
+        )
+      )
+      .orderBy(schema.userJobs.createdAt)
+      .for('update');
+  }
+
+  /**
+   * Stamp a review as imported and keep what the import wrote beside its
+   * payload, in the import's own transaction: a run that finds the record has
+   * nothing left to import.
+   */
+  async settleImported(
+    userId: string,
+    jobId: string,
+    record: Record<string, unknown>,
+    transaction: DatabaseTransaction
+  ): Promise<void> {
+    await this.markActionTaken(userId, jobId, 'imported', transaction);
+    await transaction
+      .update(schema.userJobs)
+      // Through text: postgres.js would encode the string a second time for a
+      // parameter it is told is jsonb.
+      .set({ result: sql`${schema.userJobs.result} || ${JSON.stringify(record)}::text::jsonb` })
+      .where(and(eq(schema.userJobs.jobId, jobId), eq(schema.userJobs.userId, userId)));
   }
 
   /**

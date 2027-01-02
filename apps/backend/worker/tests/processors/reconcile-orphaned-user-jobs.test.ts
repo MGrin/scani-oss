@@ -22,8 +22,9 @@ interface DeadCall {
   meta: { reason: string; error: string; attemptsMade: number; attemptsAllowed: number };
 }
 
-function harness(options: { orphans: unknown[]; liveJobIds?: string[] }) {
+function harness(options: { orphans: unknown[]; liveJobIds?: string[]; queueState?: string }) {
   const deadCalls: DeadCall[] = [];
+  const retried: string[] = [];
   const live = new Set(options.liveJobIds ?? []);
 
   Container.set(UserJobRepository, {
@@ -36,17 +37,25 @@ function harness(options: { orphans: unknown[]; liveJobIds?: string[] }) {
 
   Container.set(QueueClient, {
     get: () => ({
-      getJob: async (jobId: string) => (live.has(jobId) ? { id: jobId } : undefined),
+      getJob: async (jobId: string) =>
+        live.has(jobId)
+          ? {
+              id: jobId,
+              getState: async () => options.queueState ?? 'waiting',
+              retry: async () => void retried.push(jobId),
+            }
+          : undefined,
     }),
   } as unknown as QueueClient);
 
   const processor = new ReconcileOrphanedUserJobsProcessor();
   Container.set(ReconcileOrphanedUserJobsProcessor, processor);
-  return { processor, deadCalls };
+  return { processor, deadCalls, retried };
 }
 
-const orphan = (jobId: string) => ({
+const orphan = (jobId: string, createdAt = new Date()) => ({
   jobId,
+  createdAt,
   userId: 'user-1',
   jobName: 'wallet-import',
   attemptsAllowed: 3,
@@ -85,6 +94,35 @@ describe('ReconcileOrphanedUserJobsProcessor', () => {
     await run(processor);
 
     expect(deadCalls).toHaveLength(0);
+  });
+
+  test('a job no processor took is tried again', async () => {
+    // The worker of the release before did not know the job's name: the queue
+    // failed it, and the row was never written to.
+    const { processor, deadCalls, retried } = harness({
+      orphans: [orphan('job-1')],
+      liveJobIds: ['job-1'],
+      queueState: 'failed',
+    });
+
+    await run(processor);
+
+    expect(retried).toEqual(['job-1']);
+    expect(deadCalls).toHaveLength(0);
+  });
+
+  test('but not for ever, and not while it waits its turn', async () => {
+    const old = harness({
+      orphans: [orphan('job-1', new Date(Date.now() - 2 * 86_400_000))],
+      liveJobIds: ['job-1'],
+      queueState: 'failed',
+    });
+    await run(old.processor);
+    expect(old.retried).toEqual([]);
+
+    const waiting = harness({ orphans: [orphan('job-1')], liveJobIds: ['job-1'] });
+    await run(waiting.processor);
+    expect(waiting.retried).toEqual([]);
   });
 
   test('sorts a mixed batch, and one bad row does not stop the rest', async () => {

@@ -56,6 +56,8 @@ export interface JobDetailHeaderJob {
    *  button cannot work — and a button that cannot work is the defect this
    *  ticket is about wearing a different hat. */
   retry?: { available: boolean; reason?: string; queueHasJob?: boolean };
+  /** The review was answered and its import runs: nothing is left to decide. */
+  confirming?: boolean;
   /** Latest worker-emitted phase message — long polls (an IBKR Flex query
    *  generating a report) say what they are waiting on. */
   statusMessage?: string | null;
@@ -95,11 +97,13 @@ export function JobDetailHeader({ job }: { job: JobDetailHeaderJob }) {
   const utils = trpc.useUtils();
   const [confirmingRemove, setConfirmingRemove] = useState(false);
   const [confirmingDiscard, setConfirmingDiscard] = useState(false);
-  const needsReview = jobNeedsAction({
-    ...identity,
-    state: job.frameworkState,
-    actionTakenAt: job.actionTakenAt,
-  });
+  const needsReview =
+    !job.confirming &&
+    jobNeedsAction({
+      ...identity,
+      state: job.frameworkState,
+      actionTakenAt: job.actionTakenAt,
+    });
 
   const settle = () => {
     void utils.jobs.getMine.invalidate({ jobId: job.jobId });
@@ -174,11 +178,14 @@ export function JobDetailHeader({ job }: { job: JobDetailHeaderJob }) {
         <span className="shrink-0">
           <JobStateBadge
             state={job.state}
-            needsAction={jobNeedsAction({
-              ...identity,
-              state: job.state,
-              actionTakenAt: job.actionTakenAt,
-            })}
+            needsAction={
+              !job.confirming &&
+              jobNeedsAction({
+                ...identity,
+                state: job.state,
+                actionTakenAt: job.actionTakenAt,
+              })
+            }
             failure={{ ...job, state: job.frameworkState, queueHasJob: job.retry?.queueHasJob }}
           />
         </span>

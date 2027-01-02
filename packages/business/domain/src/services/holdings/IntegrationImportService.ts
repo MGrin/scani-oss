@@ -118,10 +118,12 @@ export interface IntegrationImportOptions {
   // Map of tokenType code → tokenType id (wallet only has crypto;
   // exchange has crypto/fiat/stock; IBKR has fiat/stock).
   tokenTypeMap: Record<string, string>;
-  // Default: the limit of background work, as the exchange and IBKR imports
-  // are jobs. The wallet import sets its own, as a request waits for it.
-  transactionTimeoutMs?: number;
   transactionName?: string;
+  // Run inside the import's transaction, before its first write and after its
+  // last: a caller that must import at most once claims its record in the
+  // first and stamps it in the second. Either one throwing writes nothing.
+  beforeWrites?: (tx: DatabaseTransaction) => Promise<void>;
+  beforeCommit?: (landed: IntegrationImportResult, tx: DatabaseTransaction) => Promise<void>;
 }
 
 interface ImportedHolding {
@@ -153,7 +155,8 @@ export interface IntegrationImportResult {
   accounts: ImportedAccount[];
   holdings: ImportedHolding[];
   tokenIds: string[];
-  errors: Array<{ accountInfo: DiscoveredAccountInfo; error: string }>;
+  /** `symbol` where one row failed; without it the whole account did. */
+  errors: Array<{ accountInfo: DiscoveredAccountInfo; symbol?: string; error: string }>;
 }
 
 /**
@@ -190,6 +193,7 @@ export class IntegrationImportService extends BaseService {
 
     await withTransaction(
       async (tx) => {
+        await options.beforeWrites?.(tx);
         let databaseFailure: { error: unknown } | null = null;
         for (const target of targets) {
           const rowErrors: IntegrationImportResult['errors'] = [];
@@ -222,10 +226,11 @@ export class IntegrationImportService extends BaseService {
         if (result.accounts.length === 0 && databaseFailure !== null) {
           throw databaseFailure.error;
         }
+        await options.beforeCommit?.(result, tx);
       },
       {
         name: options.transactionName ?? 'integrationImport',
-        timeout: options.transactionTimeoutMs ?? BACKGROUND_TRANSACTION_TIMEOUT_MS,
+        timeout: BACKGROUND_TRANSACTION_TIMEOUT_MS,
       }
     );
 
@@ -275,6 +280,7 @@ export class IntegrationImportService extends BaseService {
       for (const { index, error } of failed.sort((a, b) => a.index - b.index)) {
         errors.push({
           accountInfo,
+          symbol: projected[index]?.symbol,
           error: `Failed to import ${projected[index]?.symbol}: ${error}`,
         });
       }

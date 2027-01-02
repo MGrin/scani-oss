@@ -220,6 +220,20 @@ export function readWalletImport(result: unknown): WalletImportView {
   };
 }
 
+/** What a `wallet-import-confirm` job wrote. */
+export function readWalletConfirm(result: unknown): {
+  accountsCreated: number;
+  holdingsCreated: number;
+  errors: string[];
+} {
+  const record = asRecord(result);
+  return {
+    accountsCreated: asCount(record.accountsCreated),
+    holdingsCreated: asCount(record.holdingsCreated),
+    errors: readChainErrors(record.errors),
+  };
+}
+
 function readChainGroup(value: unknown): WalletChainGroup {
   const chain = asRecord(value);
   const institutionId = typeof chain.institutionId === 'string' ? chain.institutionId : '';

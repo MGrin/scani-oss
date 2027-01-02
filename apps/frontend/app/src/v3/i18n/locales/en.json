@@ -3100,6 +3100,7 @@
       },
       "label": {
         "walletImport": "Wallet import",
+        "walletImportConfirm": "Wallet holdings import",
         "exchangeImport": "Exchange import",
         "documentParse": "Document parse",
         "invoiceParse": "Invoice parse",
@@ -3285,6 +3286,14 @@
           "title": "Wallet imported",
           "when": "Confirmed on {{when}}",
           "body": "The rows you kept were created as holdings. Importing this wallet again from here would duplicate them, so this is locked."
+        },
+        "confirmJob": {
+          "running": "Your import is running",
+          "runningBody": "The holdings you picked are being added. You can close this page, the import goes on.",
+          "open": "Open the import",
+          "failed": "The last import of this wallet did not finish, and nothing was added. Pick the holdings again below, or open that import to try the same choice again.",
+          "notImported_one": "{{count}} part was not imported",
+          "notImported_other": "{{count}} parts were not imported"
         },
         "unavailable": {
           "title": "The detected list is not here",

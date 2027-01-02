@@ -8,6 +8,7 @@ import { eq, getTableColumns } from 'drizzle-orm';
 import { type AnyPgColumn, getTableConfig, type PgTable } from 'drizzle-orm/pg-core';
 import { Container, Service } from 'typedi';
 import { lockCategoryRuleOwner } from '../lib/category-rule-owner-lock';
+import { UserJobRepository } from '../repositories/UserJobRepository';
 import { HouseholdMembershipService } from '../services/household/HouseholdMembershipService';
 import {
   USER_DATA_TABLE_DISPOSITIONS,
@@ -29,6 +30,7 @@ function columnKey(table: PgTable, column: AnyPgColumn): string {
 export class DeleteAllUserDataUseCase {
   private readonly logger = createComponentLogger('use-case:delete-all-user-data');
   private readonly households = Container.get(HouseholdMembershipService);
+  private readonly jobs = Container.get(UserJobRepository);
 
   /**
    * `runningJobId` is the `user-data-delete` job this is running inside, when
@@ -65,6 +67,9 @@ export class DeleteAllUserDataUseCase {
   async deleteRows(tx: DatabaseTransaction, userId: string): Promise<Map<PgTable, string[]>> {
     // Acquire before household or manifest locks: previews must finish before erasure can sweep their receipts.
     await lockCategoryRuleOwner(tx, userId);
+    // A wallet import that is writing ends first, so what it adds is erased too;
+    // one that has not begun finds its review gone.
+    await this.jobs.lockWalletImports(userId, tx);
     const echoed = new Map<PgTable, string[]>();
     // Before the manifest deletes the membership: an admin's household passes
     // to the member who joined first, or goes with them when they are alone (SC-1647).

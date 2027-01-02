@@ -71,6 +71,35 @@ describe('a terminal job row stays terminal', () => {
     });
   });
 
+  // A wallet import completes its row in the transaction that writes, and what
+  // follows can still fail: its holdings are there, so it did not fail.
+  test('neither a later attempt nor its death reopens a completed row', async () => {
+    await withTestDb(async (tx) => {
+      const user = await makeUser(tx);
+      const jobId = `wallet-import-confirm_${user.id}_done`;
+      await seed(tx, user.id, jobId);
+      await repo().markActive(jobId, 1, tx);
+      await repo().markCompleted(jobId, { holdingsCreated: 1 }, tx);
+
+      await repo().markActive(jobId, 2, tx);
+      expect(await repo().markCancelled(user.id, jobId, tx)).toBe(false);
+      const died = { reason: 'retries_exhausted', error: 'no prices' };
+      const marked = await repo().markDead(
+        jobId,
+        { ...died, attemptsMade: 3, attemptsAllowed: 3 },
+        tx
+      );
+
+      expect(marked).toBe(false);
+      const row = await repo().findOneMine(user.id, jobId, tx);
+      expect([row?.state, row?.deadAt, row?.result]).toEqual([
+        'completed',
+        null,
+        { holdingsCreated: 1 },
+      ]);
+    });
+  });
+
   test('control: progress on a running job still moves it', async () => {
     await withTestDb(async (tx) => {
       const user = await makeUser(tx);

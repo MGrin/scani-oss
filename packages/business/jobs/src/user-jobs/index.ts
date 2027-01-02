@@ -47,3 +47,8 @@ export { USER_BACKUP, type UserBackupJob } from './user-backup';
 export { USER_BACKUP_RESTORE, type UserBackupRestoreJob } from './user-backup-restore';
 export { USER_DATA_DELETE, type UserDataDeleteJob } from './user-data-delete';
 export { WALLET_IMPORT, type WalletImportJob } from './wallet-import';
+export {
+  WALLET_IMPORT_CONFIRM,
+  type WalletImportConfirmJob,
+  walletImportConfirmJobId,
+} from './wallet-import-confirm';

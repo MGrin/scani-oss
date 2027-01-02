@@ -17,10 +17,9 @@ export class WalletImportProcessor extends UserJobProcessor<WalletImportJob, unk
    * Wallet-import is now a two-step flow. This processor handles only
    * the *prepare* phase: detect chains + fetch balances. The result is
    * a `needsReview` payload listing every detected token; the user
-   * picks which to keep on the job-detail page, then the
-   * `walletImport.confirmHoldings` mutation runs the actual import for
-   * the approved subset (creating accounts + holdings, warming prices,
-   * enqueueing transaction-import + history-backfill).
+   * picks which to keep on the job-detail page, and
+   * `wallet.confirmHoldings` enqueues `wallet-import-confirm`, which
+   * imports the approved subset.
    *
    * Why split: blockchain wallets routinely contain hundreds of spam /
    * airdrop / scam tokens. Auto-creating holdings forced the user to
