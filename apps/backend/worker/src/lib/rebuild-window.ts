@@ -17,9 +17,10 @@ const LOOKBACK_MAX_DAYS = 365 * 100;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 /**
- * The rebuild must reach the oldest row the import wrote, whatever the
+ * The rebuild must reach the oldest day the import moved, whatever the
  * snapshot's age says (SC-1459): a backdated transaction or opening balance
- * makes every day from its date to today stale.
+ * makes every day from its date to today stale. The import names that day, not
+ * only its oldest row: days before a row can move too.
  */
 export function widenToEarliestWrite(
   snapshotWindow: number,

@@ -365,9 +365,10 @@ describe('TransactionImportCoordinator.execute — a broker ledger', () => {
       observations: 0,
       firstEventAt: at(1).toISOString(),
       lastEventAt: at(7).toISOString(),
-      // The first imported row. The manual holding's opening is recorded in
-      // coverage only, which no stored history reads, so it widens nothing (SC-1607).
-      earliestWrittenAt: at(1).toISOString(),
+      // The manual holding becomes a feed's, which moves its days from the first
+      // on. Its opening is recorded in coverage only, which no stored history
+      // reads, so that widens nothing (SC-1607).
+      earliestWrittenAt: MANUAL_AT.toISOString(),
       hasCompleteTxHistory: true,
       warnings: [warning],
       warningDetails: [{ key: null, text: warning }],

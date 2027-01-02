@@ -7,6 +7,10 @@ export interface IngestOutcome {
   userId: string;
   touchedHoldingIds: string[];
   createdHoldingIds: string[];
+  /**
+   * The earliest instant whose stored history the write moves. From a feed
+   * that can be older than its oldest row (`HistoryRebuildRangeService.fromFeedRows`).
+   */
   earliestChangedAt: Date | null;
   notices: string[];
 }

@@ -254,6 +254,8 @@ export interface BulkUpsertResult {
    * change is not stale (SC-1459).
    */
   earliestChangedAt: Date | null;
+  /** That date per holding, also for one a row moved out of. Empty when nothing changed. */
+  changedFrom: ReadonlyMap<string, Date>;
   /**
    * The NULL-input copies removed because the batch placed their event on
    * their holding while the input's row sat on another (R58): that row moved
@@ -303,20 +305,17 @@ function changesValuation(stored: Record<string, unknown>, sent: Record<string, 
  * The oldest date a batch moves in the ledger: each row with nothing stored
  * under its key, and both dates of one whose valuation it changes.
  */
-function earliestChangeIn(
+function noteChangesIn(
   rows: readonly NewHoldingTransaction[],
   stored: ReadonlyMap<string, HoldingTransaction>,
-  keyOf: (row: NewHoldingTransaction) => string
-): Date | null {
-  let earliest: Date | null = null;
-  const consider = (d: Date) => {
-    if (!earliest || d < earliest) earliest = d;
-  };
+  keyOf: (row: NewHoldingTransaction) => string,
+  note: (holdingId: string, at: Date) => void
+): void {
   for (const row of rows) {
     const sentAt = new Date(row.occurredAt);
     const prior = row.externalId ? stored.get(keyOf(row)) : undefined;
     if (!prior) {
-      consider(sentAt);
+      note(row.holdingId, sentAt);
       continue;
     }
     if (
@@ -326,10 +325,9 @@ function earliestChangeIn(
       )
     )
       continue;
-    consider(sentAt);
-    consider(new Date(prior.occurredAt));
+    note(row.holdingId, sentAt);
+    note(prior.holdingId, new Date(prior.occurredAt));
   }
-  return earliest;
 }
 
 /**
@@ -1169,6 +1167,7 @@ export class HoldingTransactionRepository extends BaseRepository<
           rows: [],
           merges: [],
           earliestChangedAt: null,
+          changedFrom: new Map(),
           duplicatePlacements: [],
           inserted: [],
         };
@@ -1364,21 +1363,21 @@ export class HoldingTransactionRepository extends BaseRepository<
       );
 
       // A removed copy, and the row that moved in its place, change both holdings from their instants.
-      let earliestChangedAt: Date | null = null;
+      const changedFrom = new Map<string, Date>();
+      const noteChange = (holdingId: string, at: Date) => {
+        const known = changedFrom.get(holdingId);
+        if (!known || at < known) changedFrom.set(holdingId, at);
+      };
       for (const [row, copy] of ontoCopies) {
-        for (const at of [copy.occurredAt, new Date(row.occurredAt)]) {
-          if (!earliestChangedAt || at < earliestChangedAt) earliestChangedAt = at;
-        }
+        noteChange(row.holdingId, copy.occurredAt);
+        noteChange(row.holdingId, new Date(row.occurredAt));
       }
       const storedRows: HoldingTransaction[] = [];
       const storedKeys = new Map<BulkUpsertArbiter, Set<string>>();
       for (const write of writes) {
         const stored = await this.storedUnderKeys(write.rows, write.arbiter, database);
         storedKeys.set(write.arbiter, new Set(stored.keys()));
-        const earliest = earliestChangeIn(write.rows, stored, ARBITERS[write.arbiter].keyOf);
-        if (earliest && (!earliestChangedAt || earliest < earliestChangedAt)) {
-          earliestChangedAt = earliest;
-        }
+        noteChangesIn(write.rows, stored, ARBITERS[write.arbiter].keyOf, noteChange);
         storedRows.push(...stored.values());
       }
 
@@ -1429,7 +1428,11 @@ export class HoldingTransactionRepository extends BaseRepository<
       return {
         rows: results,
         merges,
-        earliestChangedAt,
+        earliestChangedAt: [...changedFrom.values()].reduce<Date | null>(
+          (min, at) => (min === null || at < min ? at : min),
+          null
+        ),
+        changedFrom,
         duplicatePlacements: removedCopies.map((copy) => copy.copyId),
         inserted,
       };

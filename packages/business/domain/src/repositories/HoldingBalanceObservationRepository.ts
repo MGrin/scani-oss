@@ -1,7 +1,7 @@
 import { BaseRepository, type DatabaseTransaction } from '@scani/db';
 import type { HoldingBalanceObservation, NewHoldingBalanceObservation } from '@scani/db/schema';
 import * as schema from '@scani/db/schema';
-import { and, asc, desc, eq, gte, inArray, isNull, lte, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gte, inArray, isNull, lte, max, min, sql } from 'drizzle-orm';
 import { Service } from 'typedi';
 
 /**
@@ -512,5 +512,41 @@ export class HoldingBalanceObservationRepository extends BaseRepository<
       );
       throw error;
     }
+  }
+
+  /**
+   * Of these holdings, those whose balance is counted back across the date
+   * given for each: a reading at or after it, and no checkpoint before it. A
+   * checkpoint is what days after it are counted forward from, so with one
+   * before the date the earlier days never read past it.
+   */
+  async findCountedBackAcross(
+    dates: ReadonlyMap<string, Date>,
+    transaction?: DatabaseTransaction
+  ): Promise<string[]> {
+    if (dates.size === 0) return [];
+    const obs = schema.holdingBalanceObservations;
+    const rows = await this.getDb(transaction)
+      .select({
+        holdingId: obs.holdingId,
+        firstCheckpoint: min(sql`CASE WHEN ${obs.role} = 'checkpoint' THEN ${obs.observedAt} END`),
+        lastReading: max(obs.observedAt),
+      })
+      .from(obs)
+      .where(
+        and(
+          inArray(obs.holdingId, [...dates.keys()]),
+          isNull(obs.supersededAt),
+          sql`${obs.role} IS DISTINCT FROM 'verification'`
+        )
+      )
+      .groupBy(obs.holdingId);
+    return rows
+      .filter(({ holdingId, firstCheckpoint, lastReading }) => {
+        const at = dates.get(holdingId);
+        if (!at || !lastReading || lastReading < at) return false;
+        return firstCheckpoint === null || new Date(firstCheckpoint as string) >= at;
+      })
+      .map((row) => row.holdingId);
   }
 }

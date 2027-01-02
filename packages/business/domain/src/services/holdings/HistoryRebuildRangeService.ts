@@ -147,6 +147,33 @@ export class HistoryRebuildRangeService {
     return this.fromWholeHoldings([...moved], tx);
   }
 
+  /**
+   * Rows a feed wrote, as the earliest date written per holding. Days from that
+   * date on move. Where the balance is counted back across it, from a reading
+   * after it, every earlier day moves too. So does every day of a holding in
+   * `readAnew`: one that became a feed's, whose days before its first reading
+   * were held flat until now, or one whose history was not recorded as complete
+   * or incomplete before, which grades the cost of each day. Read after the write.
+   */
+  async fromFeedRows(
+    changedFrom: ReadonlyMap<string, Date>,
+    readAnew: readonly string[],
+    tx?: DatabaseTransaction
+  ): Promise<Date | null> {
+    const whole = new Set([
+      ...readAnew.filter((id) => changedFrom.has(id)),
+      ...(await this.observationRepository.findCountedBackAcross(changedFrom, tx)),
+    ]);
+    const row = [...changedFrom.values()].reduce<Date | null>(
+      (min, at) => (min === null || at < min ? at : min),
+      null
+    );
+    if (row === null || whole.size === 0) return row;
+    // Unread means every day, as everywhere here.
+    const day = (await this.fromWholeHoldings([...whole], tx)) ?? utcDay(new Date(0));
+    return day < utcDay(row) ? new Date(day) : row;
+  }
+
   /** Every holding in these accounts, whole. Read before the delete cascades them away. */
   async fromAccounts(
     userId: string,

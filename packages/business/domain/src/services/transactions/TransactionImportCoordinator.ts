@@ -82,8 +82,10 @@ export interface TransactionImportResult {
   lastEventAt: string | null;
   /**
    * The oldest date this run changed in the ledger: a transaction it inserted
-   * or altered, or an opening balance it moved (SC-1459). History from here
-   * to today is now stale, so the rebuild the worker queues must reach it.
+   * or altered, or an opening balance it moved (SC-1459); older still where
+   * such a row also moves the days before it, back to its holding's first
+   * record. History from here to today is now stale, so the rebuild the worker
+   * queues must reach it.
    * Rows re-sent exactly as stored do not count, so a nightly sync that
    * re-reads months of history leaves this null.
    */

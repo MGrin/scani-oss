@@ -48,6 +48,7 @@ describe('HoldingTransactionRepository', () => {
         rows: [],
         merges: [],
         earliestChangedAt: null,
+        changedFrom: new Map(),
         duplicatePlacements: [],
         inserted: [],
       });

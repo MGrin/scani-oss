@@ -8,12 +8,14 @@ import { AccountRepository } from '../../repositories/AccountRepository';
 import { EngineEvidenceRepository } from '../../repositories/EngineEvidenceRepository';
 import { FeedInputRepository } from '../../repositories/FeedInputRepository';
 import { HoldingBalanceObservationRepository } from '../../repositories/HoldingBalanceObservationRepository';
+import { HoldingCoverageRepository } from '../../repositories/HoldingCoverageRepository';
 import { HoldingRepository } from '../../repositories/HoldingRepository';
 import {
   type BulkUpsertMerge,
   HoldingTransactionRepository,
 } from '../../repositories/HoldingTransactionRepository';
 import { classifyHoldingEvidence } from '../foundation/legacy-classification';
+import { HistoryRebuildRangeService } from '../holdings/HistoryRebuildRangeService';
 import { AbsenceWriter } from './AbsenceWriter';
 import { AssetResolver } from './AssetResolver';
 import { type BatchProblem, validateBatch } from './blocks/validate-batch';
@@ -137,6 +139,8 @@ export class FeedIngestService {
   private readonly evidence = Container.get(EngineEvidenceRepository);
   private readonly classifier = Container.get(FeedClassifier);
   private readonly absences = Container.get(AbsenceWriter);
+  private readonly coverage = Container.get(HoldingCoverageRepository);
+  private readonly rebuildRange = Container.get(HistoryRebuildRangeService);
 
   /**
    * Writes the batch in the caller's transaction, or in its own, so a failure
@@ -274,6 +278,11 @@ export class FeedIngestService {
           tx
         )
       : null;
+    // Before the upsert, which writes the coverage row a holding lacks.
+    const covered = await this.coverage.findManyByHoldingIds(
+      placements.map((p) => p.holding.id),
+      tx
+    );
     // Labelled by the upsert itself, and the legs again once linked (D-5).
     // Keyed by the input, so a re-sent event updates its one row, wherever
     // it is now placed (D-7).
@@ -302,7 +311,11 @@ export class FeedIngestService {
       amount === placement.holding.balance;
 
     let checkpointsWritten = 0;
-    const appendedAt: Date[] = [];
+    const changedFrom = new Map(written.changedFrom);
+    const noteChange = (holdingId: string, at: Date) => {
+      const known = changedFrom.get(holdingId);
+      if (!known || at < known) changedFrom.set(holdingId, at);
+    };
     const opened = new Set<Placement>();
     const parts = new Map<Placement, FeedCheckpoint[]>();
     for (const checkpoint of batch.checkpoints) {
@@ -362,7 +375,7 @@ export class FeedIngestService {
       );
       if (appended !== null) {
         checkpointsWritten += 1;
-        appendedAt.push(checkpoint.at);
+        noteChange(placement.holding.id, checkpoint.at);
       }
     }
 
@@ -458,17 +471,19 @@ export class FeedIngestService {
       ...unheldCheckpointNotice(batch, tokenOf, placementOf, holdingFailureOf).map(toJobNotice),
       ...classified.notices.map(toJobNotice),
     ];
+    for (const leg of classified.mirrorLegs) noteChange(leg.holdingId, leg.at);
+    for (const zero of zeroed) noteChange(zero.holdingId, zero.at);
+    const uncovered = placements
+      .filter((p) => !p.created && !covered.has(p.holding.id))
+      .map((p) => p.holding.id);
     const landedEntries = new Set(rows.map(({ entry }) => entry));
     return {
       userId,
       touchedHoldingIds: placements.map((p) => p.holding.id),
       createdHoldingIds: created.map((p) => p.holding.id),
       earliestChangedAt: earliestOf([
-        written.earliestChangedAt,
-        ...appendedAt,
+        await this.rebuildRange.fromFeedRows(changedFrom, [...flipped, ...uncovered], tx),
         ...created.map((p) => p.earliest),
-        ...classified.mirrorLegs.map((leg) => leg.at),
-        ...zeroed.map((z) => z.at),
         ...(adopted?.changedAt ?? []),
       ]),
       notices: noticeDetails.map((notice) => notice.text),
