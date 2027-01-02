@@ -43,6 +43,7 @@ import { makeCredential, makeInstitution, makeUser } from '../../test/helpers/fa
 import { makeAccount, makeHolding } from '../../test/helpers/factories-extra';
 import { captureHistory } from '../../test/helpers/history-neutrality';
 import { expectLabelsSettled } from '../../test/helpers/labels-settled';
+import { slowIngest } from '../../test/helpers/slow-ingest';
 
 restoreContainerAfterAll();
 
@@ -1491,5 +1492,64 @@ describe('the balance syncs through FeedIngestService (A2 Task 16)', () => {
     expect((await holdingRow(row.id)).balance).toBe('6');
     expect((await inputsOf(owner.accountId)).map((i) => i.id)).toEqual([walletInput!.id]);
     expect(labels((await observationsOf(row.id))[1]!).inputId).toBe(walletInput!.id);
+  });
+});
+
+describe('a sync whose writes take four minutes is saved, and answered as saved', () => {
+  const FOUR_MINUTES_MS = 4 * 60_000;
+  let restore = () => {};
+  afterEach(() => restore());
+
+  test('the hourly exchange sync', async () => {
+    const exchange = await institution();
+    const owner = await exchangeOwner(exchange);
+    const held = await token(fresh('XSLOW'));
+    const row = await holding(owner, { tokenId: held.id, balance: '1', source: EXCHANGE_TAG });
+
+    restore = slowIngest(FOUR_MINUTES_MS);
+    const result = await syncExchange(
+      exchange,
+      new Map([[owner.userId, [snapshot('S', held.symbol, '2')]]])
+    );
+
+    expect(result).toMatchObject({ accountsSynced: 1, accountsFailed: 0, holdingsUpdated: 1 });
+    expect((await holdingRow(row.id)).balance).toBe('2');
+    expect((await accountRow(owner.accountId)).metadata).toHaveProperty('lastSync');
+  });
+
+  test('the hourly wallet sync', async () => {
+    const chain = await institution();
+    const owner = await walletOwner(chain);
+    const held = await token(fresh('WSLOW'));
+    const row = await holding(owner, {
+      tokenId: held.id,
+      balance: '1',
+      source: WALLET_TAG,
+      externalId: 'WS',
+    });
+
+    restore = slowIngest(FOUR_MINUTES_MS);
+    const { result } = await syncWallets(
+      [owner],
+      new Map([[owner.userId, [snapshot('WS', held.symbol, '2')]]])
+    );
+
+    expect(result).toMatchObject({ holdingsUpdated: 1, errors: [] });
+    expect((await holdingRow(row.id)).balance).toBe('2');
+    expect((await accountRow(owner.accountId)).metadata).toHaveProperty('lastSync');
+  });
+
+  test('a refresh', async () => {
+    const exchange = await institution();
+    const owner = await exchangeOwner(exchange);
+    const held = await token(fresh('RSLOW'));
+    const row = await holding(owner, { tokenId: held.id, balance: '1', source: EXCHANGE_TAG });
+
+    restore = slowIngest(FOUR_MINUTES_MS);
+    const { result } = await refresh(owner, [snapshot('S', held.symbol, '2')]);
+
+    expect(result).toMatchObject({ holdingsUpdated: 1 });
+    expect((await holdingRow(row.id)).balance).toBe('2');
+    expect((await accountRow(owner.accountId)).metadata).toHaveProperty('lastSync');
   });
 });

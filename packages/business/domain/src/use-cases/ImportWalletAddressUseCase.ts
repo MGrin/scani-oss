@@ -334,6 +334,9 @@ export class ImportWalletAddressUseCase {
       tokenTypeMap: { crypto: args.cryptoTokenTypeId },
       resolveTokenTypeId: (_snapshot, fallbackCryptoTypeId) => fallbackCryptoTypeId,
       transactionName: 'importWallet',
+      // Not the limit of background work: the person who confirmed the review
+      // waits for this in a request. A longer limit would only save the import
+      // after the connection has given up and the person was shown an error.
       transactionTimeoutMs: 120_000,
     });
 
