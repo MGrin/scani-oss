@@ -1264,12 +1264,17 @@ describe('IntegrationImportService.import — through FeedIngestService (A2 Task
     const seeded = await seed();
     const tag = 'import_characterize';
     const [bad, good] = [freshSymbol('DBAD'), freshSymbol('DGOOD')];
-    const resolver = Container.get(HoldingResolver);
-    const original = resolver.resolveFeedHolding.bind(resolver);
+    // On the class: a restored spy on the shared instance leaves the method on it, and a later
+    // file's spy on the class would then never be called.
+    const original = HoldingResolver.prototype.resolveFeedHolding;
     restores.push(
-      spyOn(resolver, 'resolveFeedHolding').mockImplementation(async (req, within) => {
+      spyOn(HoldingResolver.prototype, 'resolveFeedHolding').mockImplementation(async function (
+        this: HoldingResolver,
+        req,
+        within
+      ) {
         if (req.key === 'DBADKEY') await within.execute(sql`select 1 / 0`);
-        return await original(req, within);
+        return await original.call(this, req, within);
       })
     );
 
