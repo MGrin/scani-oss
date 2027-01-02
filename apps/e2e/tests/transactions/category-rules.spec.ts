@@ -101,7 +101,12 @@ test('saved account rules preview, apply, reload and category-only undo', async 
   await expect(page.getByText('cafe example', { exact: true })).toHaveCount(2);
   await page.locator('#preview-account').click();
   await page.getByRole('option', { name: 'Everyday saved rules', exact: true }).click();
+  // A closing select gives the focus back to its button. Filled before that,
+  // the month lost the focus half-way and kept its old value: no `input` event
+  // came, and the preview was asked for the wrong month.
+  await expect(page.locator('#preview-account')).toBeFocused();
   await page.locator('#rule-month').fill('2026-11');
+  await expect(page.locator('#rule-month')).toHaveValue('2026-11');
   await page.getByRole('button', { name: 'Preview', exact: true }).click();
   await expect(page.getByText('Only these reviewed transactions will change.')).toBeVisible();
   await expect(page.getByRole('button', { name: 'Apply 2 changes', exact: true })).toBeEnabled();
@@ -161,7 +166,13 @@ test('saved account rules preview, apply, reload and category-only undo', async 
   });
   expect(refused.status()).toBe(409);
   expect(await refused.text()).toContain('UNDO_CONFLICT');
+  // The dev server takes 5 to 8 s over a full load on a CI runner, longer than
+  // an assertion waits, so the load is waited for by what it ends in.
+  const transactionsLoaded = page.waitForResponse(
+    (response) => response.url().includes('transactions.list') && response.ok()
+  );
   await page.goto('/transactions');
+  await transactionsLoaded;
   await expect(page.getByRole('heading', { name: 'Transactions', exact: true })).toBeVisible();
   await expect(page.getByText('Cafe Example', { exact: true }).first()).toBeVisible();
   await page.screenshot({

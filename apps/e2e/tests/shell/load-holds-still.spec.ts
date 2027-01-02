@@ -65,3 +65,27 @@ for (const path of ['/', '/settings/you', '/settings/data']) {
 test('/ holds still when every answer is slower than the tile cap', async ({ page }) => {
   await expectHoldsStill(page, '/', SLOW_BACKEND);
 });
+
+/**
+ * SCANI-152. What sits above the tiles, past the page's reveal. CI saw it now
+ * and then as one unlabelled 68 px move: the household row, 74 px with its gap,
+ * less what the hero and the Needs-you strip shrank by in the same frame.
+ */
+for (const [what, slow] of [
+  ['the household', /^household\.mine$/],
+  ['what needs you', /^(review\.listPending|payments\.upcoming)$/],
+  ['the history', /^portfolio\.getNetWorthSeries$/],
+] as const) {
+  test(`/ holds still when ${what} answers late`, async ({ page }) => {
+    await expectHoldsStill(page, '/', { roundTripMs: 300, slow, slowMs: 1500 });
+  });
+}
+
+test('/settings/you saves nothing on opening', async ({ page }) => {
+  const saves: string[] = [];
+  page.on('request', (request) => {
+    if (request.url().includes('users.updateCurrent')) saves.push(request.url());
+  });
+  await expectHoldsStill(page, '/settings/you', SLOW_BACKEND);
+  expect(saves).toEqual([]);
+});

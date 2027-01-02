@@ -1,7 +1,22 @@
+import type { Page } from '@playwright/test';
 import { signIn } from '../../fixtures/auth';
 import { expect, test } from '../../fixtures/test';
 
 const API_BASE_URL = process.env.API_BASE_URL ?? 'http://localhost:3011';
+
+/**
+ * The budget is counted per clock minute, not per the minute before each call
+ * (`InflowRateLimiter`), so calls on both sides of a full minute get two
+ * budgets and the 11th rightly returns 404: seen in CI on a run that reported
+ * at 10:57:03. So the calls start with this much of the minute left.
+ */
+const MINUTE_MS = 60_000;
+const ROOM_MS = 20_000;
+
+async function roomInTheMinute(page: Page): Promise<void> {
+  const left = MINUTE_MS - (Date.now() % MINUTE_MS);
+  if (left < ROOM_MS) await page.waitForTimeout(left + 500);
+}
 
 /**
  * The per-user cap on `sessions.revoke`.
@@ -16,7 +31,9 @@ const API_BASE_URL = process.env.API_BASE_URL ?? 'http://localhost:3011';
  */
 test.describe('sessions: revoke rate limit', () => {
   test('11th sessions.revoke call within a minute returns 429', async ({ page }, testInfo) => {
+    test.setTimeout(60_000);
     await signIn({ page, testInfo });
+    await roomInTheMinute(page);
 
     const statuses: number[] = [];
     for (let i = 0; i < 12; i++) {

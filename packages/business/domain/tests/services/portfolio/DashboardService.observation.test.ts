@@ -5,6 +5,7 @@ import { GroupRepository } from '../../../src/repositories/GroupRepository';
 import { HoldingRepository } from '../../../src/repositories/HoldingRepository';
 import { HoldingTransactionRepository } from '../../../src/repositories/HoldingTransactionRepository';
 import { VaultRepository } from '../../../src/repositories/VaultRepository';
+import { HouseholdAccessService } from '../../../src/services/household/HouseholdAccessService';
 import { AssetAllocationService } from '../../../src/services/portfolio/AssetAllocationService';
 import { DashboardService } from '../../../src/services/portfolio/DashboardService';
 import { PortfolioValuationService } from '../../../src/services/portfolio/PortfolioValuationService';
@@ -53,7 +54,10 @@ function setup() {
     totalValue: '0',
     baseCurrency: 'USD',
   });
-  spies.push(portfolio, details, groups, vaults, wrapped, income, allocation);
+  const household = spyOn(Container.get(HouseholdAccessService), 'membershipOf').mockResolvedValue(
+    null
+  );
+  spies.push(portfolio, details, groups, vaults, wrapped, income, household, allocation);
   return {
     service: new DashboardService(),
     portfolio,

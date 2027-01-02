@@ -134,6 +134,21 @@ export class TokenRepository extends BaseRepository<Token, NewToken> {
   }
 
   /**
+   * Inserts the token unless one with its identity exists, and answers `null`
+   * then. Waits for another transaction that is inserting the same identity,
+   * so a lookup after a `null` sees that row; `create` would throw here and
+   * end the caller's transaction.
+   */
+  async createIfAbsent(data: NewToken, transaction?: DatabaseTransaction): Promise<Token | null> {
+    const [created] = await this.getDb(transaction)
+      .insert(schema.tokens)
+      .values(data)
+      .onConflictDoNothing()
+      .returning();
+    return created ?? null;
+  }
+
+  /**
    * Find a token by the 3-tuple unique constraint added in migration
    * 0055: `(symbol, typeId, marketSegment)`. The marketSegment column
    * lets the same symbol exist on multiple exchanges (`AAPL` on US
