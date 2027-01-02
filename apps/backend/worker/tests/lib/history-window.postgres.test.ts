@@ -677,6 +677,24 @@ describe('the night asks for old days that no other rebuild writes', () => {
     await expectSettled(p);
   });
 
+  test('a new holding with a record older than the full window', async () => {
+    const p = await portfolio();
+    const old = await token();
+    await closes(old.id, p.usdId, 430, 1);
+    await rebuild(wholeJob(p.userId));
+    await p.move(await p.holding('feed', 1, old.id), 'buy', '2', 420);
+    // Ends 20 days after that record, so it does not stand for the rebuild asked for.
+    const waiting = wholeJob(p.userId);
+    jobs.set('waiting', waiting);
+
+    expect(await night(p)).toEqual([428]);
+    jobs.delete('waiting');
+    for (let job = pending()[0]; job; job = pending()[0]) await rebuild(job);
+    const sized = await stored(p.userId);
+    await rebuild({ ...waiting, data: { ...waiting.data, lookbackDays: 500 } });
+    expect(daysMoved(sized, await stored(p.userId))).toEqual([]);
+  }, 60_000);
+
   test('a rebuild that fails every time is asked for once a night, for a week', async () => {
     const p = await portfolio();
     await rebuild(wholeJob(p.userId));

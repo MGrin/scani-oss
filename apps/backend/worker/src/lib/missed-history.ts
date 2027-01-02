@@ -6,7 +6,7 @@ import { captureException } from '@scani/logging/sentry';
 import { QueueClient } from '@scani/queue';
 import { Container } from 'typedi';
 import { enqueueHistoryRebuild, newestOf, withoutPastDays } from './after-ledger-rows';
-import { rebuildWillCover } from './rebuild-window';
+import { rebuildWillCover, widenToEarliestWrite } from './rebuild-window';
 
 const logger = createComponentLogger('worker:missed-history');
 
@@ -79,9 +79,12 @@ async function requestForNewHoldings(
   );
   if (from && from >= rollupStart) return;
   const queue = Container.get(QueueClient).get();
-  if (await rebuildWillCover(queue, userId, firstDay, newestOf(missing), now)) return;
-  // Full, as the one that was lost: its rows can also move older holdings.
-  await enqueueHistoryRebuild(userId, PORTFOLIO_HISTORY_LOOKBACK_DAYS);
+  const oldest = from && from < firstDay ? from : firstDay;
+  if (await rebuildWillCover(queue, userId, oldest, newestOf(missing), now)) return;
+  // Full, as the one that was lost: its rows can also move older holdings. And
+  // as far as the oldest record, which an import can have brought from before.
+  const lookbackDays = widenToEarliestWrite(PORTFOLIO_HISTORY_LOOKBACK_DAYS, from ?? null, now);
+  await enqueueHistoryRebuild(userId, lookbackDays);
   logger.info(
     { userId, holdings: missing.length },
     'New holding without its past days; history rebuild requested'
