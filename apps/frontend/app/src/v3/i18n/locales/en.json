@@ -3336,6 +3336,8 @@
         "nothingBody": "The file parsed, but it carried no transactions, no balances and no positions we could use. Check that it is the export you meant to upload.",
         "format": "Format",
         "transactions": "Transactions",
+        "newTransactions": "New transactions",
+        "allHereAlready": "Every transaction in this file was already here, so none was added.",
         "newHoldings": "New holdings",
         "holdingsTitle": "Holdings touched",
         "row": {

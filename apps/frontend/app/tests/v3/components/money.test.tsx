@@ -93,6 +93,9 @@ const PAYMENT = {
   updatedAt: '2026-01-15T00:00:00.000Z',
 };
 
+/** What the form saves for "One-off payment": it ends the day it starts. */
+const ONE_OFF = { ...PAYMENT, id: 'payment-one-off', endDate: PAYMENT.anchorDate };
+
 const SALARY = {
   ...PAYMENT,
   id: 'payment-flare',
@@ -201,6 +204,13 @@ describe('UpcomingFeed', () => {
       groupById: new Map([['g-home', { name: 'Household', color: '#123456' }]]),
     });
     expect(html).not.toContain('Household');
+  });
+
+  test('a one-off says so in its row and its details, and not that it repeats', () => {
+    const occurrence = { ...DUE_BILL, payment: ONE_OFF };
+    const html = renderFeed('/payments', { occurrences: asAny([occurrence]) });
+    expect(html).toInclude('One-off payment');
+    expect(html).not.toInclude('Every month');
   });
 
   // SC-1405: a day holding one bill printed that bill's amount twice, once in
@@ -973,6 +983,27 @@ describe('RecurringList', () => {
     expect(html).not.toInclude('<table');
   });
 
+  // SCANI-144: a one-off is stored as a monthly payment that ends the day it
+  // starts, and the list said "Every month" about it.
+  test('a one-off says so, on the phone row and in the table, and never that it repeats', () => {
+    const payments = asAny([ONE_OFF]);
+    for (const html of [
+      renderRecurring('/payments/recurring', { payments }),
+      renderRecurringDesktop({ payments }),
+    ]) {
+      expect(html).toInclude('One-off payment');
+      expect(html).not.toInclude('Every month');
+    }
+  });
+
+  test('the control: a payment that ends on a later day still repeats', () => {
+    const html = renderRecurring('/payments/recurring', {
+      payments: asAny([{ ...PAYMENT, endDate: '2026-02-15' }]),
+    });
+    expect(html).toInclude('Every month');
+    expect(html).not.toInclude('One-off payment');
+  });
+
   /**
    * The commitment figure annualises before dividing to a month. A fortnightly
    * £2,400 is 26 payments a year, not 24 — but it is income and must not appear
@@ -1064,6 +1095,18 @@ describe('RecurringSummary', () => {
     const second = { ...PAYMENT, id: 'payment-second', expectedAmount: '58.00' };
     expect(renderCommitment([PAYMENT, second])).toInclude('€100.00');
     expect(renderCommitment([PAYMENT])).toInclude('€42.00');
+  });
+
+  // SCANI-144: money that leaves once is not money that leaves each month.
+  test('a one-off is in neither the monthly figure nor the count of what it leaves out', () => {
+    const html = renderCommitment([
+      PAYMENT,
+      ONE_OFF,
+      { ...ONE_OFF, id: 'payment-one-off-open', kind: 'variable', expectedAmount: null },
+    ]);
+    expect(html).toInclude('€42.00');
+    expect(html).not.toInclude('€84.00');
+    expect(html).not.toInclude('not counted');
   });
 
   test('a set with nothing running in it reads zero, in the user’s own currency', () => {

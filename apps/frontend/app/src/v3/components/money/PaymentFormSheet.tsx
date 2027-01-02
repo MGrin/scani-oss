@@ -37,7 +37,7 @@ import {
   paymentAccountOptions,
   paymentAccountSelectedLabel,
 } from '../../lib/payment-form';
-import { todayDateString } from '../../lib/paymentTotals';
+import { isOneOff, todayDateString } from '../../lib/paymentTotals';
 import { type PaymentSheetTarget, V3_PAYMENT_ROUTES, V3_ROUTES } from '../../lib/routes';
 import { DateField } from '../form/DateField';
 import { Field, FieldRow } from '../form/Field';
@@ -256,8 +256,10 @@ function PaymentForm({ target, onClose }: { target: PaymentSheetTarget; onClose:
     setIntervalUnit(payment.intervalUnit as IntervalUnit);
     setIntervalCount(String(payment.intervalCount));
     setAnchorDate(payment.anchorDate);
-    setEndDate(payment.endDate ?? '');
-    setOneOff(payment.endDate === payment.anchorDate);
+    // A one-off's end date is the tick, not an answer of its own: left in the
+    // field, it would end the payment on its first day after the tick is taken off.
+    setEndDate(isOneOff(payment) ? '' : (payment.endDate ?? ''));
+    setOneOff(isOneOff(payment));
     setAccountId(payment.accountId ?? '');
     setNotes(payment.notes ?? '');
     setPrefilled(true);
@@ -410,7 +412,13 @@ function PaymentForm({ target, onClose }: { target: PaymentSheetTarget; onClose:
       onOpenChange={(open) => {
         if (!open) onClose();
       }}
-      title={isEdit ? t('v3.money.paymentForm.titleEdit') : t('v3.money.paymentForm.titleNew')}
+      title={
+        isEdit
+          ? t('v3.money.paymentForm.titleEdit')
+          : oneOff
+            ? t('v3.money.groups.oneOff')
+            : t('v3.money.paymentForm.titleNew')
+      }
       description={t('v3.money.paymentForm.intro')}
       footer={footer}
     >
@@ -502,7 +510,7 @@ function PaymentForm({ target, onClose }: { target: PaymentSheetTarget; onClose:
                 {/* Only worth saying when a cadence WAS read off the document.
                   With none, the empty control and its own hint are the
                   message, and this sentence would read as a second one. */}
-                {intervalUnit ? <> {t('v3.money.paymentForm.cadenceCaveat')}</> : null}
+                {intervalUnit && !oneOff ? <> {t('v3.money.paymentForm.cadenceCaveat')}</> : null}
               </span>
             </p>
           ) : null}
@@ -633,41 +641,43 @@ function PaymentForm({ target, onClose }: { target: PaymentSheetTarget; onClose:
         {/* `Repeats every` keeps the full row: it is already two controls in a
               trench coat (a count and its unit), and pairing it with a third
               puts four controls on one line. */}
-        <Field
-          label={t('v3.money.paymentForm.repeatsEvery')}
-          htmlFor="payment-interval-count"
-          hint={describeRepeatInterval(t, intervalCount, intervalUnit)}
-        >
-          <div className="flex gap-2">
-            <AmountInput
-              id="payment-interval-count"
-              value={intervalCount}
-              onValueChange={setIntervalCount}
-              decimalScale={0}
-              wrapperClassName="w-20 shrink-0"
-              className="text-body"
-              disabled={isSaving}
-            />
-            <Select
-              value={intervalUnit}
-              onValueChange={(next) => setIntervalUnit(next as IntervalUnit)}
-              disabled={isSaving}
-            >
-              <SelectTrigger aria-label={t('v3.money.paymentForm.repeatUnit')}>
-                {/* Radix renders the placeholder for the empty value, which
-                      is what an invoice with no stated cadence leaves here. */}
-                <SelectValue placeholder={t('v3.money.paymentForm.repeatUnitPlaceholder')} />
-              </SelectTrigger>
-              <SelectContent>
-                {INTERVAL_UNITS.map((unit) => (
-                  <SelectItem key={unit.value} value={unit.value}>
-                    {t(unit.labelKey)}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
-        </Field>
+        {oneOff ? null : (
+          <Field
+            label={t('v3.money.paymentForm.repeatsEvery')}
+            htmlFor="payment-interval-count"
+            hint={describeRepeatInterval(t, intervalCount, intervalUnit)}
+          >
+            <div className="flex gap-2">
+              <AmountInput
+                id="payment-interval-count"
+                value={intervalCount}
+                onValueChange={setIntervalCount}
+                decimalScale={0}
+                wrapperClassName="w-20 shrink-0"
+                className="text-body"
+                disabled={isSaving}
+              />
+              <Select
+                value={intervalUnit}
+                onValueChange={(next) => setIntervalUnit(next as IntervalUnit)}
+                disabled={isSaving}
+              >
+                <SelectTrigger aria-label={t('v3.money.paymentForm.repeatUnit')}>
+                  {/* Radix renders the placeholder for the empty value, which
+                        is what an invoice with no stated cadence leaves here. */}
+                  <SelectValue placeholder={t('v3.money.paymentForm.repeatUnitPlaceholder')} />
+                </SelectTrigger>
+                <SelectContent>
+                  {INTERVAL_UNITS.map((unit) => (
+                    <SelectItem key={unit.value} value={unit.value}>
+                      {t(unit.labelKey)}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+          </Field>
+        )}
 
         {/* The two dates are one decision — when it starts and whether it
               ever stops — and they are the same control twice, so side by side
@@ -677,7 +687,7 @@ function PaymentForm({ target, onClose }: { target: PaymentSheetTarget; onClose:
               in the structural sense rather than the literal one. */}
         <FieldRow>
           <Field
-            label={t('v3.money.paymentForm.firstDue')}
+            label={oneOff ? t('v3.money.peek.due') : t('v3.money.paymentForm.firstDue')}
             htmlFor="payment-anchor-date"
             hint={createsFromInvoice ? anchorDateHint(t, anchorDateSource) : undefined}
           >
@@ -694,20 +704,22 @@ function PaymentForm({ target, onClose }: { target: PaymentSheetTarget; onClose:
             />
           </Field>
 
-          <Field
-            label={t('v3.money.paymentForm.stopsAfter')}
-            htmlFor="payment-end-date"
-            hint={t('v3.money.paymentForm.stopsAfterHint')}
-          >
-            <DateField
-              id="payment-end-date"
-              value={endDate}
-              onChange={setEndDate}
-              placeholder={t('v3.money.paymentForm.stopsAfterPlaceholder')}
-              clearable
-              disabled={isSaving}
-            />
-          </Field>
+          {oneOff ? null : (
+            <Field
+              label={t('v3.money.paymentForm.stopsAfter')}
+              htmlFor="payment-end-date"
+              hint={t('v3.money.paymentForm.stopsAfterHint')}
+            >
+              <DateField
+                id="payment-end-date"
+                value={endDate}
+                onChange={setEndDate}
+                placeholder={t('v3.money.paymentForm.stopsAfterPlaceholder')}
+                clearable
+                disabled={isSaving}
+              />
+            </Field>
+          )}
         </FieldRow>
 
         {/* Only for a variable payment, and only where it can mean something.

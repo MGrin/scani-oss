@@ -5,6 +5,7 @@ import {
   type ConversionContext,
   convertTotalsToBase,
   type HistoryEstimate,
+  isOneOff,
   sumAmountsByCurrency,
   sumMonthlyEquivalentByCurrency,
 } from '@/v3/lib/paymentTotals';
@@ -140,11 +141,14 @@ export interface CommitmentInput {
   currencyTokenId: string;
   direction: string;
   status: string;
+  anchorDate: string;
+  endDate: string | null;
 }
 
 /**
  * Per-currency monthly commitment, per vendor. Only what is still running
- * counts: a paused or ended payment commits the user to nothing.
+ * counts: a paused or ended payment commits the user to nothing, and a one-off
+ * to nothing that comes back each month.
  *
  * `historyEstimates` is threaded through rather than defaulted away (SC-625).
  * A vendor's "Projected per month" and the recurring list's "Projected each
@@ -167,6 +171,7 @@ export function monthlyCommitmentByVendor(
   const byVendor = new Map<string, CommitmentInput[]>();
   for (const payment of payments) {
     if (payment.status !== 'active' || payment.direction !== direction) continue;
+    if (isOneOff(payment)) continue;
     const bucket = byVendor.get(payment.vendorId);
     if (bucket) bucket.push(payment);
     else byVendor.set(payment.vendorId, [payment]);

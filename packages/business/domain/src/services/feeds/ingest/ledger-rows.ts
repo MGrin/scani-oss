@@ -140,3 +140,19 @@ export function legLinks(
     return legId !== undefined && parents.length === 1 ? [{ legId, parentId: parents[0]! }] : [];
   });
 }
+
+/** How many inserted rows are entries the batch named, so a trade counts once and its legs not at all. */
+export function insertedEntryCount(
+  sent: readonly LedgerRow[],
+  written: { rows: readonly HoldingTransaction[]; inserted: readonly string[] }
+): number {
+  const legIds = new Set(
+    sent.flatMap(({ row, settles }) =>
+      settles === undefined ? [] : [parentKey(row.source, row.externalId ?? '')]
+    )
+  );
+  const inserted = new Set(written.inserted);
+  return written.rows.filter(
+    (row) => inserted.has(row.id) && !legIds.has(parentKey(row.source, row.externalId ?? ''))
+  ).length;
+}

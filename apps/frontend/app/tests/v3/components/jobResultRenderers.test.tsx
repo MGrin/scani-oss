@@ -240,6 +240,30 @@ describe('FileImportResult', () => {
     expect(html).not.toContain('Balances recorded');
   });
 
+  test('a file whose rows were all here already says that it added none (SCANI-144)', () => {
+    const html = render(
+      <FileImportResult result={{ ...TRANSACTIONS_ONLY, newTransactionCount: 0 }} jobId="job-1" />
+    );
+    expect(html).toContain('New transactions');
+    expect(html).toContain('already here, so none was added');
+  });
+
+  test('a file with some new rows gives their number and no such sentence', () => {
+    const html = render(
+      <FileImportResult result={{ ...TRANSACTIONS_ONLY, newTransactionCount: 2 }} jobId="job-1" />
+    );
+    expect(html).toContain('New transactions');
+    expect(html).not.toContain('none was added');
+  });
+
+  test('a result from before the count, or with no transactions, claims nothing about new ones', () => {
+    for (const result of [TRANSACTIONS_ONLY, { ...SUMMARY, newTransactionCount: 0 }]) {
+      const html = render(<FileImportResult result={result} jobId="job-1" />);
+      expect(html).not.toContain('New transactions');
+      expect(html).not.toContain('none was added');
+    }
+  });
+
   test('a balance the statement gave is counted in plain words', () => {
     const html = render(<FileImportResult result={SUMMARY} jobId="job-1" />);
     expect(html).not.toContain('anchor');
