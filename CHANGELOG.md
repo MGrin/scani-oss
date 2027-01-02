@@ -27,6 +27,9 @@ comment is deliberately in that position; explanatory prose should not be.
 * **history:** a day that cannot be kept for a retry does not fail the import ([d1cfb72](https://github.com/MGrin/scani-oss/commit/d1cfb72ce2cb6a46bce962b2f078baa48b6856bd))
 * **history:** ask for a new holding's past as far as its oldest record ([f914f68](https://github.com/MGrin/scani-oss/commit/f914f680af6dbae769d6b33490c62e6bd05caeab))
 * **history:** join a stopped rebuild only to one that still waits ([3a2e2fe](https://github.com/MGrin/scani-oss/commit/3a2e2fec6bdd7044bac1ae5ca8cf753ae094e63b))
+* **history:** rebuild the days a first reported balance or a replaced edit moves ([186c797](https://github.com/MGrin/scani-oss/commit/186c7972a2c24d972b602c5039e0b3405ed4b314))
+* **history:** keep the second rebuild of a user that low memory stops ([c5e59ad](https://github.com/MGrin/scani-oss/commit/c5e59ad87b6b8949c29c95f0533d2052e50a64b8))
+* **history:** the night rebuilds old days that were missed or priced late ([90c6b10](https://github.com/MGrin/scani-oss/commit/90c6b108200685ca2d8d85710ed0b2e4e2136133))
 
 ## [0.59.0](https://github.com/MGrin/scani-oss/compare/v0.58.3...v0.59.0) (2027-01-02)
 
